@@ -1,7 +1,6 @@
-import { Events } from "discord.js";
 import { createInputBridge } from "./bridge/input.ts";
 import { createApi } from "./server/api.ts";
-import { createBot, loginAndWaitReady } from "./discord/bot.ts";
+import { createBot, loginAndWaitReady, onceReady } from "./discord/bot.ts";
 import { createApprovals } from "./discord/approvals.ts";
 import { createPendingTable } from "./discord/pending.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
@@ -177,7 +176,7 @@ async function run(config: Config) {
     messageContent,
   });
   // 登録の失敗では起動を止めない。command が古いまま動くだけで、再起動すれば直せる。
-  client.once(Events.ClientReady, (readyClient) => {
+  onceReady(client, (readyClient) => {
     registerCommands(readyClient, config.guildId, [todaimori.definition]).then(
       () => {
         logger.info("slash command を登録した。");

@@ -1,6 +1,6 @@
 import { Commands } from "../slash.ts";
 import { isSchedulerName } from "../../settings/load.ts";
-import { schedulerId } from "../../server/schedulers.ts";
+import { schedulerId } from "../../settings/resolve.ts";
 import type { Env } from "./env.ts";
 
 export const scheduler = new Commands<Env>()

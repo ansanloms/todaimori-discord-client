@@ -3,7 +3,7 @@ import type {
   Client,
   MessageActionRowComponentBuilder,
 } from "discord.js";
-import type { ServerEvent } from "@ansanloms/todaimori-server";
+import type { ServerEvent } from "../server/events.ts";
 import type { Logger } from "../logger.ts";
 import { createSerialQueue } from "./queue.ts";
 import { routeConversation } from "./route.ts";

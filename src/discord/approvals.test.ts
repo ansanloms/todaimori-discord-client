@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { MessageFlags } from "discord.js";
-import type { ServerEvent } from "@ansanloms/todaimori-server";
+import type { ServerEvent } from "../server/events.ts";
 import { collectingLogger } from "../testing/logs.ts";
 import type { ApprovalAnswer } from "../server/answers.ts";
 import type { Approval } from "../server/state.ts";

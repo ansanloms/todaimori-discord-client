@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import { Events } from "discord.js";
-import { loginAndWaitReady } from "./bot.ts";
+import type { Client } from "discord.js";
+import { loginAndWaitReady, onceReady } from "./bot.ts";
 
 class FakeClient extends EventEmitter {
   loginImpl: (token: string) => Promise<string> = async () => "ok";
@@ -89,4 +90,16 @@ test("loginAndWaitReady: login の解決後、ClientReady の前に error が出
   client.emit(Events.ClientReady);
   await promise;
   assert.equal(done, true);
+});
+
+test("onceReady: ClientReady で listener を 1 回だけ呼ぶ", () => {
+  const client = new FakeClient();
+  const received: unknown[] = [];
+  onceReady(client as unknown as Client, (readyClient) => {
+    received.push(readyClient);
+  });
+  const ready = { user: { tag: "bot#0" } };
+  client.emit(Events.ClientReady, ready);
+  client.emit(Events.ClientReady, ready);
+  assert.deepEqual(received, [ready]);
 });
