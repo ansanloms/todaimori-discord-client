@@ -1,5 +1,6 @@
 import { createApi } from "./server/api.ts";
-import { createBot } from "./discord/bot.ts";
+import { createBot, loginAndWaitReady } from "./discord/bot.ts";
+import { createPoster, discordChannels } from "./discord/post.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { subscribeEvents } from "./server/events.ts";
 import {
@@ -47,12 +48,16 @@ async function run(config: Config) {
     },
   });
   const client = createBot(logger, { onInteraction });
+  const poster = createPoster({
+    idPrefix: config.idPrefix,
+    guildId: config.guildId,
+    resolveChannel: discordChannels(client),
+    logger,
+  });
 
   const lifecycle = createLifecycle({
     // token はコンストラクタの自動読み取りに頼らず、引数で明示して渡す。
-    login: async () => {
-      await client.login(config.discordToken);
-    },
+    login: () => loginAndWaitReady(client, config.discordToken),
     subscribe: () =>
       subscribeEvents({
         url: eventsUrl.toString(),
@@ -63,9 +68,11 @@ async function run(config: Config) {
           },
           onEvent: (event) => {
             logger.debug("イベントを受け取った。", { eventType: event.type });
+            poster.onEvent(event);
           },
         },
       }),
+    drain: () => poster.drain(),
     destroy: () => client.destroy(),
     logger,
   });

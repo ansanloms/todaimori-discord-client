@@ -1,0 +1,311 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ServerEvent } from "@ansanloms/todaimori-server";
+import { createLogger } from "../logger.ts";
+import { type ChannelLookup, createPoster } from "./post.ts";
+
+type Log = Record<string, unknown>;
+
+async function flush() {
+  for (let i = 0; i < 20; i++) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
+const config = {} as never;
+
+function messageCreated(id: string, text: string): ServerEvent {
+  return {
+    type: "message.created",
+    conversation: { id, config },
+    message: { id: "m1", text },
+  } as ServerEvent;
+}
+
+function failure(id: string, detail?: string): ServerEvent {
+  return {
+    type: "failure",
+    conversation: { id, config },
+    failure: { type: "about:blank", title: "boom", status: 500, detail },
+  } as ServerEvent;
+}
+
+function setup(
+  resolve?: (channelId: string) => Promise<ChannelLookup>,
+  sendImpl?: (content: string) => Promise<void>,
+) {
+  const sent: { channelId: string; content: string }[] = [];
+  const resolved: string[] = [];
+  const logs: Log[] = [];
+  const logger = createLogger({
+    level: "debug",
+    write: (line) => {
+      logs.push(JSON.parse(line) as Log);
+    },
+  });
+  const poster = createPoster({
+    idPrefix: "discord",
+    guildId: "g1",
+    logger,
+    resolveChannel:
+      resolve ??
+      (async (channelId) => {
+        resolved.push(channelId);
+        return {
+          kind: "ok",
+          guildId: "g1",
+          send: async (content) => {
+            await sendImpl?.(content);
+            sent.push({ channelId, content });
+          },
+        };
+      }),
+  });
+  return { poster, sent, resolved, logs };
+}
+
+test("createPoster: 長い応答は断片に分けて先頭から順に送る", async () => {
+  const { poster, sent } = setup();
+  poster.onEvent(messageCreated("discord:100", `${"a".repeat(1998)}\n\nb`));
+  await poster.drain();
+  assert.deepEqual(
+    sent.map((s) => s.content.length),
+    [2000, 1],
+  );
+  assert.equal(sent[0]?.channelId, "100");
+});
+
+test("createPoster: 同じ会話の Message は順序を保って送る", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let first = true;
+  const { poster, sent } = setup(undefined, async () => {
+    if (first) {
+      first = false;
+      await gate;
+    }
+  });
+  poster.onEvent(messageCreated("discord:100", "one"));
+  poster.onEvent(messageCreated("discord:100", "two"));
+  await flush();
+  assert.equal(sent.length, 0);
+  release();
+  await poster.drain();
+  assert.deepEqual(
+    sent.map((s) => s.content),
+    ["one", "two"],
+  );
+});
+
+test("createPoster: 別ギルドの channel には送らず warn を出す", async () => {
+  const sent: string[] = [];
+  const { poster, logs } = setup(async () => ({
+    kind: "ok",
+    guildId: "other",
+    send: async (content) => {
+      sent.push(content);
+    },
+  }));
+  poster.onEvent(messageCreated("discord:100", "hi"));
+  await poster.drain();
+  assert.deepEqual(sent, []);
+  assert.ok(logs.some((l) => l.level === "warn"));
+});
+
+test("createPoster: DM (guildId が null) の channel には送らない", async () => {
+  const sent: string[] = [];
+  const { poster } = setup(async () => ({
+    kind: "ok",
+    guildId: null,
+    send: async (content) => {
+      sent.push(content);
+    },
+  }));
+  poster.onEvent(messageCreated("discord:100", "hi"));
+  await poster.drain();
+  assert.deepEqual(sent, []);
+});
+
+test("createPoster: missing と unsendable では送らず warn を出す", async () => {
+  for (const kind of ["missing", "unsendable"] as const) {
+    const { poster, logs } = setup(async () => ({ kind }));
+    poster.onEvent(messageCreated("discord:100", "hi"));
+    await poster.drain();
+    assert.ok(
+      logs.some((l) => l.level === "warn"),
+      kind,
+    );
+  }
+});
+
+test("createPoster: 送信が失敗したら残りの断片を捨て、次の Message は送る", async () => {
+  const attempts: string[] = [];
+  const { poster, logs } = setup(async (channelId) => {
+    void channelId;
+    return {
+      kind: "ok",
+      guildId: "g1",
+      send: async (content) => {
+        attempts.push(content);
+        if (attempts.length === 1) {
+          throw new Error("boom");
+        }
+      },
+    };
+  });
+  poster.onEvent(messageCreated("discord:100", `${"a".repeat(1999)}\n\nb`));
+  poster.onEvent(messageCreated("discord:100", "next"));
+  await poster.drain();
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[1], "next");
+  const error = logs.find((l) => l.level === "error");
+  assert.equal(error?.conversationId, "discord:100");
+  assert.equal(error?.channelId, "100");
+});
+
+test("createPoster: failure は固定文を送り、detail は送信内容に含めずログに残す", async () => {
+  const { poster, sent, logs } = setup();
+  poster.onEvent(failure("discord:100", "secret detail"));
+  await poster.drain();
+  assert.deepEqual(
+    sent.map((s) => s.content),
+    ["応答の生成に失敗した。"],
+  );
+  assert.ok(
+    logs.some((l) => l.level === "error" && l.detail === "secret detail"),
+  );
+});
+
+test("createPoster: scheduler の failure は送らず detail をログに残す", async () => {
+  const { poster, resolved, logs } = setup();
+  poster.onEvent(failure("discord:sched:daily", "why"));
+  await poster.drain();
+  assert.deepEqual(resolved, []);
+  assert.ok(logs.some((l) => l.level === "error" && l.detail === "why"));
+});
+
+test("createPoster: foreign と scheduler の応答では resolveChannel を呼ばない", async () => {
+  const { poster, resolved } = setup();
+  poster.onEvent(messageCreated("slack:100", "hi"));
+  poster.onEvent(messageCreated("discord:sched:daily", "hi"));
+  poster.onEvent(messageCreated("discord:abc", "hi"));
+  await poster.drain();
+  assert.deepEqual(resolved, []);
+});
+
+test("createPoster: 空白だけの text は送らない", async () => {
+  const { poster, resolved } = setup();
+  poster.onEvent(messageCreated("discord:100", " \n\n "));
+  await poster.drain();
+  assert.deepEqual(resolved, []);
+});
+
+test("createPoster: 対象外の種類のイベントは何もしない", async () => {
+  const { poster, resolved, logs } = setup();
+  poster.onEvent({ type: "other" } as unknown as ServerEvent);
+  await poster.drain();
+  assert.deepEqual(resolved, []);
+  assert.deepEqual(logs, []);
+});
+
+test("createPoster: 応答の本文は debug 以外のログに出ない", async () => {
+  const text = "ひみつの本文";
+  const { poster, logs } = setup(async () => {
+    throw new Error("boom");
+  });
+  poster.onEvent(messageCreated("discord:100", text));
+  poster.onEvent(messageCreated("slack:1", text));
+  poster.onEvent(messageCreated("discord:abc", text));
+  await poster.drain();
+  for (const log of logs) {
+    if (log.level !== "debug") {
+      assert.equal(JSON.stringify(log).includes(text), false);
+    }
+  }
+  assert.ok(logs.some((l) => l.level === "debug" && l.text === text));
+});
+
+test("createPoster: drain は上限を過ぎたら warn を出して解決する", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const logs: Log[] = [];
+  const logger = createLogger({
+    level: "debug",
+    write: (line) => {
+      logs.push(JSON.parse(line) as Log);
+    },
+  });
+  const poster = createPoster({
+    idPrefix: "discord",
+    guildId: "g1",
+    logger,
+    drainMs: 500,
+    resolveChannel: () => new Promise<ChannelLookup>(() => {}),
+  });
+  poster.onEvent(messageCreated("discord:100", "hi"));
+  const draining = poster.drain();
+  await Promise.resolve();
+  t.mock.timers.tick(500);
+  await draining;
+  assert.ok(logs.some((l) => l.level === "warn" && l.pending === 1));
+});
+
+test("createPoster: drain の上限を過ぎたら、送信中の応答の残りの断片を送らない", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const logs: Log[] = [];
+  const logger = createLogger({
+    level: "debug",
+    write: (line) => {
+      logs.push(JSON.parse(line) as Log);
+    },
+  });
+  const sent: string[] = [];
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const poster = createPoster({
+    idPrefix: "discord",
+    guildId: "g1",
+    logger,
+    drainMs: 500,
+    resolveChannel: async () => ({
+      kind: "ok",
+      guildId: "g1",
+      send: async (content) => {
+        if (sent.length === 0) {
+          sent.push(content);
+          await gate;
+          return;
+        }
+        sent.push(content);
+      },
+    }),
+  });
+  poster.onEvent(
+    messageCreated("discord:100", `${"a".repeat(1998)}\n\nb\n\nc`),
+  );
+  await flush();
+  const draining = poster.drain();
+  await Promise.resolve();
+  t.mock.timers.tick(500);
+  await draining;
+  release();
+  await flush();
+  assert.equal(sent.length, 1);
+  const skipped = logs.find(
+    (l) => l.level === "warn" && typeof l.skipped === "number",
+  );
+  assert.equal(skipped?.conversationId, "discord:100");
+  assert.equal(skipped?.channelId, "100");
+  assert.ok((skipped?.skipped as number) >= 1);
+});
+
+test("createPoster: invalid の failure は detail を error に残し、投稿しない", async () => {
+  const { poster, resolved, logs } = setup();
+  poster.onEvent(failure("discord:abc", "why"));
+  await poster.drain();
+  assert.deepEqual(resolved, []);
+  assert.ok(logs.some((l) => l.level === "error" && l.detail === "why"));
+});

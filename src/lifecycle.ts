@@ -3,6 +3,8 @@ import type { Logger } from "./logger.ts";
 export type LifecycleOptions = {
   login(): Promise<void>;
   subscribe(): { close(): Promise<void> };
+  // 購読を閉じた後、client を破棄する前に呼ぶ。送信待ちを流し切る。
+  drain?(): Promise<void>;
   destroy(): Promise<void>;
   logger: Logger;
   // shutdown() が login の決着を待つ上限 (ミリ秒)。
@@ -67,8 +69,33 @@ export function createLifecycle(options: LifecycleOptions): Lifecycle {
           options.logger.warn("login が決着しないまま終了処理を進める。");
         }
       }
-      // 購読がまだ無い場合 (login の前後) は client の破棄だけを待つ。
-      await Promise.all([subscription?.close(), options.destroy()]);
+      // 購読を閉じて新しいイベントを止め、送信待ちを流し切ってから client を破棄する。
+      // 先に破棄すると、送信待ちの投稿が破棄済みの client で失敗する。
+      // close や drain が失敗しても、後続の drain と破棄は必ず行い、最初の例外を最後に投げる (2 件目以降はログに出す)。
+      // 購読がまだ無い場合 (login の前後) は close を飛ばす。
+      let firstError: { error: unknown } | undefined;
+      const attempt = async (
+        step: (() => Promise<void> | undefined) | undefined,
+      ) => {
+        try {
+          await step?.();
+        } catch (error) {
+          if (firstError === undefined) {
+            firstError = { error };
+          } else {
+            // 最初の例外だけを投げるので、2 件目以降はここで残す。
+            options.logger.error("終了処理の後続の手順が失敗した。", {
+              err: error,
+            });
+          }
+        }
+      };
+      await attempt(() => subscription?.close());
+      await attempt(() => options.drain?.());
+      await attempt(() => options.destroy());
+      if (firstError !== undefined) {
+        throw firstError.error;
+      }
     })();
     return shutdownPromise;
   };
