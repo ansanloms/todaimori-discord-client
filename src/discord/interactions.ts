@@ -31,10 +31,12 @@ export function createInteractionEntry(
       if (denial !== null) {
         // 入力の中身 (引数・入力値・custom id) はログに載せない。
         options.logger.warn("許可されていない操作を拒否した。", {
-          reason: denial,
-          userId: interaction.user.id,
-          guildId: interaction.guildId,
-          interactionType: interactionTypeName(interaction.type),
+          "todaimori.authorization.denial_reason": denial,
+          "todaimori.discord.user.id": interaction.user.id,
+          "todaimori.discord.guild.id": interaction.guildId,
+          "todaimori.discord.interaction.type": interactionTypeName(
+            interaction.type,
+          ),
         });
         if (interaction.isRepliable()) {
           await interaction.reply({

@@ -71,14 +71,14 @@ function invokeHandler(
     if (result !== undefined && typeof result.then === "function") {
       result.then(undefined, (error: unknown) => {
         logger.error("イベントの handler が reject した。", {
-          handler,
+          "todaimori.event.handler": handler,
           err: error,
         });
       });
     }
   } catch (error) {
     logger.error("イベントの handler が例外を投げた。", {
-      handler,
+      "todaimori.event.handler": handler,
       err: error,
     });
   }
@@ -257,7 +257,10 @@ export function subscribeEvents(
         return;
       }
       invokeHandler(logger, "onClose", () => handler.onClose?.());
-      logger.warn("イベントの接続が切れたので繋ぎ直す。", { retryMs, reason });
+      logger.warn("イベントの接続が切れたので繋ぎ直す。", {
+        "todaimori.subscription.retry_delay_ms": retryMs,
+        "todaimori.subscription.retry_reason": reason,
+      });
       await sleep(retryMs);
       retryMs = Math.min(retryMs * 2, maxRetryMs);
     }

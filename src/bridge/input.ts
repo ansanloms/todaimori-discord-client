@@ -87,28 +87,28 @@ export function createInputBridge(
       });
       for (const d of dropped) {
         logger.warn("添付を送れなかった。", {
-          conversationId: id,
-          messageId,
-          contentType: d.contentType,
-          size: d.size,
-          reason: d.reason,
+          "todaimori.conversation.id": id,
+          "todaimori.discord.message.id": messageId,
+          "todaimori.discord.attachment.content_type": d.contentType,
+          "todaimori.discord.attachment.size": d.size,
+          "todaimori.discord.attachment.drop_reason": d.reason,
         });
       }
       const text = composeText(rawText, dropped);
 
-      // 本文と systemPrompt は debug でだけ載せる。
+      // 本文と system_prompt は debug でだけ載せる。
       logger.debug("入力を送る。", {
-        conversationId: id,
-        messageId,
-        text,
-        systemPrompt: config.systemPrompt,
+        "todaimori.conversation.id": id,
+        "todaimori.discord.message.id": messageId,
+        "todaimori.message.text": text,
+        "todaimori.conversation.system_prompt": config.systemPrompt,
       });
       logger.info("入力を送る。", {
-        conversationId: id,
-        messageId,
-        textLength: text.length,
-        fileCount: files.length,
-        droppedCount: dropped.length,
+        "todaimori.conversation.id": id,
+        "todaimori.discord.message.id": messageId,
+        "todaimori.message.text_length": text.length,
+        "todaimori.discord.attachment.sent_count": files.length,
+        "todaimori.discord.attachment.dropped_count": dropped.length,
       });
 
       // 同じ内容の PUT は何も変えない。発言のたびに打つ。
@@ -121,10 +121,10 @@ export function createInputBridge(
       );
       if (put.status !== 200 && put.status !== 201) {
         logger.error("会話の作成に失敗した。", {
-          conversationId: id,
-          messageId,
-          status: put.status,
-          detail: await readDetail(put),
+          "todaimori.conversation.id": id,
+          "todaimori.discord.message.id": messageId,
+          "http.response.status_code": put.status,
+          "todaimori.failure.detail": await readDetail(put),
         });
         return;
       }
@@ -138,16 +138,16 @@ export function createInputBridge(
       );
       if (post.status !== 202) {
         logger.error("入力の送信に失敗した。", {
-          conversationId: id,
-          messageId,
-          status: post.status,
-          detail: await readDetail(post),
+          "todaimori.conversation.id": id,
+          "todaimori.discord.message.id": messageId,
+          "http.response.status_code": post.status,
+          "todaimori.failure.detail": await readDetail(post),
         });
       }
     } catch (error) {
       logger.error("server への送信に失敗した。", {
-        conversationId: id,
-        messageId,
+        "todaimori.conversation.id": id,
+        "todaimori.discord.message.id": messageId,
         err: error,
       });
     }
@@ -165,8 +165,8 @@ export function createInputBridge(
     }`;
     if (text === "" && attachments.length === 0) {
       logger.info("本文が空なので送らなかった。", {
-        conversationId: id,
-        messageId,
+        "todaimori.conversation.id": id,
+        "todaimori.discord.message.id": messageId,
       });
       return;
     }

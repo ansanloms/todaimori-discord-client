@@ -44,9 +44,9 @@ export function createMessageEntry(
       if (denial !== null) {
         // trigger: all のギルドでは、ほかの人の発言のたびに出る。warn にはしない。
         options.logger.debug("許可されていない発言を無視した。", {
-          reason: denial,
-          userId: message.author.id,
-          guildId: message.guildId,
+          "todaimori.authorization.denial_reason": denial,
+          "todaimori.discord.user.id": message.author.id,
+          "todaimori.discord.guild.id": message.guildId,
         });
         return;
       }

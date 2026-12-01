@@ -10,7 +10,8 @@
 | `TODAIMORI_ID_PREFIX`  | 任意 | `discord`               | server の会話 ID に付ける接頭辞。英数字で始まり、英数字・`_`・`-` だけを使える。               |
 | `DISCORD_GUILD_ID`     | 必須 | なし                    | 対象の Discord サーバ (guild) の ID。数字だけの文字列。未設定なら起動しない。                  |
 | `DISCORD_USER_ID`      | 必須 | なし                    | bot を操作する Discord ユーザの ID。数字だけの文字列。未設定なら起動しない。                   |
-| `LOG_LEVEL`            | 任意 | `info`                  | ログの水準の下限。`error`・`warn`・`info`・`debug` のいずれか。                                |
+| `LOG_LEVEL`            | 任意 | `INFO`                  | ログの水準の下限。`ERROR`・`WARN`・`INFO`・`DEBUG` のいずれか。大文字と小文字は区別しない。    |
+| `OTEL_SERVICE_NAME`    | 任意 | なし                    | ログの `service.name` を上書きする。未設定なら `todaimori-discord-client`。                    |
 
 空文字は未設定と同じに扱う。不正な値なら起動を止める。
 
@@ -51,6 +52,25 @@ server から受け取った `message.created` を、会話 ID に対応する D
 - 同じ会話の応答は受け取った順に 1 件ずつ送る。別の会話は並行に送る。
 - 送信に失敗したら、その応答の残りの断片を捨てる。次の応答は改めて送る。
 
+### 承認
+
+server から `approval.requested` を受け取ったら、会話 ID に対応する channel または thread へ、ボタン付きの投稿を 1 件出す。投稿先の決め方と、投稿できない場合の扱いは「AI の応答の投稿」と同じである。`<接頭辞>:sched:` で始まる定期実行の会話の承認は出さない。期限切れに任せる。
+
+投稿は上から、ツール名、期限、`description`、`rules`、`input` の順に並ぶ。本文は 2000 文字に収め、長い `input` は切り詰めて、省いた文字数を書く。
+
+| ボタン           | 出す条件           | 意味                                                                                   |
+| ---------------- | ------------------ | -------------------------------------------------------------------------------------- |
+| 許可             | 常に               | この 1 回を許可する。                                                                  |
+| 常に許可         | `rules` がある承認 | 投稿に出した規則を覚えて許可する。規則は server 全体に効き、取り消せない。             |
+| 拒否             | 常に               | 拒否して、その実行を終える。同じ会話で待っているほかの承認と質問も打ち切られる。       |
+| 理由を付けて拒否 | 常に               | 理由を入力する欄を開く。送った理由が AI に渡り、作業が続く。空白だけの理由は送らない。 |
+
+- 答えの送信の結果は、押した利用者にだけ見える形で知らせる。成功したときは何も出さない。
+- 投稿の書き換えは、server の `approval.resolved`・`approval.rejected` で行う。結果 (許可・拒否・期限切れ・打ち切り) を本文に書き、ボタンを外す。別の client が先に答えた場合も、この経路で片付く。
+- 答えを送れなかったときはボタンを残す。自動では送り直さない。押し直す。
+- 投稿の対応表はメモリだけに持つ。再起動すると空になり、再起動の前の投稿は残る。その投稿のボタンを押すと、ボタンを外して「この投稿は無効になった。」と書き換える。server に待っている承認があれば、新しい投稿が別に出ている。
+- 質問 (`question.requested`) は未対応である。#40 で扱う。
+
 ### 失敗の通知
 
 server から `failure` を受け取ったら、投稿先に固定の文 (`応答の生成に失敗した。`) を送る。`detail` は server が出す人が読む文で、原因を追うために error の水準に載せる。Discord には出さない。
@@ -74,30 +94,34 @@ SIGINT・SIGTERM を受けたら、購読を閉じ、送信待ちの応答を最
 
 ## ログ
 
-標準出力に JSON の 1 行で出す。1 行が 1 件の記録である。
+標準出力に OTLP の JSON (OpenTelemetry の file exporter の形式) で出す。1 行が `LogsData` 1 つで、その中に `LogRecord` が 1 件入る。1 行の形、符号化、属性の名前、`exception.*` の載せ方は、server の [Issue #162](https://github.com/ansanloms/todaimori-server/issues/162) に従う。属性の一覧はここに写さない。
 
-### 共通の項目
+生の出力は機械向けである。人が読むときは `tee` と `jq` を通す。`otlp.jq` の式は Issue #162 に在る。
 
-- `time`: 時刻 (ISO 8601)。
-- `level`: 水準。
-- `msg`: 固定の文。値は含めず、別の項目に出す。
+```sh
+node src/main.ts | tee app.jsonl | jq -r -f otlp.jq
+```
 
-そのほかの項目は記録ごとに異なる。例外は `err` に `name`・`message`・`stack` の object として出る。`code` と `status` は、値が文字列か数値のときだけ載る。`cause` が `Error` のときは、同じ項目で `cause` に入る (深さ 3 まで)。
+- `resource` の `service.name` は `todaimori-discord-client`。環境変数 `OTEL_SERVICE_NAME` で上書きできる。
+- `scope` の `name` は `todaimori-discord-client` で、`OTEL_SERVICE_NAME` を設定しても変わらない。
+- 出し方は `@opentelemetry/sdk-logs` を使い、1 行への直し方は `@opentelemetry/otlp-transformer` の `JsonLogsSerializer` に任せている。`otlp-transformer` は README に internal use only・experimental と明記されており、更新で形が変わりうる。出力の形は `src/logger.test.ts` で検査している。JS に OTLP の JSON を標準出力へ出す公式の exporter ([open-telemetry/opentelemetry-js#7228](https://github.com/open-telemetry/opentelemetry-js/issues/7228)) が出たら、置き換える。
 
 ### 水準
 
-`LOG_LEVEL` で指定した水準以上を出す。順序は `error` > `warn` > `info` > `debug` である。
+`LOG_LEVEL` で指定した水準以上を出す。順序は `ERROR` > `WARN` > `INFO` > `DEBUG` である。`severityText` は水準の名前、`severityNumber` は OTLP の標準で、`ERROR` が 17、`WARN` が 13、`INFO` が 9、`DEBUG` が 5 である。
 
 | 水準    | 用途                                                                                          |
 | ------- | --------------------------------------------------------------------------------------------- |
-| `error` | 処理が失敗した。bot の接続の失敗、handler の例外、投稿の失敗、終了処理の失敗など。            |
-| `warn`  | 続行できるが、注意が要る。イベントの破棄、投稿先を使えない場合、再接続、discord.js の警告。   |
-| `info`  | 起動・接続など、運用で追う節目。                                                              |
-| `debug` | イベント 1 件ごとの記録。発言の本文のように私的な内容や秘密を含みうる値は、ここにだけ載せる。 |
+| `ERROR` | 処理が失敗した。bot の接続の失敗、handler の例外、投稿の失敗、終了処理の失敗など。            |
+| `WARN`  | 続行できるが、注意が要る。イベントの破棄、投稿先を使えない場合、再接続、discord.js の警告。   |
+| `INFO`  | 起動・接続など、運用で追う節目。                                                              |
+| `DEBUG` | イベント 1 件ごとの記録。発言の本文のように私的な内容や秘密を含みうる値は、ここにだけ載せる。 |
+
+直列化、記録の受け渡し (emit)、ロガーの初期化のどれかが失敗したときは、元の属性を載せず、失敗の理由を `todaimori.log.failure_message` に持つ `ERROR` の行が代わりに出る。初期化が失敗した場合は、以後の行がすべて代わりの行になる。
 
 ### 載せないもの
 
 - bot token と、環境変数の値そのもの。どの水準でも載せない。
-- イベントの購読先を出す `url` の項目には、userinfo と query を含めない。path までを出す。
-- 発言の本文、AI の応答の本文、追加の指示 (`systemPrompt`)、定期実行の `input`、承認の `input`、質問の答え。`debug` でだけ載せ、ほかの水準では長さ (文字数) だけを載せる。
-- 例外が持つ要求の body と header。例外からは `name`・`message`・`stack`・`code`・`status` だけを取り出し、`cause` にも同じ項目だけを当てる。
+- イベントの購読先を出す `url.full` の属性には、userinfo と query を含めない。path までを出す。
+- 発言の本文、AI の応答の本文、追加の指示 (`todaimori.conversation.system_prompt`)、定期実行の `input`、承認の `input`、拒否の理由 (承認の `comment`)、質問の答え。`DEBUG` でだけ載せ、ほかの水準では長さ (文字数) だけを載せる。
+- 例外が持つ要求の body・header・URL。`err` として渡した例外から `exception.*` と `todaimori.exception.*` に開くが、`todaimori.exception.properties` に載せるのは、許可した名前 (`code`・`status`・`errno`・`syscall`・`method`) の string か有限の数値の property だけである。Error でない値 (`cause`・`err` 等) は、中身を開かず文字列にする。`exception.message` と `exception.stacktrace` は機微な値を含みうるので、例外のメッセージに本文を入れない。

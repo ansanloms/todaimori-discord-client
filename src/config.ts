@@ -13,7 +13,7 @@ export type Config = {
 
 const DEFAULT_SERVER_URL = "http://127.0.0.1:3000";
 const DEFAULT_ID_PREFIX = "discord";
-const DEFAULT_LOG_LEVEL: LogLevel = "info";
+const DEFAULT_LOG_LEVEL: LogLevel = "INFO";
 
 // 接頭辞に ":" と "." を許さない。照合を "<prefix>:" で行えば、前方一致する接頭辞同士でも取り違えない。
 const ID_PREFIX_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -85,7 +85,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   }
 
   // 値そのものはメッセージに含めない。
-  const logLevel = env.LOG_LEVEL || DEFAULT_LOG_LEVEL;
+  // 大文字と小文字を区別せずに受け付け、内部では大文字に直す。
+  // ASCII の英字だけに限る。toUpperCase は ı (トルコ語の点の無い i) を I に直し、ınfo が INFO になってしまう。
+  const rawLogLevel = env.LOG_LEVEL || DEFAULT_LOG_LEVEL;
+  const logLevel = /^[A-Za-z]+$/.test(rawLogLevel)
+    ? rawLogLevel.toUpperCase()
+    : rawLogLevel;
   if (!isLogLevel(logLevel)) {
     throw new Error(
       `環境変数 LOG_LEVEL は ${LOG_LEVELS.join("・")} のいずれかである必要がある。`,
