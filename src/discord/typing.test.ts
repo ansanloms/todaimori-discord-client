@@ -5,6 +5,12 @@ import { createLogger } from "../logger.ts";
 import type { ChannelLookup } from "./post.ts";
 import { createTyping } from "./typing.ts";
 
+// ChannelLookup の ok が要る部品付きの投稿の偽物。typing は使わない。
+const componentStubs = {
+  post: async () => "m",
+  edit: async () => {},
+};
+
 type Log = Record<string, unknown>;
 
 async function flush() {
@@ -66,6 +72,7 @@ function setup(
           kind: "ok",
           guildId: "g1",
           send: async () => {},
+          ...componentStubs,
           sendTyping: async () => {
             await sendTyping?.(channelId);
             sent.push(channelId);
@@ -228,6 +235,7 @@ test("createTyping: resolveChannel を待つ間に idle が届いたら、1 回�
       kind: "ok",
       guildId: "g1",
       send: async () => {},
+      ...componentStubs,
       sendTyping: async () => {
         sent.push("x");
       },
@@ -251,6 +259,7 @@ test("createTyping: resolveChannel を待つ間に idle と running が続けて
       kind: "ok",
       guildId: "g1",
       send: async () => {},
+      ...componentStubs,
       sendTyping: async () => {
         sent.push("x");
       },
@@ -292,6 +301,7 @@ test("createTyping: missing・unsendable・別ギルド・DM では送らない"
       kind: "ok",
       guildId: "other",
       send: async () => {},
+      ...componentStubs,
       sendTyping: async () => {
         sent.push("3");
       },
@@ -300,6 +310,7 @@ test("createTyping: missing・unsendable・別ギルド・DM では送らない"
       kind: "ok",
       guildId: null,
       send: async () => {},
+      ...componentStubs,
       sendTyping: async () => {
         sent.push("4");
       },

@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { escapeCodeFence, truncate } from "./text.ts";
+
+test("truncate: 上限ちょうどは切らない", () => {
+  assert.equal(truncate("abc", 3), "abc");
+  assert.equal(truncate("abcd", 3), "abc");
+  assert.equal(truncate("abc", 0), "");
+});
+
+test("truncate: surrogate pair の間なら 1 つ手前で切る", () => {
+  const text = "a😀b";
+  assert.equal(truncate(text, 2), "a");
+  assert.equal(truncate(text, 3), "a😀");
+  assert.equal(truncate("😀", 1), "");
+});
+
+test("escapeCodeFence: 連続する ` の 2 つ目と 3 つ目の間に挟む", () => {
+  assert.equal(escapeCodeFence("```json"), "``​`json");
+  assert.equal(escapeCodeFence("``"), "``");
+  assert.equal(escapeCodeFence("`"), "`");
+  assert.equal(escapeCodeFence("a`b"), "a`b");
+});
+
+test("escapeCodeFence: 長い連続でも ` が 3 つ並ばない", () => {
+  for (let n = 3; n <= 12; n++) {
+    assert.ok(!escapeCodeFence("`".repeat(n)).includes("```"), String(n));
+  }
+});

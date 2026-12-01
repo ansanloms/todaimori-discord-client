@@ -2,6 +2,8 @@ import { Events } from "discord.js";
 import { createInputBridge } from "./bridge/input.ts";
 import { createApi } from "./server/api.ts";
 import { createBot, loginAndWaitReady } from "./discord/bot.ts";
+import { createApprovals } from "./discord/approvals.ts";
+import { createPendingTable } from "./discord/pending.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
 import { createTyping } from "./discord/typing.ts";
 import { type Config, loadConfig } from "./config.ts";
@@ -13,6 +15,7 @@ import { createMessageEntry } from "./discord/messages.ts";
 import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
 import { createReloader } from "./reload.ts";
+import { createAnswerApi } from "./server/answers.ts";
 import {
   createSchedulerApi,
   listAllSchedulers,
@@ -95,51 +98,57 @@ async function run(config: Config) {
       logger.error("定期実行を server と揃えられなかった。", { err: error });
     },
   );
-  // slash command の処理を差し込む。#18 は handle の振り分けを広げる。
+  // slash command の処理。
+  const slash = todaimori.handler({
+    logger,
+    idPrefix: config.idPrefix,
+    stopConversation: async (id) => {
+      const res = await api.conversations[":id"].stop.$post({
+        param: { id },
+      });
+      return res.status;
+    },
+    reload: async () => {
+      const outcome = await reloader.reload();
+      switch (outcome.kind) {
+        case "busy":
+          break;
+        case "load-failed":
+          logger.error("設定の読み直しに失敗した。", {
+            detail: outcome.message,
+          });
+          break;
+        case "sync-failed":
+          logger.error("定期実行を server と揃えられなかった。", {
+            detail: outcome.message,
+          });
+          break;
+        case "done":
+          for (const warning of outcome.settings.warnings) {
+            logger.warn("設定の読み込みで警告が出た。", { detail: warning });
+          }
+          logger.info("設定を読み直した。", {
+            channels: outcome.settings.conversations.channels.size,
+            threads: outcome.settings.conversations.threads.size,
+            schedulers: outcome.settings.schedulers.definitions.size,
+          });
+          logSync("定期実行を server と揃えた。", outcome.sync);
+          break;
+      }
+      return outcome;
+    },
+    listSchedulers: () => listAllSchedulers(schedulerApi),
+    triggerScheduler: async (id) => (await schedulerApi.trigger(id)).status,
+  });
+  // ボタンと modal の submit は承認の処理へ、それ以外は slash command へ渡す。
+  // approvals は poster と client の後に作るので、遅延参照する。
   const onInteraction = createInteractionEntry({
     allowed: { guildId: config.guildId, userId: config.userId },
     logger,
-    handle: todaimori.handler({
-      logger,
-      idPrefix: config.idPrefix,
-      stopConversation: async (id) => {
-        const res = await api.conversations[":id"].stop.$post({
-          param: { id },
-        });
-        return res.status;
-      },
-      reload: async () => {
-        const outcome = await reloader.reload();
-        switch (outcome.kind) {
-          case "busy":
-            break;
-          case "load-failed":
-            logger.error("設定の読み直しに失敗した。", {
-              detail: outcome.message,
-            });
-            break;
-          case "sync-failed":
-            logger.error("定期実行を server と揃えられなかった。", {
-              detail: outcome.message,
-            });
-            break;
-          case "done":
-            for (const warning of outcome.settings.warnings) {
-              logger.warn("設定の読み込みで警告が出た。", { detail: warning });
-            }
-            logger.info("設定を読み直した。", {
-              channels: outcome.settings.conversations.channels.size,
-              threads: outcome.settings.conversations.threads.size,
-              schedulers: outcome.settings.schedulers.definitions.size,
-            });
-            logSync("定期実行を server と揃えた。", outcome.sync);
-            break;
-        }
-        return outcome;
-      },
-      listSchedulers: () => listAllSchedulers(schedulerApi),
-      triggerScheduler: async (id) => (await schedulerApi.trigger(id)).status,
-    }),
+    handle: (interaction) =>
+      interaction.isMessageComponent() || interaction.isModalSubmit()
+        ? approvals.handle(interaction)
+        : slash(interaction),
   });
   const onMessage = createMessageEntry({
     allowed: { guildId: config.guildId, userId: config.userId },
@@ -179,6 +188,13 @@ async function run(config: Config) {
     resolveChannel: discordChannels(client),
     logger,
   });
+  const approvals = createApprovals({
+    idPrefix: config.idPrefix,
+    poster,
+    table: createPendingTable(),
+    answers: createAnswerApi(api),
+    logger,
+  });
   const state = createEventState();
 
   const lifecycle = createLifecycle({
@@ -197,8 +213,9 @@ async function run(config: Config) {
           onClose: () => typing.stopAll(),
           onEvent: (event) => {
             logger.debug("イベントを受け取った。", { eventType: event.type });
+            let duplicate = false;
             try {
-              const { duplicate } = state.apply(event);
+              ({ duplicate } = state.apply(event));
               if (duplicate) {
                 // input と答えは載せない。種別と ID だけを出す。
                 logger.debug("再現のイベントを重複として扱った。", {
@@ -228,6 +245,7 @@ async function run(config: Config) {
               });
             }
             poster.onEvent(event);
+            approvals.onEvent(event, { duplicate });
           },
         },
       }),
