@@ -1,0 +1,22 @@
+{
+  "name": "@ansanloms/todaimori-discord-client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "lint": "oxlint --disable-nested-config && oxfmt --check --disable-nested-config",
+    "fix": "oxlint --disable-nested-config --fix && oxfmt --disable-nested-config",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "dev": "node --watch --env-file-if-exists=.env src/main.ts",
+    "start": "node --env-file-if-exists=.env src/main.ts"
+  },
+  "dependencies": {
+    "discord.js": "14.28.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "oxfmt": "0.79.0",
+    "oxlint": "1.94.0",
+    "typescript": "7.0.2"
+  }
+}

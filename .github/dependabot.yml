@@ -1,0 +1,29 @@
+version: 2
+updates:
+  # zizmor の dependabot-cooldown を通すため、cooldown を明示する。
+  # 値は .npmrc の min-release-age (7 日) と揃える。
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "build"
+    groups:
+      npm:
+        patterns:
+          - "*"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # .npmrc は github-actions に効かないので、こちらは cooldown を明示する。
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "ci"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
