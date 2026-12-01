@@ -207,6 +207,16 @@ test("questionResultContent: outcome ごとの表示", () => {
       "この投稿は無効になった。",
     ),
   );
+  assert.ok(
+    questionResultContent(q, { kind: "stopped" }).includes(
+      "client を止めた。待ちが残っていれば、起動し直したときに新しい投稿が出る。",
+    ),
+  );
+  assert.ok(
+    questionResultContent(q, { kind: "lost" }).includes(
+      "期限を過ぎた。結果は受け取れなかった。",
+    ),
+  );
 });
 
 test("questionResultContent: 長い答えでも 2000 文字に収まる", () => {

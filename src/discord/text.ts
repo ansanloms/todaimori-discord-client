@@ -35,6 +35,9 @@ export function escapeCodeFence(text: string): string {
 export const CONTENT_LIMIT = 2000;
 
 export const INVALID_NOTICE = "この投稿は無効になった。";
+export const STOPPED_NOTICE =
+  "client を止めた。待ちが残っていれば、起動し直したときに新しい投稿が出る。";
+export const LOST_NOTICE = "期限を過ぎた。結果は受け取れなかった。";
 
 // インラインコードに入れる値。` は途中で閉じないよう置き換え、改行は空白にする。
 export function inline(value: string): string {
