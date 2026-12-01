@@ -14,6 +14,12 @@ async function flush() {
 
 const config = {} as never;
 
+// ChannelLookup の型を満たすための、部品付きの口の既定。
+const componentStubs = {
+  post: async () => "m",
+  edit: async () => {},
+};
+
 function messageCreated(id: string, text: string): ServerEvent {
   return {
     type: "message.created",
@@ -53,6 +59,7 @@ function setup(
         resolved.push(channelId);
         return {
           kind: "ok",
+          ...componentStubs,
           guildId: "g1",
           sendTyping: async () => {},
           send: async (content) => {
@@ -104,6 +111,7 @@ test("createPoster: 別ギルドの channel には送らず warn を出す", asy
   const sent: string[] = [];
   const { poster, logs } = setup(async () => ({
     kind: "ok",
+    ...componentStubs,
     guildId: "other",
     sendTyping: async () => {},
     send: async (content) => {
@@ -120,6 +128,7 @@ test("createPoster: DM (guildId が null) の channel には送らない", async
   const sent: string[] = [];
   const { poster } = setup(async () => ({
     kind: "ok",
+    ...componentStubs,
     guildId: null,
     sendTyping: async () => {},
     send: async (content) => {
@@ -149,6 +158,7 @@ test("createPoster: 送信が失敗したら残りの断片を捨て、次の Me
     void channelId;
     return {
       kind: "ok",
+      ...componentStubs,
       guildId: "g1",
       sendTyping: async () => {},
       send: async (content) => {
@@ -276,6 +286,7 @@ test("createPoster: drain の上限を過ぎたら、送信中の応答の残り
     drainMs: 500,
     resolveChannel: async () => ({
       kind: "ok",
+      ...componentStubs,
       guildId: "g1",
       sendTyping: async () => {},
       send: async (content) => {
@@ -313,4 +324,77 @@ test("createPoster: invalid の failure は detail を error に残し、投稿�
   await poster.drain();
   assert.deepEqual(resolved, []);
   assert.ok(logs.some((l) => l.level === "error" && l.detail === "why"));
+});
+
+function runSetup(overrides?: Partial<Extract<ChannelLookup, { kind: "ok" }>>) {
+  const logs: Log[] = [];
+  const logger = createLogger({
+    level: "debug",
+    write: (line) => {
+      logs.push(JSON.parse(line) as Log);
+    },
+  });
+  const poster = createPoster({
+    idPrefix: "discord",
+    guildId: "g1",
+    logger,
+    resolveChannel: async () => ({
+      kind: "ok",
+      guildId: "g1",
+      send: async () => {},
+      sendTyping: async () => {},
+      ...componentStubs,
+      ...overrides,
+    }),
+  });
+  return { poster, logs };
+}
+
+test("createPoster.run: 同じ会話の task は積んだ順に走り、true を返す", async () => {
+  const { poster } = runSetup();
+  const order: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const first = poster.run("discord:100", "100", async () => {
+    await gate;
+    order.push("first");
+  });
+  const second = poster.run("discord:100", "100", async () => {
+    order.push("second");
+  });
+  await flush();
+  assert.deepEqual(order, []);
+  release();
+  assert.deepEqual(await Promise.all([first, second]), [true, true]);
+  assert.deepEqual(order, ["first", "second"]);
+});
+
+test("createPoster.run: channel を使えなければ task を呼ばず false を返す", async () => {
+  const { poster, logs } = runSetup({ guildId: "other" });
+  let called = false;
+  const ok = await poster.run("discord:100", "100", async () => {
+    called = true;
+  });
+  assert.equal(ok, false);
+  assert.equal(called, false);
+  assert.ok(logs.some((l) => l.level === "warn"));
+});
+
+test("createPoster.run: task が投げたら error を残して false を返す", async () => {
+  const { poster, logs } = runSetup();
+  const ok = await poster.run("discord:100", "100", async () => {
+    throw new Error("boom");
+  });
+  assert.equal(ok, false);
+  assert.ok(logs.some((l) => l.level === "error"));
+});
+
+test("createPoster.run: drain の後は積めず false を返す", async () => {
+  const { poster, logs } = runSetup();
+  await poster.drain();
+  const ok = await poster.run("discord:100", "100", async () => {});
+  assert.equal(ok, false);
+  assert.ok(logs.some((l) => l.level === "warn"));
 });

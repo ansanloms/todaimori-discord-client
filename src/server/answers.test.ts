@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createAnswerApi } from "./answers.ts";
+import { createApi } from "./api.ts";
+
+function setup(respond: (request: Request) => Response | Promise<Response>) {
+  const requests: { url: string; body: unknown }[] = [];
+  const fakeFetch = (async (
+    input: Request | string | URL,
+    init?: RequestInit,
+  ) => {
+    const request = new Request(input, init);
+    requests.push({
+      url: new URL(request.url).pathname,
+      body: await request.clone().json(),
+    });
+    return respond(request);
+  }) as typeof fetch;
+  const api = createAnswerApi(
+    createApi("http://server.test", { fetch: fakeFetch }),
+  );
+  return { api, requests };
+}
+
+test("204 は status だけを返し、answer と comment を body に載せる", async () => {
+  const { api, requests } = setup(() => new Response(null, { status: 204 }));
+  const res = await api.answerApproval("a1", { answer: "deny", comment: "no" });
+  assert.deepEqual(res, { status: 204 });
+  assert.deepEqual(requests, [
+    { url: "/approvals/a1/answer", body: { answer: "deny", comment: "no" } },
+  ]);
+});
+
+test("失敗の応答から detail を取り出す", async () => {
+  const { api } = setup(() =>
+    Response.json(
+      { type: "t", title: "bad", status: 400, detail: "why" },
+      { status: 400 },
+    ),
+  );
+  assert.deepEqual(await api.answerApproval("a1", { answer: "allowAlways" }), {
+    status: 400,
+    detail: "why",
+  });
+});
+
+test("detail が無ければ title を使う", async () => {
+  const { api } = setup(() =>
+    Response.json({ type: "t", title: "gone", status: 404 }, { status: 404 }),
+  );
+  assert.deepEqual(await api.answerApproval("a1", { answer: "allow" }), {
+    status: 404,
+    detail: "gone",
+  });
+});
+
+test("本文が JSON でなくても status を返す", async () => {
+  const { api } = setup(() => new Response("oops", { status: 500 }));
+  assert.deepEqual(await api.answerApproval("a1", { answer: "allow" }), {
+    status: 500,
+  });
+});
+
+test("通信の失敗は reject のまま返す", async () => {
+  const { api } = setup(() => {
+    throw new Error("down");
+  });
+  await assert.rejects(api.answerApproval("a1", { answer: "allow" }), /down/);
+});
