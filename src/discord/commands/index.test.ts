@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { todaimori } from "./index.ts";
 
-test("定義は todaimori で、サブコマンドは stop・reload・scheduler の 3 つだけである", () => {
+test("定義は todaimori で、サブコマンドは stop・reset・reload・scheduler の 4 つだけである", () => {
   assert.equal(todaimori.definition.name, "todaimori");
   assert.deepEqual(
     todaimori.definition.options?.map((option) => option.name),
-    ["stop", "reload", "scheduler"],
+    ["stop", "reset", "reload", "scheduler"],
   );
 });
 

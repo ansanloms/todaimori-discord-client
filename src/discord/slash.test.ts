@@ -28,6 +28,7 @@ type FakeOptions = {
   subcommand?: string;
   group?: string | null;
   channelId?: string;
+  channel?: unknown;
   strings?: Record<string, string>;
 };
 
@@ -38,6 +39,7 @@ function fakeInteraction(options: FakeOptions = {}) {
   const interaction: any = {
     type: InteractionType.ApplicationCommand,
     channelId: options.channelId ?? "channel-1",
+    channel: options.channel ?? null,
     commandName: options.commandName ?? "test",
     isChatInputCommand: () => chatInput,
     options: {
@@ -383,4 +385,33 @@ test("大文字の引数名を宣言すると slashCommand が throw する", ()
   );
 
   assert.throws(() => slashCommand("test", "テスト用。", app));
+});
+
+test("c.place: channel なら channel、thread なら親付きの thread、channel が null なら channel", async () => {
+  const seen: unknown[] = [];
+  const app = new Commands<Env>().command("ping", "疎通", async (c) => {
+    seen.push(c.place);
+    return c.text("pong");
+  });
+  const { handle } = setup(app);
+
+  await handle(
+    fakeInteraction({
+      channelId: "c1",
+      channel: { isThread: () => false },
+    }).interaction,
+  );
+  await handle(
+    fakeInteraction({
+      channelId: "t1",
+      channel: { isThread: () => true, parentId: "p1" },
+    }).interaction,
+  );
+  await handle(fakeInteraction({ channelId: "t2", channel: null }).interaction);
+
+  assert.deepEqual(seen, [
+    { kind: "channel", channelId: "c1" },
+    { kind: "thread", threadId: "t1", parentId: "p1" },
+    { kind: "channel", channelId: "t2" },
+  ]);
 });

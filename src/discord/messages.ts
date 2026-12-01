@@ -2,6 +2,7 @@ import type { Message } from "discord.js";
 import { authorize } from "./authorize.ts";
 import type { Allowed } from "./authorize.ts";
 import type { Logger } from "../logger.ts";
+import { placeOf } from "../settings/resolve.ts";
 import type { Place } from "../settings/resolve.ts";
 
 export type IncomingMessage = {
@@ -43,13 +44,7 @@ export function createMessageEntry(
         return;
       }
 
-      const place: Place = message.channel.isThread()
-        ? {
-            kind: "thread",
-            threadId: message.channelId,
-            parentId: message.channel.parentId,
-          }
-        : { kind: "channel", channelId: message.channelId };
+      const place = placeOf(message.channelId, message.channel);
 
       const botId = message.client.user.id;
       // bot には同名の managed role があり、入力補完でロール側を選ぶこともある。引けないときはロールを判定しない。

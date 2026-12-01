@@ -50,6 +50,7 @@ function setup(env: {
     logger,
     idPrefix: "prefix",
     stopConversation: async () => 204,
+    resetConversation: async () => ({ kind: "done", existed: true }),
     reload: async () => ({ kind: "busy" }),
     listSchedulers:
       env.listSchedulers ?? (async () => ({ status: 200, items: [] })),

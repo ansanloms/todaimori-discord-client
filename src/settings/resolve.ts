@@ -4,6 +4,30 @@ export type Place =
   | { kind: "channel"; channelId: string }
   | { kind: "thread"; threadId: string; parentId: string | null };
 
+// thread かどうかと、thread の親を channel から決める。発言と slash command で共有する規則である。
+// channel が null・undefined (cache に無い) なら channel として扱う。
+export function placeOf(
+  channelId: string,
+  channel: { isThread(): boolean; parentId?: string | null } | null | undefined,
+): Place {
+  if (channel?.isThread()) {
+    return {
+      kind: "thread",
+      threadId: channelId,
+      parentId: channel.parentId ?? null,
+    };
+  }
+  return { kind: "channel", channelId };
+}
+
+// thread の中で打った場合、channelId は thread の ID になる。
+// thread は親 channel とは別の会話として扱うので、threadId を会話 ID に使う。
+export function conversationId(idPrefix: string, place: Place): string {
+  return `${idPrefix}:${
+    place.kind === "thread" ? place.threadId : place.channelId
+  }`;
+}
+
 export type ResolvedConversation = {
   model: string;
   effort: string;

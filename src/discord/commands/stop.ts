@@ -1,12 +1,12 @@
 import { Commands } from "../slash.ts";
-import { conversationId } from "./env.ts";
+import { conversationId } from "../../settings/resolve.ts";
 import type { Env } from "./env.ts";
 
 export const stop = new Commands<Env>().command(
   "stop",
   "この場所の会話の実行を止める。",
   async (c) => {
-    const id = conversationId(c.env.idPrefix, c.channelId);
+    const id = conversationId(c.env.idPrefix, c.place);
     const status = await c.env.stopConversation(id);
     if (status === 204) {
       return c.text("実行を止めた。");

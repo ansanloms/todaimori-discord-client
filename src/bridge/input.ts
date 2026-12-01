@@ -1,7 +1,8 @@
 import type { IncomingMessage } from "../discord/messages.ts";
 import type { Logger } from "../logger.ts";
 import type { Api } from "../server/api.ts";
-import { resolveConversation } from "../settings/resolve.ts";
+import { conversationId, resolveConversation } from "../settings/resolve.ts";
+import type { Place, ResolvedConversation } from "../settings/resolve.ts";
 import type { Settings } from "../settings/load.ts";
 
 export type InputBridgeOptions = {
@@ -33,37 +34,76 @@ async function readDetail(response: {
   return undefined;
 }
 
-// 発言を会話への入力として server へ送る。
-export function createInputBridge(
-  options: InputBridgeOptions,
-): (message: IncomingMessage) => Promise<void> {
+type ConversationConfig = {
+  model: string;
+  effort: string;
+  systemPrompt?: string;
+};
+
+// PUT の config を作る。trigger は server に送らない。systemPrompt が無ければキーごと省く。
+function conversationConfig(
+  resolved: ResolvedConversation,
+): ConversationConfig {
+  const config: ConversationConfig = {
+    model: resolved.model,
+    effort: resolved.effort,
+  };
+  if (resolved.systemPrompt !== undefined) {
+    config.systemPrompt = resolved.systemPrompt;
+  }
+  return config;
+}
+
+export type ResetOutcome =
+  // existed: DELETE が 204 なら true、404 なら false。
+  | { kind: "done"; existed: boolean }
+  // status が無いのは通信の失敗・打ち切り。
+  | { kind: "delete-failed"; status?: number }
+  | { kind: "recreate-failed"; existed: boolean; status?: number };
+
+export type InputBridge = {
+  send(message: IncomingMessage): Promise<void>;
+  // reject しない。
+  reset(place: Place): Promise<ResetOutcome>;
+};
+
+// 発言を会話への入力として server へ送る。会話の作り直し (reset) も同じ直列キューに通す。
+export function createInputBridge(options: InputBridgeOptions): InputBridge {
   const { api, idPrefix, conversations, logger } = options;
   const requestTimeoutMs =
     options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
 
-  // 送信は 1 本の直列キューに通す。PUT と POST が発言の間で入れ違うと、server に届く順が発言の順と変わる。
+  // 送信と reset は 1 本の直列キューに通す。PUT と POST が発言の間で入れ違うと、server に届く順が発言の順と変わる。
   // 利用者は 1 人なので、会話ごとには分けない。
   let queue: Promise<void> = Promise.resolve();
+  const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = queue.then(task);
+    // task が reject してもキューを止めない。
+    queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
 
-  const send = async (
+  // 同じ内容の PUT は何も変えない。発言のたびに打つ。
+  const putConversation = (id: string, config: ConversationConfig) =>
+    api.conversations[":id"].$put(
+      {
+        param: { id },
+        json: { config },
+      },
+      { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
+    );
+
+  const deliver = async (
     id: string,
-    config: {
-      model: string;
-      effort: string;
-      systemPrompt?: string;
-    },
+    config: ConversationConfig,
     text: string,
     messageId: string,
   ): Promise<void> => {
     try {
-      // 同じ内容の PUT は何も変えない。発言のたびに打つ。
-      const put = await api.conversations[":id"].$put(
-        {
-          param: { id },
-          json: { config },
-        },
-        { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
-      );
+      const put = await putConversation(id, config);
       if (put.status !== 200 && put.status !== 201) {
         logger.error("会話の作成に失敗した。", {
           conversationId: id,
@@ -98,16 +138,14 @@ export function createInputBridge(
     }
   };
 
-  return async (message) => {
+  const send = async (message: IncomingMessage): Promise<void> => {
     const { place, messageId, text, mentioned } = message;
     const resolved = resolveConversation(conversations(), place);
     if (resolved.trigger === "mention" && !mentioned) {
       return;
     }
 
-    const id = `${idPrefix}:${
-      place.kind === "thread" ? place.threadId : place.channelId
-    }`;
+    const id = conversationId(idPrefix, place);
     if (text === "") {
       logger.info("本文が空なので送らなかった。", {
         conversationId: id,
@@ -129,16 +167,82 @@ export function createInputBridge(
       textLength: text.length,
     });
 
-    const config: { model: string; effort: string; systemPrompt?: string } = {
-      model: resolved.model,
-      effort: resolved.effort,
-    };
-    if (resolved.systemPrompt !== undefined) {
-      config.systemPrompt = resolved.systemPrompt;
-    }
-
-    const run = queue.then(() => send(id, config, text, messageId));
-    queue = run;
-    await run;
+    const config = conversationConfig(resolved);
+    await enqueue(() => deliver(id, config, text, messageId));
   };
+
+  // 実行を止め、会話を消して、いまの設定で作り直す。thread は親 channel の thread 用の設定で作る。
+  const reset = async (place: Place): Promise<ResetOutcome> => {
+    const id = conversationId(idPrefix, place);
+    const config = conversationConfig(
+      resolveConversation(conversations(), place),
+    );
+    return enqueue(async (): Promise<ResetOutcome> => {
+      // 実行を止めると server が conversation.idle を流し、入力中の表示と状態が片付く。
+      // stop の結果は reset の成否に数えず、失敗しても DELETE へ進む。
+      try {
+        const stop = await api.conversations[":id"].stop.$post(
+          { param: { id } },
+          { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
+        );
+        if (stop.status !== 204 && stop.status !== 404) {
+          logger.warn("reset の前の停止に失敗した。", {
+            conversationId: id,
+            status: stop.status,
+            detail: await readDetail(stop),
+          });
+        }
+      } catch (error) {
+        logger.warn("reset の前の停止に失敗した。", {
+          conversationId: id,
+          err: error,
+        });
+      }
+
+      let existed: boolean;
+      try {
+        const deleted = await api.conversations[":id"].$delete(
+          { param: { id } },
+          { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
+        );
+        if (deleted.status !== 204 && deleted.status !== 404) {
+          logger.error("会話の削除に失敗した。", {
+            conversationId: id,
+            status: deleted.status,
+            detail: await readDetail(deleted),
+          });
+          return { kind: "delete-failed", status: deleted.status };
+        }
+        existed = deleted.status === 204;
+      } catch (error) {
+        logger.error("会話の削除に失敗した。", {
+          conversationId: id,
+          err: error,
+        });
+        return { kind: "delete-failed" };
+      }
+
+      try {
+        const put = await putConversation(id, config);
+        if (put.status !== 200 && put.status !== 201) {
+          logger.error("会話の作り直しに失敗した。", {
+            conversationId: id,
+            status: put.status,
+            detail: await readDetail(put),
+          });
+          return { kind: "recreate-failed", existed, status: put.status };
+        }
+        logger.info("会話を作り直した。", { conversationId: id, existed });
+        return { kind: "done", existed };
+      } catch (error) {
+        logger.error("会話の作り直しに失敗した。", {
+          conversationId: id,
+          err: error,
+        });
+        return { kind: "recreate-failed", existed };
+      }
+    });
+  };
+
+  return { send, reset };
 }

@@ -95,6 +95,12 @@ async function run(config: Config) {
       logger.error("定期実行を server と揃えられなかった。", { err: error });
     },
   );
+  const bridge = createInputBridge({
+    api,
+    idPrefix: config.idPrefix,
+    conversations: () => settings.conversations,
+    logger,
+  });
   // slash command の処理を差し込む。#18 は handle の振り分けを広げる。
   const onInteraction = createInteractionEntry({
     allowed: { guildId: config.guildId, userId: config.userId },
@@ -108,6 +114,7 @@ async function run(config: Config) {
         });
         return res.status;
       },
+      resetConversation: (place) => bridge.reset(place),
       reload: async () => {
         const outcome = await reloader.reload();
         switch (outcome.kind) {
@@ -144,12 +151,7 @@ async function run(config: Config) {
   const onMessage = createMessageEntry({
     allowed: { guildId: config.guildId, userId: config.userId },
     logger,
-    handle: createInputBridge({
-      api,
-      idPrefix: config.idPrefix,
-      conversations: () => settings.conversations,
-      logger,
-    }),
+    handle: bridge.send,
   });
   const client = createBot(logger, {
     onInteraction,
