@@ -61,7 +61,7 @@ async function run(config: Config) {
   });
   // 本文を受け取る intent は Client を作る時点で決まる。reload では付け直せない。
   const messageContent = usesTriggerAll(settings.conversations);
-  const schedulerApi = createSchedulerApi(api);
+  const schedulerApi = createSchedulerApi(api, { logger });
   const reloader = createReloader({
     load: () => loadSettings(config.configDir, config.idPrefix),
     apply: (next) => {
