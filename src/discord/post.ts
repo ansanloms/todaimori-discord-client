@@ -5,8 +5,9 @@ import type {
 } from "discord.js";
 import type { ServerEvent } from "../server/events.ts";
 import type { Logger } from "../logger.ts";
+import { fetchSendable } from "./place.ts";
 import { createSerialQueue } from "./queue.ts";
-import { routeConversation } from "./route.ts";
+import { channelIdOrSkip, routeConversation } from "./route.ts";
 import { splitMessage } from "./split.ts";
 
 // 部品付きのメッセージの部品。
@@ -182,18 +183,16 @@ export function createPoster(options: PosterOptions): Poster {
 
   const onMessageCreated = (event: MessageCreated) => {
     const conversationId = event.conversation.id;
-    const route = routeConversation(options.idPrefix, conversationId);
-    if (route.kind === "foreign" || route.kind === "scheduler") {
-      logger.debug("対象外の会話の応答を捨てた。", {
-        "todaimori.conversation.id": conversationId,
-        "todaimori.conversation.route": route.kind,
-      });
-      return;
-    }
-    if (route.kind === "invalid") {
-      logger.warn("会話 ID から投稿先を決められない。", {
-        "todaimori.conversation.id": conversationId,
-      });
+    const channelId = channelIdOrSkip(
+      logger,
+      options.idPrefix,
+      conversationId,
+      {
+        dropped: "対象外の会話の応答を捨てた。",
+        invalid: "会話 ID から投稿先を決められない。",
+      },
+    );
+    if (channelId === undefined) {
       return;
     }
     const text = event.message.text;
@@ -210,7 +209,7 @@ export function createPoster(options: PosterOptions): Poster {
       });
       return;
     }
-    enqueue(conversationId, route.channelId, pieces);
+    enqueue(conversationId, channelId, pieces);
   };
 
   const onFailure = (event: Failure) => {
@@ -270,13 +269,11 @@ export function discordChannels(
   client: Client,
 ): PosterOptions["resolveChannel"] {
   return async (channelId) => {
-    const channel = await client.channels.fetch(channelId);
-    if (channel === null) {
-      return { kind: "missing" };
+    const fetched = await fetchSendable(client, channelId);
+    if (fetched.kind !== "ok") {
+      return fetched;
     }
-    if (!channel.isSendable()) {
-      return { kind: "unsendable" };
-    }
+    const { channel } = fetched;
     return {
       kind: "ok",
       guildId: channel.isDMBased() ? null : channel.guildId,

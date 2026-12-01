@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createInputBridge } from "./input.ts";
+import { createSender } from "./send.ts";
 import type { IncomingMessage } from "../discord/messages.ts";
 import { createApi } from "../server/api.ts";
 import type { Settings } from "../settings/load.ts";
@@ -68,6 +69,7 @@ function setup(
       : new Response(null, { status });
   }) as typeof fetch;
   const api = createApi("http://server.test", { fetch: fetchFn });
+  const sender = createSender({ api, logger, requestTimeoutMs });
   const bridge = createInputBridge({
     api,
     idPrefix: "d",
@@ -75,6 +77,7 @@ function setup(
     logger,
     requestTimeoutMs,
     fetch: attachmentFetch,
+    sender,
   });
   const setConversations = (next: Settings["conversations"]) => {
     current = next;
@@ -311,6 +314,24 @@ test("PUT が失敗したら POST を打たず、status と detail を error に
   assert.equal(errors.length, 1);
   assert.equal(errors[0]?.attributes["http.response.status_code"], 400);
   assert.equal(errors[0]?.attributes["todaimori.failure.detail"], "不正");
+});
+
+test("失敗の応答に detail が無く title だけあれば、title を detail として error に出す", async () => {
+  const { bridge, logs } = setup({
+    PUT: [
+      async () =>
+        Response.json(
+          { type: "t", title: "題名", status: 400 },
+          { status: 400 },
+        ),
+    ],
+  });
+
+  await bridge.send(message());
+
+  const errors = logs().filter((l) => l.severityText === "ERROR");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0]?.attributes["todaimori.failure.detail"], "題名");
 });
 
 test("失敗の本文が JSON でなくても落ちず、error に出す", async () => {

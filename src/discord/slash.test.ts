@@ -151,10 +151,10 @@ test("別名の command は defer も応答もせず、警告を 1 行出す", a
   assert.equal(byLevel("WARN").length, 1);
 });
 
-test("一致したサブコマンドの処理が c.env と c.channelId を受けて呼ばれる", async () => {
+test("一致したサブコマンドの処理が c.env を受けて呼ばれる", async () => {
   const seen: unknown[] = [];
   const app = new Commands<Env>().command("ping", "疎通", async (c) => {
-    seen.push([c.env.label, c.channelId]);
+    seen.push(c.env.label);
     return c.text("pong");
   });
   const { handle } = setup(app);
@@ -162,7 +162,7 @@ test("一致したサブコマンドの処理が c.env と c.channelId を受け
 
   await handle(interaction);
 
-  assert.deepEqual(seen, [["env-1", "channel-9"]]);
+  assert.deepEqual(seen, ["env-1"]);
 });
 
 test("グループの下のサブコマンドも呼ばれる", async () => {

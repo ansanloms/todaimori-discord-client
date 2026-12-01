@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deadlineLine, escapeCodeFence, inline, truncate } from "./text.ts";
+import {
+  deadlineLine,
+  escapeCodeFence,
+  inline,
+  safeBoundary,
+  truncate,
+} from "./text.ts";
 
 test("truncate: 上限ちょうどは切らない", () => {
   assert.equal(truncate("abc", 3), "abc");
@@ -22,6 +28,16 @@ test("truncate: surrogate pair の両端の code unit でも間では切らな�
 
 test("truncate: 単独の下位 surrogate の手前では切る位置を動かさない", () => {
   assert.equal(truncate("ab\uDC00c", 2), "ab");
+});
+
+test("safeBoundary: pair の間なら 1 つ手前、それ以外は index のまま", () => {
+  const text = "a😀b";
+  assert.equal(safeBoundary(text, 2), 1);
+  assert.equal(safeBoundary(text, 1), 1);
+  assert.equal(safeBoundary(text, 3), 3);
+  assert.equal(safeBoundary(text, 0), 0);
+  // 直後が下位でない孤立した上位は動かさない。
+  assert.equal(safeBoundary("a\ud83dbc", 2), 2);
 });
 
 test("escapeCodeFence: 連続する ` の 2 つ目と 3 つ目の間に挟む", () => {
