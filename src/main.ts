@@ -17,6 +17,7 @@ import {
   listAllSchedulers,
   syncSchedulers,
 } from "./server/schedulers.ts";
+import { createEventState } from "./server/state.ts";
 import { loadSettings } from "./settings/load.ts";
 import type { Settings } from "./settings/load.ts";
 import { usesTriggerAll } from "./settings/resolve.ts";
@@ -171,6 +172,7 @@ async function run(config: Config) {
     resolveChannel: discordChannels(client),
     logger,
   });
+  const state = createEventState();
 
   const lifecycle = createLifecycle({
     // token はコンストラクタの自動読み取りに頼らず、引数で明示して渡す。
@@ -181,10 +183,33 @@ async function run(config: Config) {
         logger,
         handler: {
           onOpen: () => {
+            // 待っている状態は接続ごとに捨てる。server が接続の直後に流し直す。
+            state.reset();
             logger.info("イベントを購読した。");
           },
           onEvent: (event) => {
             logger.debug("イベントを受け取った。", { eventType: event.type });
+            try {
+              const { duplicate } = state.apply(event);
+              if (duplicate) {
+                // input と答えは載せない。種別と ID だけを出す。
+                logger.debug("再現のイベントを重複として扱った。", {
+                  eventType: event.type,
+                  id:
+                    event.type === "approval.requested"
+                      ? event.approval.id
+                      : event.type === "question.requested"
+                        ? event.question.id
+                        : undefined,
+                });
+              }
+            } catch (error) {
+              // 状態の更新の失敗で投稿を止めない。
+              logger.error("イベントを状態へ反映できなかった。", {
+                err: error,
+                eventType: event.type,
+              });
+            }
             poster.onEvent(event);
           },
         },
