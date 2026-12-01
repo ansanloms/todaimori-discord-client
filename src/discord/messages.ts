@@ -34,6 +34,10 @@ export function createMessageEntry(
   return async (message) => {
     try {
       if (message.system) {
+        options.logger.debug("system message を無視した。", {
+          "todaimori.discord.message.id": message.id,
+          "todaimori.discord.channel.id": message.channelId,
+        });
         return;
       }
 
@@ -57,9 +61,15 @@ export function createMessageEntry(
       const botId = message.client.user.id;
       // bot には同名の managed role があり、入力補完でロール側を選ぶこともある。引けないときはロールを判定しない。
       const roleId = message.guild?.members.me?.roles.botRole?.id;
-      const mentioned =
-        message.mentions.users.has(botId) ||
-        (roleId !== undefined && message.mentions.roles.has(roleId));
+      const userMentioned = message.mentions.users.has(botId);
+      const roleMentioned =
+        roleId !== undefined && message.mentions.roles.has(roleId);
+      const mentioned = userMentioned || roleMentioned;
+      const mentionKind = userMentioned
+        ? "user"
+        : roleMentioned
+          ? "role"
+          : "none";
       let content = message.content
         .replaceAll(`<@${botId}>`, "")
         .replaceAll(`<@!${botId}>`, "");
@@ -67,6 +77,17 @@ export function createMessageEntry(
         content = content.replaceAll(`<@&${roleId}>`, "");
       }
       const text = content.trim();
+
+      // 本文は載せない。文字数だけを出す。
+      options.logger.debug("発言を受け取った。", {
+        "todaimori.discord.message.id": message.id,
+        "todaimori.discord.channel.id": message.channelId,
+        "todaimori.discord.channel.kind": place.kind,
+        "todaimori.discord.channel.parent_id":
+          place.kind === "thread" ? (place.parentId ?? undefined) : undefined,
+        "todaimori.discord.message.mention_kind": mentionKind,
+        "todaimori.message.text_length": text.length,
+      });
 
       await options.handle({
         place,

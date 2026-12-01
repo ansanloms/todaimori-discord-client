@@ -85,7 +85,12 @@ test("個別ファイルが無い場所は general だけになる", () => {
 
   assert.deepEqual(
     resolveConversation(c, { kind: "channel", channelId: "none" }),
-    { model: "m-general", effort: "e-general", trigger: "mention" },
+    {
+      model: "m-general",
+      effort: "e-general",
+      trigger: "mention",
+      source: "general",
+    },
   );
 });
 
@@ -101,6 +106,7 @@ test("個別ファイルの値はキーごとに general を上書きする", ()
       model: "m-general",
       effort: "e-c1",
       trigger: "mention",
+      source: "individual",
     },
   );
   assert.equal(
@@ -163,6 +169,29 @@ test("usesTriggerAll: general・channels・threads のどれかが all なら真
   assert.equal(
     usesTriggerAll(conversations({}, {}, { p1: { trigger: "all" } })),
     true,
+  );
+});
+
+test("source: 個別ファイルが在る channel と thread は individual、無い場合は general", () => {
+  const c = conversations({}, { c1: {} }, { p1: {} });
+
+  const source = (place: Parameters<typeof resolveConversation>[1]) =>
+    resolveConversation(c, place).source;
+
+  assert.equal(source({ kind: "channel", channelId: "c1" }), "individual");
+  assert.equal(source({ kind: "channel", channelId: "none" }), "general");
+  assert.equal(
+    source({ kind: "thread", threadId: "t1", parentId: "p1" }),
+    "individual",
+  );
+  assert.equal(
+    source({ kind: "thread", threadId: "t1", parentId: null }),
+    "general",
+  );
+  // thread に channel 用のファイル (c1) しか無い場合。
+  assert.equal(
+    source({ kind: "thread", threadId: "t1", parentId: "c1" }),
+    "general",
   );
 });
 
