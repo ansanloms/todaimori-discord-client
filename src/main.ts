@@ -1,9 +1,12 @@
 import { createInputBridge } from "./bridge/input.ts";
+import { createSchedulerBridge } from "./bridge/scheduler.ts";
+import { createSender } from "./bridge/send.ts";
 import { createApi } from "./server/api.ts";
 import { createBot, loginAndWaitReady, onceReady } from "./discord/bot.ts";
 import { createApprovals } from "./discord/approvals.ts";
 import { parseCustomId } from "./discord/customId.ts";
 import { createPendingTable } from "./discord/pending.ts";
+import { discordPlaces } from "./discord/place.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
 import { createQuestions } from "./discord/questions.ts";
 import { createTyping } from "./discord/typing.ts";
@@ -104,11 +107,14 @@ async function run(config: Config) {
       logger.error("定期実行を server と揃えられなかった。", { err: error });
     },
   );
+  // 発言と定期実行の送信は、同じ会話への入力が並行に走らないよう 1 本の待ち行列に通す。
+  const sender = createSender({ api, logger });
   const bridge = createInputBridge({
     api,
     idPrefix: config.idPrefix,
     conversations: () => settings.conversations,
     logger,
+    sender,
   });
   // slash command の処理。
   const slash = todaimori.handler({
@@ -235,6 +241,17 @@ async function run(config: Config) {
     logger,
   });
   const state = createEventState();
+  const schedulerBridge = createSchedulerBridge({
+    api,
+    idPrefix: config.idPrefix,
+    guildId: config.guildId,
+    schedulers: () => settings.schedulers,
+    conversations: () => settings.conversations,
+    isBusy: (id) => state.isBusy(id),
+    sender,
+    lookupPlace: discordPlaces(client),
+    logger,
+  });
 
   const lifecycle = createLifecycle({
     // token はコンストラクタの自動読み取りに頼らず、引数で明示して渡す。
@@ -247,6 +264,7 @@ async function run(config: Config) {
           onOpen: () => {
             // 待っている状態は接続ごとに捨てる。server が接続の直後に流し直す。
             state.reset();
+            schedulerBridge.onOpen();
             logger.info("イベントを購読した。");
           },
           onClose: () => typing.stopAll(),
@@ -287,6 +305,8 @@ async function run(config: Config) {
                 "todaimori.event.type": event.type,
               });
             }
+            // 状態に idle を当ててから bridge に渡す。
+            schedulerBridge.onEvent(event);
             poster.onEvent(event);
             approvals.onEvent(event, { duplicate });
             questions.onEvent(event, { duplicate });

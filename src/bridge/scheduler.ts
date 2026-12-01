@@ -1,0 +1,386 @@
+import { unlink } from "node:fs/promises";
+import type { ServerEvent } from "@ansanloms/todaimori-server";
+import type { PlaceLookup } from "../discord/place.ts";
+import { createSerialQueue } from "../discord/queue.ts";
+import { routeConversation } from "../discord/route.ts";
+import type { Logger } from "../logger.ts";
+import type { Api } from "../server/api.ts";
+import type { SchedulerDefinition, Settings } from "../settings/load.ts";
+import { resolveConversation } from "../settings/resolve.ts";
+import type { ConversationConfig, Sender } from "./send.ts";
+
+export type SchedulerBridgeOptions = {
+  api: Api;
+  idPrefix: string;
+  guildId: string;
+  // 発火のたびに引く。reload で差し替えた設定を、次の発火から効かせるため。
+  schedulers: () => Settings["schedulers"];
+  conversations: () => Settings["conversations"];
+  isBusy(conversationId: string): boolean;
+  sender: Sender;
+  lookupPlace(channelId: string): Promise<PlaceLookup>;
+  // 既定は node:fs/promises の unlink。
+  removeFile?(path: string): Promise<void>;
+  logger: Logger;
+  // DELETE の打ち切り時間 (ミリ秒)。
+  requestTimeoutMs?: number;
+};
+
+export type SchedulerBridge = {
+  // 接続が成立するたびに呼ぶ。
+  onOpen(): void;
+  // 同期で返す。処理は裏で行い、例外は投げない。
+  onEvent(event: ServerEvent): void;
+};
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+type Trigger = "manual" | "schedule";
+
+// 発火を受けて会話へ入力を送る。
+// 定義に conversation が無ければ一時的な会話 (`<接頭辞>:sched:<名前>`) を作り直して送り、
+// 有るなら既存の会話へ入力を足す。
+export function createSchedulerBridge(
+  options: SchedulerBridgeOptions,
+): SchedulerBridge {
+  const {
+    api,
+    idPrefix,
+    guildId,
+    schedulers,
+    conversations,
+    isBusy,
+    sender,
+    lookupPlace,
+    logger,
+  } = options;
+  // server が持つ定期実行の ID。
+  const schedulerId = (name: string): string => `${idPrefix}:${name}`;
+  const removeFile = options.removeFile ?? ((path: string) => unlink(path));
+  const requestTimeoutMs =
+    options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+
+  // 手元で持つ一時的な会話の実行の印。印が無ければ、実行中かどうかは isBusy が決める。
+  // server は入力の送信から conversation.running を流すまでの順序を定めない。
+  // isBusy だけだと、その間に来た次の発火が DELETE を呼び、始まった実行を消す。
+  // - starting: 発火を受けて着手した。server はこの実行をまだ知らない。
+  // - accepted: sender.send が true を返した。server が実行を知っていて、conversation.idle まで続く。
+  const phases = new Map<string, "starting" | "accepted">();
+  // 同じ一時的な会話に対する処理 (発火の流れと、idle の後の DELETE) を届いた順に 1 つずつ走らせる。
+  const queue = createSerialQueue();
+
+  // DELETE して成功 (204・404) なら true。それ以外と例外は error のログを出して false。
+  const deleteConversation = async (id: string): Promise<boolean> => {
+    try {
+      const res = await api.conversations[":id"].$delete(
+        { param: { id } },
+        { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
+      );
+      if (res.status === 204 || res.status === 404) {
+        return true;
+      }
+      logger.error("一時的な会話の削除に失敗した。", {
+        "todaimori.conversation.id": id,
+        "http.response.status_code": res.status,
+      });
+    } catch (error) {
+      logger.error("一時的な会話の削除に失敗した。", {
+        "todaimori.conversation.id": id,
+        err: error,
+      });
+    }
+    return false;
+  };
+
+  // 裏の処理を走らせる。例外は外へ出さない。
+  const background = (label: string, task: () => Promise<void>): void => {
+    task().catch((error: unknown) => {
+      logger.error(label, { err: error });
+    });
+  };
+
+  const removeOnceFile = (definition: SchedulerDefinition): void => {
+    background("定期実行の定義ファイルの削除に失敗した。", async () => {
+      try {
+        await removeFile(definition.path);
+      } catch (error) {
+        if ((error as { code?: unknown } | null)?.code === "ENOENT") {
+          return;
+        }
+        logger.error(
+          "once の定義ファイルを削除できなかった。ファイルが残るので、次の読み直しで登録し直される。",
+          {
+            "todaimori.scheduler.id": schedulerId(definition.name),
+            "file.path": definition.path,
+            err: error,
+          },
+        );
+      }
+    });
+  };
+
+  const pickConfig = (
+    definition: SchedulerDefinition,
+  ): ConversationConfig | undefined => {
+    const general = schedulers().general;
+    const model = definition.model ?? general?.model;
+    const effort = definition.effort ?? general?.effort;
+    if (model === undefined || effort === undefined) {
+      return undefined;
+    }
+    const config: ConversationConfig = { model, effort };
+    if (general !== null && general.body !== "") {
+      config.systemPrompt = general.body;
+    }
+    return config;
+  };
+
+  // 実行が始まらなかった一時的な会話の後始末。印を消し、PUT が通っていたかもしれない会話を消す。
+  // Sender は真偽しか返さないので、PUT が通ったかどうかを問わずに DELETE する。会話が無ければ 404 で成功になる。
+  // DELETE が失敗しても error のログを出すだけで、やり直さない。
+  const abandon = async (id: string): Promise<void> => {
+    phases.delete(id);
+    await deleteConversation(id);
+  };
+
+  // 一時的な会話への発火。着手の印 (starting) は呼び出し側が同期で付けてある。
+  const runTemporary = async (
+    id: string,
+    definition: SchedulerDefinition,
+    text: string,
+    trigger: Trigger,
+  ): Promise<void> => {
+    if (!(await deleteConversation(id))) {
+      phases.delete(id);
+      return;
+    }
+    const config = pickConfig(definition);
+    if (config === undefined) {
+      logger.error("定期実行の model または effort を決められなかった。", {
+        "todaimori.scheduler.id": schedulerId(definition.name),
+        "todaimori.conversation.id": id,
+        "todaimori.scheduler.trigger": trigger,
+      });
+      phases.delete(id);
+      return;
+    }
+    const accepted = await sender.send({
+      id,
+      config,
+      text,
+      context: {
+        "todaimori.scheduler.id": schedulerId(definition.name),
+        "todaimori.scheduler.trigger": trigger,
+      },
+    });
+    if (!accepted) {
+      // 実行が始まらないので idle は来ない。
+      await abandon(id);
+      return;
+    }
+    // conversation.idle が send の完了より先に届くと、印は既に無い。作り直さない。
+    if (phases.get(id) === "starting") {
+      phases.set(id, "accepted");
+    }
+  };
+
+  // 既存の会話への入力。server が実行中の入力を待たせるので、飛ばす判定はしない。
+  const runInjection = async (
+    id: string,
+    channelId: string,
+    definition: SchedulerDefinition,
+    text: string,
+    trigger: Trigger,
+  ): Promise<void> => {
+    const attributes = {
+      "todaimori.scheduler.id": schedulerId(definition.name),
+      "todaimori.conversation.id": id,
+      "todaimori.scheduler.trigger": trigger,
+    };
+    let lookup: PlaceLookup;
+    try {
+      lookup = await lookupPlace(channelId);
+    } catch (error) {
+      // 存在しない channel は null ではなく reject になる。
+      logger.error("定期実行の送り先の channel を取得できなかった。", {
+        ...attributes,
+        err: error,
+      });
+      return;
+    }
+    if (lookup.kind === "missing") {
+      logger.error(
+        "定期実行の送り先の channel を取得できなかった。",
+        attributes,
+      );
+      return;
+    }
+    if (lookup.kind === "unsendable") {
+      logger.error("定期実行の送り先の channel に投稿できない。", attributes);
+      return;
+    }
+    if (lookup.guildId !== guildId) {
+      logger.error("定期実行の送り先が対象のギルドにない。", {
+        "todaimori.scheduler.id": schedulerId(definition.name),
+        "todaimori.conversation.id": id,
+        "todaimori.scheduler.trigger": trigger,
+        "todaimori.discord.guild.id": lookup.guildId,
+      });
+      return;
+    }
+    // trigger は見ない。定期実行側の model・effort と schedulers/general.md も使わない。
+    const resolved = resolveConversation(conversations(), lookup.place);
+    const config: ConversationConfig = {
+      model: resolved.model,
+      effort: resolved.effort,
+    };
+    if (resolved.systemPrompt !== undefined) {
+      config.systemPrompt = resolved.systemPrompt;
+    }
+    await sender.send({
+      id,
+      config,
+      text,
+      context: {
+        "todaimori.scheduler.id": schedulerId(definition.name),
+        "todaimori.scheduler.trigger": trigger,
+      },
+    });
+  };
+
+  const onIdle = (id: string): void => {
+    if (routeConversation(idPrefix, id).kind !== "scheduler") {
+      return;
+    }
+    phases.delete(id);
+    // 印に無い ID でも消す。再接続をまたいだ実行の後始末になる。
+    queue.push(id, async () => {
+      await deleteConversation(id);
+    });
+  };
+
+  const onTriggered = (
+    event: Extract<ServerEvent, { type: "scheduler.triggered" }>,
+  ): void => {
+    const { scheduler, trigger } = event;
+    const head = `${idPrefix}:`;
+    if (!scheduler.id.startsWith(head)) {
+      logger.debug("ほかの client の定期実行を無視した。", {
+        "todaimori.scheduler.id": scheduler.id,
+        "todaimori.scheduler.trigger": trigger,
+      });
+      return;
+    }
+    const name = scheduler.id.slice(head.length);
+    const definition = schedulers().definitions.get(name);
+    if (definition === undefined) {
+      logger.warn("定義に無い定期実行の発火を無視した。", {
+        "todaimori.scheduler.id": schedulerId(name),
+        "todaimori.scheduler.trigger": trigger,
+      });
+      return;
+    }
+
+    // server は schedule の発火の時点で once の定義を消している。md も揃えて消す。
+    // 消す条件は、イベントと手元の定義の once が両方 true のとき。送信の失敗や、実行中で飛ばす場合でも消す。
+    // manual では server に定義が残るので消さない。
+    // server と手元で once が食い違うときは、server の定義が残るので消さない。
+    if (trigger === "schedule") {
+      if (scheduler.once && definition.once) {
+        removeOnceFile(definition);
+      } else if (scheduler.once !== definition.once) {
+        logger.warn(
+          "once が server と手元の定義で食い違うので、定義ファイルを消さなかった。",
+          {
+            "todaimori.scheduler.id": schedulerId(name),
+            "todaimori.scheduler.trigger": trigger,
+            "todaimori.scheduler.once": String(scheduler.once),
+            "todaimori.scheduler.local_once": String(definition.once),
+          },
+        );
+      }
+    }
+
+    logger.debug("定期実行の入力を受け取った。", {
+      "todaimori.scheduler.id": schedulerId(name),
+      "todaimori.scheduler.trigger": trigger,
+      "todaimori.message.text": scheduler.input,
+    });
+
+    const { conversation } = definition;
+    if (conversation === undefined) {
+      const id = `${idPrefix}:sched:${name}`;
+      if (phases.has(id) || isBusy(id)) {
+        logger.warn("前の実行が終わっていないので、定期実行を飛ばした。", {
+          "todaimori.scheduler.id": schedulerId(name),
+          "todaimori.conversation.id": id,
+          "todaimori.scheduler.trigger": trigger,
+        });
+        return;
+      }
+      logger.info("定期実行の入力を送る。", {
+        "todaimori.scheduler.id": schedulerId(name),
+        "todaimori.conversation.id": id,
+        "todaimori.scheduler.trigger": trigger,
+        "todaimori.message.text_length": scheduler.input.length,
+      });
+      // 既知の制約: 再接続の直後、再現の conversation.running が届く前に発火が来ると、
+      // 実行中の一時的な会話を消して作り直す。再現の終わりを示す印が無く、待つ時点を決められない。
+      phases.set(id, "starting");
+      queue.push(id, async () => {
+        try {
+          await runTemporary(id, definition, scheduler.input, trigger);
+        } catch (error) {
+          logger.error("定期実行の処理に失敗した。", {
+            "todaimori.scheduler.id": schedulerId(name),
+            "todaimori.conversation.id": id,
+            err: error,
+          });
+          await abandon(id);
+        }
+      });
+      return;
+    }
+
+    const id = `${idPrefix}:${conversation}`;
+    logger.info("定期実行の入力を既存の会話へ送る。", {
+      "todaimori.scheduler.id": schedulerId(name),
+      "todaimori.conversation.id": id,
+      "todaimori.scheduler.trigger": trigger,
+      "todaimori.message.text_length": scheduler.input.length,
+    });
+    background("定期実行の処理に失敗した。", () =>
+      runInjection(id, conversation, definition, scheduler.input, trigger),
+    );
+  };
+
+  return {
+    onOpen() {
+      // accepted の印だけを消す。切断中の conversation.idle は再送されない。残すと以後の発火をすべて飛ばし続ける。
+      // 再接続の後は、再現の conversation.running を受けた isBusy が判定を担う。
+      // starting は残す。server がまだ知らない実行は再現の conversation.running に現れず、
+      // 消すと次の発火を止めるものが無くなり、始まった実行を DELETE で消す。
+      // 既知の制約: server が POST を受理してから 202 を読むまでの間に、実行の完了と再接続の両方が起きると、
+      // accepted の印が次の再接続まで残る。この間隔は 202 の応答 1 回分で、実行の完了より短い。
+      for (const [id, phase] of phases) {
+        if (phase === "accepted") {
+          phases.delete(id);
+        }
+      }
+    },
+    onEvent(event) {
+      try {
+        if (event.type === "conversation.idle") {
+          onIdle(event.conversation.id);
+        } else if (event.type === "scheduler.triggered") {
+          onTriggered(event);
+        }
+      } catch (error) {
+        logger.error("定期実行のイベントの処理に失敗した。", {
+          err: error,
+          "todaimori.event.type": event.type,
+        });
+      }
+    },
+  };
+}

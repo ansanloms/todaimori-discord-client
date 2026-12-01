@@ -1,5 +1,7 @@
 import { prepareFiles } from "./files.ts";
 import type { DroppedAttachment } from "./files.ts";
+import { type ConversationConfig, createSender, readDetail } from "./send.ts";
+import type { Sender } from "./send.ts";
 import type {
   IncomingAttachment,
   IncomingMessage,
@@ -20,6 +22,8 @@ export type InputBridgeOptions = {
   requestTimeoutMs?: number;
   // 添付の取得に使う。省くと globalThis.fetch。
   fetch?: typeof fetch;
+  // 定期実行と待ち行列を共有するときに渡す。省略すると、この bridge だけの待ち行列を作る。
+  sender?: Sender;
 };
 
 // 本文が空で添付だけの発言に補う本文。server は空の text を受け付けない。
@@ -27,22 +31,6 @@ const ATTACHMENT_ONLY_TEXT = "(本文なし。添付ファイルだけの発言�
 
 // server が応答しないとき、直列キューが undici の既定 (300 秒) まで止まらないようにする打ち切り時間。
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-
-// 失敗した応答から server の detail を取り出す。本文が JSON でなくても落ちない。
-async function readDetail(response: {
-  json(): Promise<unknown>;
-}): Promise<string | undefined> {
-  try {
-    const body: unknown = await response.json();
-    if (typeof body === "object" && body !== null && "detail" in body) {
-      const { detail } = body;
-      return typeof detail === "string" ? detail : undefined;
-    }
-  } catch {
-    // 本文が無い、または JSON でない。detail 無しとして扱う。
-  }
-  return undefined;
-}
 
 // 本文に、送れなかった添付の注記を足す。本文が空なら定型文を本文にする。
 function composeText(text: string, dropped: DroppedAttachment[]): string {
@@ -55,12 +43,6 @@ function composeText(text: string, dropped: DroppedAttachment[]): string {
   }
   return result;
 }
-
-type ConversationConfig = {
-  model: string;
-  effort: string;
-  systemPrompt?: string;
-};
 
 // PUT の config を作る。trigger は server に送らない。systemPrompt が無ければキーごと省く。
 function conversationConfig(
@@ -97,27 +79,10 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
   const fetchFn = options.fetch ?? globalThis.fetch;
 
   // 送信と reset は 1 本の直列キューに通す。PUT と POST が発言の間で入れ違うと、server に届く順が発言の順と変わる。
-  // 利用者は 1 人なので、会話ごとには分けない。
-  let queue: Promise<void> = Promise.resolve();
-  const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
-    const run = queue.then(task);
-    // task が reject してもキューを止めない。
-    queue = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  };
-
-  // 同じ内容の PUT は何も変えない。発言のたびに打つ。
-  const putConversation = (id: string, config: ConversationConfig) =>
-    api.conversations[":id"].$put(
-      {
-        param: { id },
-        json: { config },
-      },
-      { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
-    );
+  // 定期実行と共有するときは、その待ち行列に載る。
+  const sender =
+    options.sender ?? createSender({ api, logger, requestTimeoutMs });
+  const { enqueue, putConversation } = sender;
 
   const deliver = async (
     id: string,
@@ -163,32 +128,13 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
         "todaimori.discord.attachment.dropped_count": dropped.length,
       });
 
-      const put = await putConversation(id, config);
-      if (put.status !== 200 && put.status !== 201) {
-        logger.error("会話の作成に失敗した。", {
-          "todaimori.conversation.id": id,
-          "todaimori.discord.message.id": messageId,
-          "http.response.status_code": put.status,
-          "todaimori.failure.detail": await readDetail(put),
-        });
-        return;
-      }
-
-      const post = await api.conversations[":id"].inputs.$post(
-        {
-          param: { id },
-          json: files.length === 0 ? { text } : { text, files },
-        },
-        { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
-      );
-      if (post.status !== 202) {
-        logger.error("入力の送信に失敗した。", {
-          "todaimori.conversation.id": id,
-          "todaimori.discord.message.id": messageId,
-          "http.response.status_code": post.status,
-          "todaimori.failure.detail": await readDetail(post),
-        });
-      }
+      await sender.deliver({
+        id,
+        config,
+        text,
+        files,
+        context: { "todaimori.discord.message.id": messageId },
+      });
     } catch (error) {
       logger.error("server への送信に失敗した。", {
         "todaimori.conversation.id": id,
