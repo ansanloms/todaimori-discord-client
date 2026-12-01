@@ -28,6 +28,7 @@ type FakeOptions = {
   subcommand?: string;
   group?: string | null;
   channelId?: string;
+  strings?: Record<string, string>;
 };
 
 function fakeInteraction(options: FakeOptions = {}) {
@@ -42,6 +43,7 @@ function fakeInteraction(options: FakeOptions = {}) {
     options: {
       getSubcommandGroup: () => options.group ?? null,
       getSubcommand: () => options.subcommand ?? "ping",
+      getString: (name: string) => options.strings?.[name],
     },
     deferReply,
     editReply,
@@ -269,4 +271,116 @@ test("2000 文字ちょうどの応答は切り詰めない", async () => {
   await handle(interaction);
 
   assert.deepEqual(editReply.mock.calls[0].arguments[0], { content: text });
+});
+
+// toJSON は未設定の項目を undefined で持つので、見る項目だけ取り出す。
+const pickOptions = (options: unknown[]) =>
+  (
+    options as {
+      name: string;
+      description: string;
+      type: number;
+      required: boolean;
+    }[]
+  ).map(({ name, description, type, required }) => ({
+    name,
+    description,
+    type,
+    required,
+  }));
+
+const withOption = [{ name: "name", description: "名前" }];
+
+test("引数を宣言すると、トップの階層のサブコマンドに必須の文字列として出る", () => {
+  const app = new Commands<Env>().command(
+    "a",
+    "説明 a",
+    withOption,
+    async (c) => c.text("a"),
+  );
+
+  const { options } = slashCommand("test", "テスト用。", app).definition;
+
+  const sub = options?.[0] as { options: unknown[] };
+  assert.deepEqual(pickOptions(sub.options), [
+    { name: "name", description: "名前", type: 3, required: true },
+  ]);
+});
+
+test("引数を宣言すると、グループの中のサブコマンドにも出る", () => {
+  const app = new Commands<Env>().route(
+    "grp",
+    "グループ",
+    new Commands<Env>().command("inner", "内側", withOption, async (c) =>
+      c.text("x"),
+    ),
+  );
+
+  const { options } = slashCommand("test", "テスト用。", app).definition;
+
+  const group = options?.[0] as { options: { options: unknown[] }[] };
+  assert.deepEqual(pickOptions(group.options[0]?.options ?? []), [
+    { name: "name", description: "名前", type: 3, required: true },
+  ]);
+});
+
+test("c.option は getString の値を返す", async () => {
+  const app = new Commands<Env>().command(
+    "ping",
+    "疎通",
+    withOption,
+    async (c) => c.text(`got ${c.option("name")}`),
+  );
+  const { handle } = setup(app);
+  const { interaction, editReply } = fakeInteraction({
+    strings: { name: " v " },
+  });
+
+  await handle(interaction);
+
+  assert.deepEqual(editReply.mock.calls[0].arguments[0], {
+    content: "got  v ",
+  });
+});
+
+test("宣言に無い名前を読むと失敗の応答を返し、error を 1 行出す", async () => {
+  const app = new Commands<Env>().command(
+    "ping",
+    "疎通",
+    withOption,
+    async (c) => c.text(c.option("other")),
+  );
+  const { handle, byLevel } = setup(app);
+  const { interaction, editReply } = fakeInteraction({
+    strings: { name: "v" },
+  });
+
+  await handle(interaction);
+
+  assert.deepEqual(editReply.mock.calls[0].arguments[0], {
+    content: "処理に失敗した。",
+  });
+  assert.equal(byLevel("error").length, 1);
+});
+
+test("引数を持たないコマンドでは getString を呼ばない", async () => {
+  const { handle } = setup(pong);
+  const { interaction } = fakeInteraction();
+  const getString = mock.fn((_name: string) => "x");
+  interaction.options.getString = getString;
+
+  await handle(interaction);
+
+  assert.equal(getString.mock.callCount(), 0);
+});
+
+test("大文字の引数名を宣言すると slashCommand が throw する", () => {
+  const app = new Commands<Env>().command(
+    "a",
+    "説明",
+    [{ name: "Name", description: "名前" }],
+    async (c) => c.text("a"),
+  );
+
+  assert.throws(() => slashCommand("test", "テスト用。", app));
 });

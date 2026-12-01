@@ -12,7 +12,11 @@ import { createMessageEntry } from "./discord/messages.ts";
 import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
 import { createReloader } from "./reload.ts";
-import { createSchedulerApi, syncSchedulers } from "./server/schedulers.ts";
+import {
+  createSchedulerApi,
+  listAllSchedulers,
+  syncSchedulers,
+} from "./server/schedulers.ts";
 import { loadSettings } from "./settings/load.ts";
 import type { Settings } from "./settings/load.ts";
 import { usesTriggerAll } from "./settings/resolve.ts";
@@ -131,6 +135,8 @@ async function run(config: Config) {
         }
         return outcome;
       },
+      listSchedulers: () => listAllSchedulers(schedulerApi),
+      triggerScheduler: async (id) => (await schedulerApi.trigger(id)).status,
     }),
   });
   const onMessage = createMessageEntry({

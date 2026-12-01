@@ -49,6 +49,8 @@ function setup(stopConversation: (id: string) => Promise<number>) {
     idPrefix: "prefix",
     stopConversation,
     reload: async () => ({ kind: "busy" }),
+    listSchedulers: async () => ({ status: 200, items: [] }),
+    triggerScheduler: async () => 204,
   });
   return { handle, byLevel };
 }

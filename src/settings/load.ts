@@ -62,6 +62,12 @@ const THREAD_SUFFIX = ".thread";
 const GENERAL_FILE_NAME = "general.md";
 const DISCORD_ID_PATTERN = /^\d+$/;
 const SCHEDULER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_:-]*$/;
+
+// 定期実行の名前として使える文字列か。md のファイル名と、command の引数の両方で使う規則である。
+export function isSchedulerName(name: string): boolean {
+  return SCHEDULER_NAME_PATTERN.test(name);
+}
+
 // server の ID の上限。
 const MAX_ID_LENGTH = 128;
 
@@ -104,7 +110,7 @@ export function parseSchedulerFileName(
   if (name === "general") {
     throw new Error(`ファイル名 ${fileName} の名前 general は予約済みである。`);
   }
-  if (!SCHEDULER_NAME_PATTERN.test(name)) {
+  if (!isSchedulerName(name)) {
     throw new Error(
       `ファイル名 ${fileName} の名前 "${name}" は英数字で始まり、英数字・_・:・- だけからなる必要がある。`,
     );

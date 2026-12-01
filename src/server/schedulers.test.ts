@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { syncSchedulers } from "./schedulers.ts";
+import {
+  createSchedulerApi,
+  listAllSchedulers,
+  syncSchedulers,
+} from "./schedulers.ts";
 import type { SchedulerApi } from "./schedulers.ts";
+import { createApi } from "./api.ts";
 import type { SchedulerDefinition } from "../settings/load.ts";
 
 function def(name: string, schedule = "0 9 * * *"): SchedulerDefinition {
@@ -32,12 +37,15 @@ function setup(existing: string[], overrides: Partial<SchedulerApi> = {}) {
     },
     list: async ({ limit, offset }) => ({
       status: 200,
-      ids: existing.slice(offset, offset + limit),
+      items: existing
+        .slice(offset, offset + limit)
+        .map((id) => ({ id, schedule: "0 9 * * *", once: false })),
     }),
     remove: async (id) => {
       removes.push(id);
       return { status: 204 };
     },
+    trigger: async () => ({ status: 204 }),
     ...overrides,
   };
   return { api, puts, removes };
@@ -130,7 +138,7 @@ test("put が detail 無しで 400 を返したら errors の文は句点で終�
 
 test("list が 200 以外なら remove を 1 度も呼ばない", async () => {
   const { api, removes } = setup(["d:gone"], {
-    list: async () => ({ status: 500, ids: [] }),
+    list: async () => ({ status: 500, items: [] }),
   });
 
   const result = await syncSchedulers({
@@ -185,4 +193,101 @@ test("remove の 404 は errors に載せず、ほかの失敗は載せる", asy
   assert.equal(result.removed, 0);
   assert.equal(result.errors.length, 1);
   assert.ok(result.errors[0]?.includes("d:b"));
+});
+
+test("listAllSchedulers は複数ページを辿って集める", async () => {
+  const ids = Array.from({ length: 150 }, (_, i) => `d:s${i}`);
+  const { api } = setup(ids);
+
+  const result = await listAllSchedulers(api);
+
+  assert.equal(result.status, 200);
+  assert.deepEqual(
+    result.items.map((item) => item.id),
+    ids,
+  );
+});
+
+test("listAllSchedulers は 2 ページ目が 500 ならその status で打ち切る", async () => {
+  const { api } = setup([], {
+    list: async ({ offset }) =>
+      offset === 0
+        ? {
+            status: 200,
+            items: Array.from({ length: 100 }, (_, i) => ({
+              id: `d:s${i}`,
+              schedule: "0 9 * * *",
+              once: false,
+            })),
+          }
+        : { status: 500, items: [] },
+  });
+
+  const result = await listAllSchedulers(api);
+
+  assert.deepEqual(result, { status: 500, items: [] });
+});
+
+// 偽の fetch を通す createSchedulerApi。呼び出しは calls に残す。
+function fakeServer(respond: (method: string, url: URL) => Response) {
+  const calls: { method: string; url: URL }[] = [];
+  const fetchFn = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    calls.push({ method: request.method, url });
+    return respond(request.method, url);
+  }) as typeof fetch;
+  const api = createSchedulerApi(
+    createApi("http://server.test", { fetch: fetchFn }),
+  );
+  return { api, calls };
+}
+
+test("createSchedulerApi.list は limit と offset を query に載せ、input を載せない", async () => {
+  const { api, calls } = fakeServer(() =>
+    Response.json({
+      items: [
+        { id: "d:a", input: "秘密の本文", schedule: "0 9 * * *", once: true },
+      ],
+      limit: 100,
+      offset: 0,
+      count: 1,
+    }),
+  );
+
+  const result = await api.list({ limit: 100, offset: 200 });
+
+  assert.equal(calls[0]?.method, "GET");
+  assert.equal(calls[0]?.url.pathname, "/schedulers");
+  assert.equal(calls[0]?.url.searchParams.get("limit"), "100");
+  assert.equal(calls[0]?.url.searchParams.get("offset"), "200");
+  assert.deepEqual(result, {
+    status: 200,
+    items: [{ id: "d:a", schedule: "0 9 * * *", once: true }],
+  });
+});
+
+test("createSchedulerApi.list は 200 以外なら items を空にする", async () => {
+  const { api } = fakeServer(() => new Response(null, { status: 500 }));
+
+  assert.deepEqual(await api.list({ limit: 100, offset: 0 }), {
+    status: 500,
+    items: [],
+  });
+});
+
+test("createSchedulerApi.trigger は POST /schedulers/<id>/trigger を呼び、status を返す", async () => {
+  const { api, calls } = fakeServer(() => new Response(null, { status: 204 }));
+
+  const result = await api.trigger("d:a");
+
+  assert.equal(calls[0]?.method, "POST");
+  assert.equal(
+    decodeURIComponent(calls[0]?.url.pathname ?? ""),
+    "/schedulers/d:a/trigger",
+  );
+  assert.deepEqual(result, { status: 204 });
 });

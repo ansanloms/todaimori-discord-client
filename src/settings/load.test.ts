@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  isSchedulerName,
   loadSettings,
   parseConversationFileName,
   parseSchedulerFileName,
@@ -561,4 +562,13 @@ test("loadSettings は schedulers が通常ファイルならそのパスつき�
       );
     },
   );
+});
+
+test("isSchedulerName は規則に合う名前だけを真にする", () => {
+  assert.equal(isSchedulerName("morning"), true);
+  assert.equal(isSchedulerName("a_b:c-1"), true);
+  assert.equal(isSchedulerName("a/b"), false);
+  assert.equal(isSchedulerName("-a"), false);
+  assert.equal(isSchedulerName(" "), false);
+  assert.equal(isSchedulerName(""), false);
 });
