@@ -2,7 +2,7 @@ import { InteractionType, MessageFlags } from "discord.js";
 import type { Interaction } from "discord.js";
 import { authorize } from "./authorize.ts";
 import type { Allowed } from "./authorize.ts";
-import type { Logger } from "./logger.ts";
+import type { Logger } from "../logger.ts";
 
 export type InteractionEntryOptions = {
   allowed: Allowed;

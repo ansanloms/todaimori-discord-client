@@ -1,6 +1,6 @@
 import type { ServerEvent } from "@ansanloms/todaimori-server";
 import { EventSourceParserStream } from "eventsource-parser/stream";
-import type { Logger } from "./logger.ts";
+import type { Logger } from "../logger.ts";
 
 // サーバが種別を足すと、ここが欠けて tsc が落ちる。足し忘れに気付くために Record で持つ。
 const knownTypes: Record<ServerEvent["type"], true> = {

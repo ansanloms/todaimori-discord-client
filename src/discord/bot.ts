@@ -1,6 +1,6 @@
 import { Client, Events, GatewayIntentBits } from "discord.js";
 import type { Interaction } from "discord.js";
-import type { Logger } from "./logger.ts";
+import type { Logger } from "../logger.ts";
 
 export type BotOptions = {
   onInteraction: (interaction: Interaction) => Promise<void>;
