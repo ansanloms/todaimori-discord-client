@@ -95,6 +95,7 @@ export type LogAttributes = {
   "todaimori.subscription.retry_delay_ms"?: number;
   "todaimori.event.type"?: string;
   "todaimori.event.handler"?: string;
+  "todaimori.event.data_length"?: number;
   "todaimori.failure.type"?: string;
   "todaimori.failure.title"?: string;
   "todaimori.failure.status"?: number;

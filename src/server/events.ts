@@ -27,7 +27,14 @@ export function parseServerEvent(
   try {
     value = JSON.parse(data);
   } catch (error) {
-    logger.warn("イベントの JSON を読めなかったので捨てる。", { err: error });
+    // JSON.parse の例外の文は入力の先頭の断片を含みうるので、WARN には長さだけを載せる。
+    logger.warn("イベントの JSON を読めなかったので捨てる。", {
+      "todaimori.event.data_length": data.length,
+    });
+    logger.debug("イベントの JSON を読めなかった理由。", {
+      err: error,
+      "todaimori.event.data_length": data.length,
+    });
     return undefined;
   }
   if (
