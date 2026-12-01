@@ -102,6 +102,18 @@ test("同じ階層に同じ名前を 2 度宣言すると throw する", () => {
   assert.throws(() => dup().route("a", "グループ", dup()), /a/);
 });
 
+test("グループに説明か定義のどちらかが欠けていれば throw する", () => {
+  const sub = new Commands<Env>().command("b", "b", async (c) => c.text("b"));
+  assert.throws(
+    () => new Commands<Env>().route("a", "x", undefined as never),
+    /説明と定義/,
+  );
+  assert.throws(
+    () => new Commands<Env>().route("a", undefined as never, sub),
+    /説明と定義/,
+  );
+});
+
 test("グループの中にグループを掛けた宣言は slashCommand が throw する", () => {
   const inner = new Commands<Env>().route(
     "deep",
@@ -200,7 +212,7 @@ test("処理が reject しても、失敗の応答を返し、error を 1 行出
 });
 
 test("宣言に無いサブコマンドは未対応の旨を返す", async () => {
-  const { handle } = setup(pong);
+  const { handle, byLevel } = setup(pong);
   const { interaction, editReply } = fakeInteraction({ subcommand: "unknown" });
 
   await handle(interaction);
@@ -208,6 +220,8 @@ test("宣言に無いサブコマンドは未対応の旨を返す", async () =>
   assert.deepEqual(editReply.mock.calls[0].arguments[0], {
     content: "未対応のサブコマンドである。",
   });
+  assert.equal(editReply.mock.callCount(), 1);
+  assert.equal(byLevel("ERROR").length, 0);
 });
 
 test("2000 文字を超える応答は上限に収め、末尾に省いた旨を付ける", async () => {
@@ -247,6 +261,27 @@ test("切れ目がサロゲートペアの途中に当たる応答は 1 つ手�
   assert.ok(content.endsWith("(長いので以降を省いた。)"));
 });
 
+test("切れ目の直前が上位サロゲートの両端の値でも 1 つ手前で切る", async () => {
+  const notice = "\n(長いので以降を省いた。)";
+  const cut = 2000 - notice.length;
+  for (const char of ["\u{10000}", "\u{10FFFF}"]) {
+    const text = "a".repeat(cut - 1) + char + "a".repeat(100);
+    const app = new Commands<Env>().command("ping", "疎通", async (c) =>
+      c.text(text),
+    );
+    const { handle } = setup(app);
+    const { interaction, editReply } = fakeInteraction();
+
+    await handle(interaction);
+
+    const { content } = editReply.mock.calls[0].arguments[0] as {
+      content: string;
+    };
+    assert.ok(content.isWellFormed(), `U+${char.codePointAt(0)?.toString(16)}`);
+    assert.ok(content.length <= 2000);
+  }
+});
+
 test("2000 文字ちょうどの応答は切り詰めない", async () => {
   const text = "あ".repeat(2000);
   const app = new Commands<Env>().command("ping", "疎通", async (c) =>
@@ -258,6 +293,26 @@ test("2000 文字ちょうどの応答は切り詰めない", async () => {
   await handle(interaction);
 
   assert.deepEqual(editReply.mock.calls[0].arguments[0], { content: text });
+});
+
+test("getSubcommandGroup は必須にせずに呼び、getString は必須で呼ぶ", async () => {
+  const app = new Commands<Env>().command(
+    "ping",
+    "疎通",
+    [{ name: "name", description: "名前" }],
+    async (c) => c.text(c.option("name")),
+  );
+  const { handle } = setup(app);
+  const { interaction } = fakeInteraction();
+  const getSubcommandGroup = mock.fn((_required: boolean) => null);
+  const getString = mock.fn((_name: string, _required: boolean) => "v");
+  interaction.options.getSubcommandGroup = getSubcommandGroup;
+  interaction.options.getString = getString;
+
+  await handle(interaction);
+
+  assert.deepEqual(getSubcommandGroup.mock.calls[0].arguments, [false]);
+  assert.deepEqual(getString.mock.calls[0].arguments, ["name", true]);
 });
 
 // toJSON は未設定の項目を undefined で持つので、見る項目だけ取り出す。

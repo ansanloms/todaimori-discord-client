@@ -113,6 +113,18 @@ test("初めての ID は duplicate: false", () => {
   });
 });
 
+test("requested 以外のイベントは duplicate: false を返す", () => {
+  const state = createEventState();
+  assert.deepEqual(state.apply(running("c1")), { duplicate: false });
+  assert.deepEqual(state.apply(idle("c1")), { duplicate: false });
+  for (const type of ["resolved", "rejected"] as const) {
+    state.apply(approval("requested", "a1"));
+    assert.deepEqual(state.apply(approval(type, "a1")), { duplicate: false });
+    state.apply(question("requested", "q1"));
+    assert.deepEqual(state.apply(question(type, "q1")), { duplicate: false });
+  }
+});
+
 test("reset をまたいだ同じ ID の requested は duplicate: true で、待ちに復元される", () => {
   const state = createEventState({ now: () => EXPIRES_MS - 1000 });
   state.apply(approval("requested", "a1"));

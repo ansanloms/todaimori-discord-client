@@ -371,6 +371,125 @@ test("200 以外・例外・画像として読めないバイト列を落とし�
   );
 });
 
+test("長辺も base64 後の長さも上限ちょうどの画像は、再エンコードせず元のバイト列で返る", async () => {
+  // GIF は再エンコードすると PNG になるので、元のバイト列のまま返ったかを種別で見分けられる。
+  const bytes = await image(100, 60, "gif");
+  const { fetchFn } = setupFetch({ "https://cdn.test/a": ok(bytes) });
+
+  const result = await prepareFiles(
+    [attachment({ contentType: "image/gif" })],
+    {
+      fetch: fetchFn,
+      timeoutMs: 1000,
+      limits: {
+        maxImageEdge: 100,
+        maxImageBase64Length: Math.ceil(bytes.length / 3) * 4,
+      },
+    },
+  );
+
+  assert.deepEqual(result.files, [
+    { mediaType: "image/gif", data: bytes.toString("base64") },
+  ]);
+});
+
+test("縮小は上限より小さい画像を拡大しない", async () => {
+  // 雑音入りの小さい JPEG。base64 後の上限は超えるが、長辺は上限に収まる。
+  const raw = Buffer.alloc(40 * 30 * 3);
+  for (let i = 0; i < raw.length; i++) {
+    raw[i] = (i * 7919) % 256;
+  }
+  const bytes = await sharp(raw, {
+    raw: { width: 40, height: 30, channels: 3 },
+  })
+    .jpeg({ quality: 100 })
+    .toBuffer();
+  // 前提: 入力の base64 が上限を超え、縮小の経路を通る。
+  assert.ok(bytes.toString("base64").length > 2000);
+  const { fetchFn } = setupFetch({ "https://cdn.test/a": ok(bytes) });
+
+  const result = await prepareFiles(
+    [attachment({ contentType: "image/jpeg" })],
+    {
+      fetch: fetchFn,
+      timeoutMs: 1000,
+      limits: { maxImageBase64Length: 2000 },
+    },
+  );
+
+  assert.equal(result.dropped.length, 0);
+  assert.equal(result.files.length, 1);
+  const meta = await sharp(
+    Buffer.from(result.files[0]?.data ?? "", "base64"),
+  ).metadata();
+  assert.equal(meta.width, 40);
+});
+
+test("縮めた後の base64 の長さが上限ちょうどなら残す", async () => {
+  const bytes = await image(200, 100);
+  const edge = { maxImageEdge: 100 };
+  const first = await prepareFiles([attachment()], {
+    fetch: setupFetch({ "https://cdn.test/a": ok(bytes) }).fetchFn,
+    timeoutMs: 1000,
+    limits: edge,
+  });
+  const data = first.files[0]?.data ?? "";
+  assert.ok(data.length > 0);
+
+  const second = await prepareFiles([attachment()], {
+    fetch: setupFetch({ "https://cdn.test/a": ok(bytes) }).fetchFn,
+    timeoutMs: 1000,
+    limits: { ...edge, maxImageBase64Length: data.length },
+  });
+
+  assert.deepEqual(second.dropped, []);
+  assert.equal(second.files[0]?.data, data);
+});
+
+test("取得の上限ちょうどの PDF は、申告・Content-Length・body のどれでも落とさない", async () => {
+  const n = 40;
+  const bytes = new Uint8Array(n).fill(65);
+  bytes.set(new TextEncoder().encode("%PDF-"));
+  const { fetchFn } = setupFetch({
+    "https://cdn.test/a": () =>
+      new Response(bytes, {
+        status: 200,
+        headers: { "content-length": String(n) },
+      }),
+  });
+
+  const result = await prepareFiles(
+    [attachment({ contentType: "application/pdf", size: n })],
+    { fetch: fetchFn, timeoutMs: 1000, limits: { maxFetchBytes: n } },
+  );
+
+  assert.equal(result.files.length, 1);
+  assert.deepEqual(result.dropped, []);
+});
+
+test("合計がちょうど上限なら、どちらの添付も送る", async () => {
+  const pdf = (n: number) => {
+    const bytes = new Uint8Array(n).fill(65);
+    bytes.set(new TextEncoder().encode("%PDF-"));
+    return bytes;
+  };
+  const { fetchFn } = setupFetch({
+    "https://cdn.test/1": ok(pdf(30)),
+    "https://cdn.test/2": ok(pdf(30)),
+  });
+
+  const result = await prepareFiles(
+    [
+      attachment({ url: "https://cdn.test/1", contentType: "application/pdf" }),
+      attachment({ url: "https://cdn.test/2", contentType: "application/pdf" }),
+    ],
+    { fetch: fetchFn, timeoutMs: 1000, limits: { maxTotalBase64Length: 80 } },
+  );
+
+  assert.equal(result.files.length, 2);
+  assert.deepEqual(result.dropped, []);
+});
+
 test("縮小しても base64 後の上限を超える画像は落とす", async () => {
   const bytes = await image(200, 200);
   const { fetchFn } = setupFetch({ "https://cdn.test/a": ok(bytes) });

@@ -416,6 +416,54 @@ test("404 で無効になった後の自由入力の modal の submit は描き�
   assert.equal(s.edits.length, editsBefore);
 });
 
+// select を受けて描き直しを積んだ後、書き換えが走る前に項目を入れ替える。
+async function selectThenReplace(
+  s: Awaited<ReturnType<typeof posted>>,
+  replace: () => void,
+) {
+  const { interaction } = selectInteraction("qs:k1:sel:0", ["0"]);
+  const deferUpdate = mock.fn(async () => {
+    replace();
+  });
+  interaction.deferUpdate = deferUpdate;
+  await s.questions.handle(interaction);
+  await flush();
+  // 入れ替えが deferUpdate の中で実際に起きたことを確かめる。
+  assert.equal(deferUpdate.mock.callCount(), 1);
+}
+
+test("描き直しが走る前に項目が消えていたら、投稿に触れず、エラーも出さない", async () => {
+  const s = await posted();
+  await selectThenReplace(s, () => s.table.delete("k1"));
+  assert.deepEqual(s.edits, []);
+  assert.deepEqual(
+    s.logs().filter((l) => l.severityText === "ERROR"),
+    [],
+  );
+});
+
+test("描き直しが走る前に投稿のメッセージ ID が無い項目へ入れ替わっていたら、投稿に触れない", async () => {
+  const s = await posted();
+  await selectThenReplace(s, () => {
+    s.table.delete("k1");
+    s.table.add({
+      kind: "question",
+      question: question(),
+      draft: [
+        { selected: [], text: "" },
+        { selected: [], text: "" },
+      ],
+      conversationId: "discord:100",
+      channelId: "100",
+    });
+  });
+  assert.equal(s.edits.length, 0);
+  assert.deepEqual(
+    s.logs().filter((l) => l.severityText === "ERROR"),
+    [],
+  );
+});
+
 const NOT_FOUND = ephemeral("既に答えが出たか、期限が切れたか、打ち切られた。");
 
 test("閉じた投稿の操作は reply だけで、送らず、modal も開かず、投稿に触らない", async () => {
@@ -760,8 +808,14 @@ test("承認の custom_id や形に合わないものは warn を出して何も
     await s.questions.handle(interaction);
     assert.deepEqual(calls, [], customId);
   }
+  // select でも、sel 以外の action や知らない custom_id は何も応答しない。
+  for (const customId of ["unknown", "qs:k1:send"]) {
+    const { interaction, calls } = selectInteraction(customId, ["0"]);
+    await s.questions.handle(interaction);
+    assert.deepEqual(calls, [], customId);
+  }
   const warns = s.logs().filter((l) => l.severityText === "WARN");
-  assert.equal(warns.length, 3);
+  assert.equal(warns.length, 5);
   assert.ok(!JSON.stringify(warns).includes("unknown"));
 });
 

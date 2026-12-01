@@ -36,6 +36,29 @@ test("createSerialQueue: 同じ key の task は push した順に 1 件ずつ�
   assert.deepEqual(events, ["start1", "end1", "start2"]);
 });
 
+test("createSerialQueue: 先の task が終わっても、後ろに積まれた task が残る間は順序を保つ", async () => {
+  const queue = createSerialQueue();
+  const events: string[] = [];
+  const gate = deferred();
+  queue.push("a", async () => {
+    events.push("A");
+  });
+  queue.push("a", async () => {
+    events.push("B");
+    await gate.promise;
+  });
+  await flush();
+  queue.push("a", async () => {
+    events.push("C");
+  });
+  await flush();
+  assert.deepEqual(events, ["A", "B"]);
+
+  gate.resolve();
+  await queue.close(1000);
+  assert.deepEqual(events, ["A", "B", "C"]);
+});
+
 test("createSerialQueue: 別の key の task は並行に走る", async () => {
   const queue = createSerialQueue();
   const events: string[] = [];

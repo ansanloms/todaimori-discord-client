@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ServerEvent } from "../server/events.ts";
 import { collectingLogger } from "../testing/logs.ts";
-import { type ChannelLookup, createPoster } from "./post.ts";
+import type { Client } from "discord.js";
+import { type ChannelLookup, createPoster, discordChannels } from "./post.ts";
 
 async function flush() {
   for (let i = 0; i < 20; i++) {
@@ -185,6 +186,18 @@ test("createPoster: failure は固定文を送り、detail は送信内容に含
         l.severityText === "ERROR" &&
         l.attributes["todaimori.failure.detail"] === "secret detail",
     ),
+  );
+});
+
+test("createPoster: 対象外の会話の failure は resolveChannel も ERROR も出さない", async () => {
+  const { poster, resolved, sent, logs } = setup();
+  poster.onEvent(failure("slack:100", "x"));
+  await poster.drain();
+  assert.deepEqual(resolved, []);
+  assert.deepEqual(sent, []);
+  assert.equal(
+    logs().some((l) => l.severityText === "ERROR"),
+    false,
   );
 });
 
@@ -389,6 +402,18 @@ test("createPoster.run: channel を使えなければ task を呼ばず false �
   assert.ok(logs().some((l) => l.severityText === "WARN"));
 });
 
+test("createPoster.run: channel が見つからない・送れないなら task を呼ばず false を返す", async () => {
+  for (const kind of ["missing", "unsendable"] as const) {
+    const { poster } = setup(async () => ({ kind }));
+    let called = false;
+    const ok = await poster.run("discord:100", "100", async () => {
+      called = true;
+    });
+    assert.equal(ok, false, kind);
+    assert.equal(called, false, kind);
+  }
+});
+
 test("createPoster.run: task が投げたら error を残して false を返す", async () => {
   const { poster, logs } = runSetup();
   const ok = await poster.run("discord:100", "100", async () => {
@@ -404,4 +429,23 @@ test("createPoster.run: drain の後は積めず false を返す", async () => {
   const ok = await poster.run("discord:100", "100", async () => {});
   assert.equal(ok, false);
   assert.ok(logs().some((l) => l.severityText === "WARN"));
+});
+
+test("discordChannels: fetch が null なら missing、送れなければ unsendable、送れれば ok を返す", async () => {
+  const lookup = (channel: unknown) =>
+    discordChannels({
+      channels: { fetch: async () => channel },
+    } as unknown as Client)("1");
+
+  assert.deepEqual(await lookup(null), { kind: "missing" });
+  assert.deepEqual(await lookup({ isSendable: () => false }), {
+    kind: "unsendable",
+  });
+  const ok = await lookup({
+    isSendable: () => true,
+    isDMBased: () => false,
+    guildId: "g9",
+  });
+  assert.equal(ok.kind, "ok");
+  assert.equal(ok.kind === "ok" ? ok.guildId : undefined, "g9");
 });
