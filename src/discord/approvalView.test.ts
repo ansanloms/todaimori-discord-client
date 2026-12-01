@@ -6,8 +6,8 @@ import {
   approvalContent,
   approvalResultContent,
   reasonModal,
-  staleContent,
 } from "./approvalView.ts";
+import { staleContent } from "./text.ts";
 
 function approval(overrides: Partial<Approval> = {}): Approval {
   return {

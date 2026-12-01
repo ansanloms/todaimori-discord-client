@@ -447,6 +447,39 @@ test("送信が 5xx・通信の失敗: もう一度押すよう知らせ、部�
   }
 });
 
+test("閉じた投稿の操作は reply だけで、送らず、modal も開かず、投稿に触らない", async () => {
+  const NOT_FOUND = ephemeral(
+    "既に答えが出たか、期限が切れたか、打ち切られた。",
+  );
+  // 解決で項目を消した後 (部品の残った投稿)、404 で無効にした後 (項目が残る) の両方。
+  for (const close of ["resolved", "invalid"] as const) {
+    const s = await posted({ answer: async () => ({ status: 404 }) });
+    if (close === "resolved") {
+      s.approvals.onEvent(resolved(approval()), { duplicate: false });
+    } else {
+      await s.approvals.handle(buttonInteraction("ap:k1:allow").interaction);
+    }
+    await flush();
+    const answeredBefore = s.answered.length;
+    const editsBefore = s.edits.length;
+    const made = [
+      buttonInteraction("ap:k1:allow"),
+      buttonInteraction("ap:k1:always"),
+      buttonInteraction("ap:k1:deny"),
+      buttonInteraction("ap:k1:reason"),
+      modalInteraction("ap:k1:reasonModal", "理由"),
+    ];
+    for (const { interaction, calls } of made) {
+      await s.approvals.handle(interaction);
+      assert.deepEqual(calls, ["reply"], close);
+      assert.deepEqual(interaction.reply.mock.calls[0].arguments[0], NOT_FOUND);
+    }
+    await flush();
+    assert.equal(s.answered.length, answeredBefore, close);
+    assert.equal(s.edits.length, editsBefore, close);
+  }
+});
+
 test("古い投稿のボタン: 部品を外して無効にし、ephemeral で伝える", async () => {
   const s = setup();
   const { interaction, calls } = buttonInteraction("ap:zzzz:allow", "元の本文");
