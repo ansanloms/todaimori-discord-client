@@ -1,10 +1,6 @@
 import { prepareFiles } from "./files.ts";
 import type { DroppedAttachment } from "./files.ts";
-import {
-  type ConversationConfig,
-  conversationConfig,
-  readDetail,
-} from "./send.ts";
+import { type ConversationConfig, conversationConfig } from "./send.ts";
 import type { Sender } from "./send.ts";
 import type {
   IncomingAttachment,
@@ -12,7 +8,7 @@ import type {
 } from "../discord/messages.ts";
 import type { Logger } from "../logger.ts";
 import type { Api } from "../server/api.ts";
-import { DEFAULT_REQUEST_TIMEOUT_MS } from "../server/http.ts";
+import { DEFAULT_REQUEST_TIMEOUT_MS, readDetail } from "../server/http.ts";
 import { conversationId, resolveConversation } from "../settings/resolve.ts";
 import type { Place, ResolvedConversation } from "../settings/resolve.ts";
 import type { Settings } from "../settings/load.ts";

@@ -1,6 +1,6 @@
 import type { Logger, LogAttributes } from "../logger.ts";
 import type { Api } from "../server/api.ts";
-import { DEFAULT_REQUEST_TIMEOUT_MS } from "../server/http.ts";
+import { DEFAULT_REQUEST_TIMEOUT_MS, readDetail } from "../server/http.ts";
 import type { ResolvedConversation } from "../settings/resolve.ts";
 import type { PreparedFile } from "./files.ts";
 
@@ -54,22 +54,6 @@ export type SenderOptions = {
   // server への要求 1 回ごとの打ち切り時間 (ミリ秒)。
   requestTimeoutMs?: number;
 };
-
-// 失敗した応答から server の detail を取り出す。本文が JSON でなくても落ちない。
-export async function readDetail(response: {
-  json(): Promise<unknown>;
-}): Promise<string | undefined> {
-  try {
-    const body: unknown = await response.json();
-    if (typeof body === "object" && body !== null && "detail" in body) {
-      const { detail } = body;
-      return typeof detail === "string" ? detail : undefined;
-    }
-  } catch {
-    // 本文が無い、または JSON でない。detail 無しとして扱う。
-  }
-  return undefined;
-}
 
 // 会話の作成 (PUT) と入力の送信 (POST) を 1 本の直列キューに通す送り手を作る。
 export function createSender(options: SenderOptions): Sender {
