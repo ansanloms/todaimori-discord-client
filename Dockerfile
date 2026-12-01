@@ -1,5 +1,10 @@
 # syntax=docker/dockerfile:1
-FROM docker.io/node:26-trixie-slim
+
+# Node の版。正本は .node-version で、既定値は置かない (渡し忘れると build が失敗する)。
+# CI は docker.yml が .node-version を読んで build-arg で渡す。
+# 手元で build するときは `docker build --build-arg NODE_VERSION="$(cat .node-version)" .` とする。
+ARG NODE_VERSION
+FROM docker.io/node:${NODE_VERSION}-trixie-slim
 
 # tzdata: 実行時に渡す TZ (環境変数) を解決するため。
 # tini: PID 1 として孤児 process を回収するため (ENTRYPOINT)。

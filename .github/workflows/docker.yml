@@ -40,12 +40,16 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Read Node version
+        id: node
+        run: echo "version=$(cat .node-version)" >> "$GITHUB_OUTPUT"
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v4.4.1
       - name: Build image
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
+          build-args: NODE_VERSION=${{ steps.node.outputs.version }}
           platforms: linux/amd64
           push: false
   # release を公開したときだけ、GHCR にイメージを push する。
@@ -63,6 +67,9 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Read Node version
+        id: node
+        run: echo "version=$(cat .node-version)" >> "$GITHUB_OUTPUT"
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v4.4.1
       - name: Login to GHCR
@@ -84,6 +91,7 @@ jobs:
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
+          build-args: NODE_VERSION=${{ steps.node.outputs.version }}
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
