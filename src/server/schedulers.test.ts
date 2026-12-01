@@ -1,0 +1,188 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { syncSchedulers } from "./schedulers.ts";
+import type { SchedulerApi } from "./schedulers.ts";
+import type { SchedulerDefinition } from "../settings/load.ts";
+
+function def(name: string, schedule = "0 9 * * *"): SchedulerDefinition {
+  return {
+    name,
+    path: `/cfg/schedulers/${name}.md`,
+    schedule,
+    once: false,
+    conversation: "ignored",
+    model: "ignored",
+    effort: "ignored",
+    body: `body-${name}`,
+  };
+}
+
+function defs(...names: string[]) {
+  return new Map(names.map((name) => [name, def(name)]));
+}
+
+// 呼び出しを記録する SchedulerApi。existing が server の一覧、overrides で応答を差し替える。
+function setup(existing: string[], overrides: Partial<SchedulerApi> = {}) {
+  const puts: { id: string; body: unknown }[] = [];
+  const removes: string[] = [];
+  const api: SchedulerApi = {
+    put: async (id, body) => {
+      puts.push({ id, body });
+      return { status: 201 };
+    },
+    list: async ({ limit, offset }) => ({
+      status: 200,
+      ids: existing.slice(offset, offset + limit),
+    }),
+    remove: async (id) => {
+      removes.push(id);
+      return { status: 204 };
+    },
+    ...overrides,
+  };
+  return { api, puts, removes };
+}
+
+test("ファイルの定義を、ID と input・schedule・once だけで put する", async () => {
+  const { api, puts } = setup([]);
+
+  const result = await syncSchedulers({
+    api,
+    idPrefix: "d",
+    definitions: defs("a"),
+  });
+
+  assert.deepEqual(puts, [
+    {
+      id: "d:a",
+      body: { input: "body-a", schedule: "0 9 * * *", once: false },
+    },
+  ]);
+  assert.equal(result.registered, 1);
+  assert.deepEqual(result.errors, []);
+});
+
+test("接頭辞を持ちファイルに無い定義だけを remove する", async () => {
+  const { api, removes } = setup([
+    "d:keep",
+    "d:gone",
+    "other:x",
+    "dev:x",
+    "plain",
+  ]);
+
+  const result = await syncSchedulers({
+    api,
+    idPrefix: "d",
+    definitions: defs("keep"),
+  });
+
+  assert.deepEqual(removes, ["d:gone"]);
+  assert.equal(result.removed, 1);
+});
+
+test("一覧が複数ページにまたがっても、全件を辿って突き合わせる", async () => {
+  const existing = Array.from({ length: 100 }, (_, i) => `d:n${i}`);
+  existing.push("d:last");
+  const { api, removes } = setup(existing);
+
+  await syncSchedulers({ api, idPrefix: "d", definitions: defs("n0") });
+
+  assert.equal(removes.length, 100);
+  assert.ok(removes.includes("d:last"));
+  assert.ok(!removes.includes("d:n0"));
+});
+
+test("put が 400 を返した定義は errors に載せ、残りの登録と削除は続ける", async () => {
+  const { api, removes } = setup(["d:gone"], {
+    put: async (id) =>
+      id === "d:bad" ? { status: 400, detail: "cron が不正" } : { status: 201 },
+  });
+
+  const result = await syncSchedulers({
+    api,
+    idPrefix: "d",
+    definitions: defs("bad", "good"),
+  });
+
+  assert.equal(result.registered, 1);
+  assert.equal(result.errors.length, 1);
+  assert.ok(result.errors[0]?.includes("/cfg/schedulers/bad.md"));
+  assert.ok(result.errors[0]?.includes("cron が不正"));
+  assert.deepEqual(removes, ["d:gone"]);
+});
+
+test("put が detail 無しで 400 を返したら errors の文は句点で終わる", async () => {
+  const { api } = setup([], {
+    put: async () => ({ status: 400 }),
+  });
+
+  const result = await syncSchedulers({
+    api,
+    idPrefix: "d",
+    definitions: defs("bad"),
+  });
+
+  assert.deepEqual(result.errors, [
+    "/cfg/schedulers/bad.md: server が定義を受け付けなかった (status 400)。",
+  ]);
+});
+
+test("list が 200 以外なら remove を 1 度も呼ばない", async () => {
+  const { api, removes } = setup(["d:gone"], {
+    list: async () => ({ status: 500, ids: [] }),
+  });
+
+  const result = await syncSchedulers({
+    api,
+    idPrefix: "d",
+    definitions: defs("a"),
+  });
+
+  assert.deepEqual(removes, []);
+  assert.equal(result.errors.length, 1);
+});
+
+test("put が reject したら remove を 1 度も呼ばずに reject する", async () => {
+  const { api, removes } = setup(["d:gone"], {
+    put: async () => {
+      throw new Error("接続できない");
+    },
+  });
+
+  await assert.rejects(
+    syncSchedulers({ api, idPrefix: "d", definitions: defs("a") }),
+    /接続できない/,
+  );
+  assert.deepEqual(removes, []);
+});
+
+test("list が reject したら remove を 1 度も呼ばずに reject する", async () => {
+  const { api, removes } = setup(["d:gone"], {
+    list: async () => {
+      throw new Error("打ち切り");
+    },
+  });
+
+  await assert.rejects(
+    syncSchedulers({ api, idPrefix: "d", definitions: defs("a") }),
+    /打ち切り/,
+  );
+  assert.deepEqual(removes, []);
+});
+
+test("remove の 404 は errors に載せず、ほかの失敗は載せる", async () => {
+  const { api } = setup(["d:a", "d:b"], {
+    remove: async (id) => ({ status: id === "d:a" ? 404 : 500 }),
+  });
+
+  const result = await syncSchedulers({
+    api,
+    idPrefix: "d",
+    definitions: defs(),
+  });
+
+  assert.equal(result.removed, 0);
+  assert.equal(result.errors.length, 1);
+  assert.ok(result.errors[0]?.includes("d:b"));
+});

@@ -7,7 +7,8 @@ import type { Settings } from "../settings/load.ts";
 export type InputBridgeOptions = {
   api: Api;
   idPrefix: string;
-  conversations: Settings["conversations"];
+  // 発言のたびに引く。reload で差し替えた設定を、次の発言から効かせるため。
+  conversations: () => Settings["conversations"];
   logger: Logger;
   // server への要求 1 回ごとの打ち切り時間 (ミリ秒)。
   requestTimeoutMs?: number;
@@ -99,7 +100,7 @@ export function createInputBridge(
 
   return async (message) => {
     const { place, messageId, text, mentioned } = message;
-    const resolved = resolveConversation(conversations, place);
+    const resolved = resolveConversation(conversations(), place);
     if (resolved.trigger === "mention" && !mentioned) {
       return;
     }

@@ -220,3 +220,53 @@ test("宣言に無いサブコマンドは未対応の旨を返す", async () =>
     content: "未対応のサブコマンドである。",
   });
 });
+
+test("2000 文字を超える応答は上限に収め、末尾に省いた旨を付ける", async () => {
+  const app = new Commands<Env>().command("ping", "疎通", async (c) =>
+    c.text("あ".repeat(2001)),
+  );
+  const { handle } = setup(app);
+  const { interaction, editReply } = fakeInteraction();
+
+  await handle(interaction);
+
+  const { content } = editReply.mock.calls[0].arguments[0] as {
+    content: string;
+  };
+  assert.equal(content.length, 2000);
+  assert.ok(content.endsWith("(長いので以降を省いた。)"));
+});
+
+test("切れ目がサロゲートペアの途中に当たる応答は 1 つ手前で切る", async () => {
+  const notice = "\n(長いので以降を省いた。)";
+  const cut = 2000 - notice.length;
+  // 絵文字の上位サロゲートがちょうど切れ目の直前に来る。
+  const text = "a".repeat(cut - 1) + "😀" + "a".repeat(100);
+  const app = new Commands<Env>().command("ping", "疎通", async (c) =>
+    c.text(text),
+  );
+  const { handle } = setup(app);
+  const { interaction, editReply } = fakeInteraction();
+
+  await handle(interaction);
+
+  const { content } = editReply.mock.calls[0].arguments[0] as {
+    content: string;
+  };
+  assert.ok(content.length <= 2000);
+  assert.ok(content.isWellFormed());
+  assert.ok(content.endsWith("(長いので以降を省いた。)"));
+});
+
+test("2000 文字ちょうどの応答は切り詰めない", async () => {
+  const text = "あ".repeat(2000);
+  const app = new Commands<Env>().command("ping", "疎通", async (c) =>
+    c.text(text),
+  );
+  const { handle } = setup(app);
+  const { interaction, editReply } = fakeInteraction();
+
+  await handle(interaction);
+
+  assert.deepEqual(editReply.mock.calls[0].arguments[0], { content: text });
+});

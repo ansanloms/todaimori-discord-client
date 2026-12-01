@@ -44,7 +44,12 @@ function setup(stopConversation: (id: string) => Promise<number>) {
     "todaimori",
     "todaimori を操作する。",
     stop,
-  ).handler({ logger, idPrefix: "prefix", stopConversation });
+  ).handler({
+    logger,
+    idPrefix: "prefix",
+    stopConversation,
+    reload: async () => ({ kind: "busy" }),
+  });
   return { handle, byLevel };
 }
 

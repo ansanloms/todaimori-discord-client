@@ -11,13 +11,16 @@ import { registerCommands } from "./discord/slash.ts";
 import { createMessageEntry } from "./discord/messages.ts";
 import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
+import { createReloader } from "./reload.ts";
+import { createSchedulerApi, syncSchedulers } from "./server/schedulers.ts";
 import { loadSettings } from "./settings/load.ts";
+import type { Settings } from "./settings/load.ts";
 import { usesTriggerAll } from "./settings/resolve.ts";
 
 async function run(config: Config) {
   const logger = createLogger({ level: config.logLevel });
 
-  let settings: Awaited<ReturnType<typeof loadSettings>>;
+  let settings: Settings;
   try {
     settings = await loadSettings(config.configDir, config.idPrefix);
   } catch (error) {
@@ -40,6 +43,52 @@ async function run(config: Config) {
   logger.info("イベントの購読先を決めた。", {
     url: `${eventsUrl.origin}${eventsUrl.pathname}`,
   });
+  // 本文を受け取る intent は Client を作る時点で決まる。reload では付け直せない。
+  const messageContent = usesTriggerAll(settings.conversations);
+  const schedulerApi = createSchedulerApi(api);
+  const reloader = createReloader({
+    load: () => loadSettings(config.configDir, config.idPrefix),
+    apply: (next) => {
+      settings = next;
+      if (usesTriggerAll(next.conversations) && !messageContent) {
+        const notice =
+          "trigger: all の設定が入ったが、発言の本文を受け取る設定は起動時に決まる。反映には再起動が要る。";
+        logger.warn(notice);
+        return [notice];
+      }
+      return [];
+    },
+    sync: (target) =>
+      syncSchedulers({
+        api: schedulerApi,
+        idPrefix: config.idPrefix,
+        definitions: target.schedulers.definitions,
+      }),
+  });
+  const logSync = (
+    label: string,
+    result: { registered: number; removed: number; errors: string[] },
+  ) => {
+    logger.info(label, {
+      registered: result.registered,
+      removed: result.removed,
+      errors: result.errors.length,
+    });
+    for (const detail of result.errors) {
+      logger.error("定期実行の同期でエラーが出た。", { detail });
+    }
+  };
+  // 揃えは login を待たせない。失敗しても動き続け、server が戻ったら reload で揃え直す。
+  reloader.sync(settings).then(
+    (result) => {
+      if (result !== undefined) {
+        logSync("定期実行を server と揃えた。", result);
+      }
+    },
+    (error: unknown) => {
+      logger.error("定期実行を server と揃えられなかった。", { err: error });
+    },
+  );
   // slash command の処理を差し込む。#18 は handle の振り分けを広げる。
   const onInteraction = createInteractionEntry({
     allowed: { guildId: config.guildId, userId: config.userId },
@@ -53,6 +102,35 @@ async function run(config: Config) {
         });
         return res.status;
       },
+      reload: async () => {
+        const outcome = await reloader.reload();
+        switch (outcome.kind) {
+          case "busy":
+            break;
+          case "load-failed":
+            logger.error("設定の読み直しに失敗した。", {
+              detail: outcome.message,
+            });
+            break;
+          case "sync-failed":
+            logger.error("定期実行を server と揃えられなかった。", {
+              detail: outcome.message,
+            });
+            break;
+          case "done":
+            for (const warning of outcome.settings.warnings) {
+              logger.warn("設定の読み込みで警告が出た。", { detail: warning });
+            }
+            logger.info("設定を読み直した。", {
+              channels: outcome.settings.conversations.channels.size,
+              threads: outcome.settings.conversations.threads.size,
+              schedulers: outcome.settings.schedulers.definitions.size,
+            });
+            logSync("定期実行を server と揃えた。", outcome.sync);
+            break;
+        }
+        return outcome;
+      },
     }),
   });
   const onMessage = createMessageEntry({
@@ -61,14 +139,14 @@ async function run(config: Config) {
     handle: createInputBridge({
       api,
       idPrefix: config.idPrefix,
-      conversations: settings.conversations,
+      conversations: () => settings.conversations,
       logger,
     }),
   });
   const client = createBot(logger, {
     onInteraction,
     onMessage,
-    messageContent: usesTriggerAll(settings.conversations),
+    messageContent,
   });
   // 登録の失敗では起動を止めない。command が古いまま動くだけで、再起動すれば直せる。
   client.once(Events.ClientReady, (readyClient) => {

@@ -5,6 +5,27 @@ import type { Logger } from "../logger.ts";
 
 export type Reply = { content: string };
 
+// Discord の応答 (content) の上限。
+const MAX_CONTENT_LENGTH = 2000;
+const TRUNCATED_NOTICE = "\n(長いので以降を省いた。)";
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+// 上限を超える応答は、editReply が拒まれないよう末尾を切り、省いた旨を付ける。
+function fitContent(content: string): string {
+  if (content.length <= MAX_CONTENT_LENGTH) {
+    return content;
+  }
+  let end = MAX_CONTENT_LENGTH - TRUNCATED_NOTICE.length;
+  // 切れ目がサロゲートペアの途中だと上位サロゲートだけが残り壊れた文字列になるので、1 つ手前で切る。
+  if (isHighSurrogate(content.charCodeAt(end - 1))) {
+    end -= 1;
+  }
+  return content.slice(0, end) + TRUNCATED_NOTICE;
+}
+
 export type Context<Env> = {
   env: Env;
   channelId: string;
@@ -152,7 +173,7 @@ export function slashCommand<Env extends { logger: Logger }>(
           });
           content = "処理に失敗した。";
         }
-        await interaction.editReply({ content });
+        await interaction.editReply({ content: fitContent(content) });
       };
 
       return async (interaction) => {
