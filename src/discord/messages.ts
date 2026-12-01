@@ -5,11 +5,19 @@ import type { Logger } from "../logger.ts";
 import { placeOf } from "../settings/resolve.ts";
 import type { Place } from "../settings/resolve.ts";
 
+export type IncomingAttachment = {
+  name: string;
+  contentType: string | null;
+  size: number; // Discord が申告するバイト数
+  url: string;
+};
+
 export type IncomingMessage = {
   place: Place;
   messageId: string;
   text: string; // bot への mention (bot 自身のロールへのものを含む) を除いて trim した本文
   mentioned: boolean;
+  attachments: IncomingAttachment[]; // 発言での並び順。取得はしない
 };
 
 export type MessageEntryOptions = {
@@ -65,6 +73,12 @@ export function createMessageEntry(
         messageId: message.id,
         text,
         mentioned,
+        attachments: [...message.attachments.values()].map((attachment) => ({
+          name: attachment.name,
+          contentType: attachment.contentType,
+          size: attachment.size,
+          url: attachment.url,
+        })),
       });
     } catch (error) {
       options.logger.error("発言の処理に失敗した。", { err: error });

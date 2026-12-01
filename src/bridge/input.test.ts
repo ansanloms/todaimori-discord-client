@@ -36,6 +36,7 @@ function setup(
   replies: Partial<Record<"PUT" | "POST" | "DELETE" | "STOP", Reply[]>> = {},
   conv: Settings["conversations"] = conversations,
   requestTimeoutMs?: number,
+  attachmentFetch?: typeof fetch,
 ) {
   let current = conv;
   const calls: Call[] = [];
@@ -73,6 +74,7 @@ function setup(
     conversations: () => current,
     logger,
     requestTimeoutMs,
+    fetch: attachmentFetch,
   });
   const setConversations = (next: Settings["conversations"]) => {
     current = next;
@@ -85,6 +87,7 @@ const message = (values: Partial<IncomingMessage> = {}): IncomingMessage => ({
   messageId: "msg-1",
   text: "こんにちは",
   mentioned: false,
+  attachments: [],
   ...values,
 });
 
@@ -603,5 +606,134 @@ test("reset が失敗しても、次の発言は送られる", async () => {
   assert.deepEqual(
     calls.map((c) => c.method),
     ["POST", "DELETE", "PUT", "POST"],
+  );
+});
+
+const pdfAttachment = (name: string, url = `https://cdn.test/${name}`) => ({
+  name,
+  contentType: "application/pdf",
+  size: 3,
+  url,
+});
+
+const pdfFetch = (async () =>
+  new Response(new TextEncoder().encode("%PDF-"), {
+    status: 200,
+  })) as typeof fetch;
+
+test("添付ありの発言は POST の body に files を載せ、添付 0 件なら files の key を持たない", async () => {
+  const withFiles = setup({}, conversations, undefined, pdfFetch);
+  await withFiles.bridge.send(
+    message({ attachments: [pdfAttachment("a.pdf")] }),
+  );
+  const without = setup();
+  await without.bridge.send(message());
+
+  assert.deepEqual(withFiles.calls[1]?.body, {
+    text: "こんにちは",
+    files: [{ mediaType: "application/pdf", data: "JVBERi0=" }],
+  });
+  assert.equal(without.rawBodies[1]?.includes("files"), false);
+  const info = withFiles.logs().find((l) => l.severityText === "INFO");
+  assert.equal(info?.attributes["todaimori.discord.attachment.sent_count"], 1);
+  assert.equal(
+    info?.attributes["todaimori.discord.attachment.dropped_count"],
+    0,
+  );
+});
+
+test("本文が空で添付ありなら、定型文を本文にして送る", async () => {
+  const { calls, bridge } = setup({}, conversations, undefined, pdfFetch);
+
+  await bridge.send(
+    message({ text: "", attachments: [pdfAttachment("a.pdf")] }),
+  );
+
+  assert.deepEqual(calls[1]?.body, {
+    text: "(本文なし。添付ファイルだけの発言。)",
+    files: [{ mediaType: "application/pdf", data: "JVBERi0=" }],
+  });
+});
+
+test("落とした添付があると、注記が本文の末尾に付き、warn が 1 件ずつ出る", async () => {
+  const { calls, bridge, logs } = setup({}, conversations, undefined, pdfFetch);
+
+  await bridge.send(
+    message({
+      attachments: [
+        {
+          name: "m.mp4",
+          contentType: "video/mp4",
+          size: 1,
+          url: "https://x/m",
+        },
+        { name: "z", contentType: null, size: 2, url: "https://x/z" },
+      ],
+    }),
+  );
+
+  assert.deepEqual(calls[1]?.body, {
+    text: [
+      "こんにちは",
+      "",
+      "[次の添付ファイルは送れなかった]",
+      "- m.mp4 (video/mp4): 対応していない種別",
+      "- z (種別不明): 対応していない種別",
+    ].join("\n"),
+  });
+  const warns = logs().filter((l) => l.severityText === "WARN");
+  assert.equal(warns.length, 2);
+  assert.equal(
+    warns[0]?.attributes["todaimori.discord.attachment.drop_reason"],
+    "対応していない種別",
+  );
+  assert.equal(JSON.stringify(warns).includes("m.mp4"), false);
+});
+
+test("落とした添付だけで本文が空の発言も、定型文と注記で送る", async () => {
+  const { calls, bridge } = setup();
+
+  await bridge.send(
+    message({
+      text: "",
+      attachments: [
+        {
+          name: "m.mp4",
+          contentType: "video/mp4",
+          size: 1,
+          url: "https://x/m",
+        },
+      ],
+    }),
+  );
+
+  assert.deepEqual(calls[1]?.body, {
+    text: "(本文なし。添付ファイルだけの発言。)\n\n[次の添付ファイルは送れなかった]\n- m.mp4 (video/mp4): 対応していない種別",
+  });
+});
+
+test("添付の取得に時間が掛かる発言を、後の発言が追い越さない", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const slowFetch = (async () => {
+    await gate;
+    return new Response(new TextEncoder().encode("%PDF-"), { status: 200 });
+  }) as typeof fetch;
+  const { calls, bridge } = setup({}, conversations, undefined, slowFetch);
+
+  const first = bridge.send(
+    message({ messageId: "a", text: "1", attachments: [pdfAttachment("a")] }),
+  );
+  const second = bridge.send(message({ messageId: "b", text: "2" }));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 0);
+  release();
+  await Promise.all([first, second]);
+
+  assert.deepEqual(
+    calls.filter((c) => c.method === "POST").map((c) => (c.body as any).text),
+    ["1", "2"],
   );
 });
