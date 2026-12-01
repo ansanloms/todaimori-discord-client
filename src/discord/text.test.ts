@@ -15,6 +15,15 @@ test("truncate: surrogate pair の間なら 1 つ手前で切る", () => {
   assert.equal(truncate("😀", 1), "");
 });
 
+test("truncate: surrogate pair の両端の code unit でも間では切らない", () => {
+  assert.equal(truncate("\u{10000}", 1), "");
+  assert.equal(truncate("\u{10FFFF}", 1), "");
+});
+
+test("truncate: 単独の下位 surrogate の手前では切る位置を動かさない", () => {
+  assert.equal(truncate("ab\uDC00c", 2), "ab");
+});
+
 test("escapeCodeFence: 連続する ` の 2 つ目と 3 つ目の間に挟む", () => {
   assert.equal(escapeCodeFence("```json"), "``​`json");
   assert.equal(escapeCodeFence("``"), "``");

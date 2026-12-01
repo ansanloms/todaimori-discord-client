@@ -4,6 +4,7 @@ import type { ServerEvent } from "@ansanloms/todaimori-server";
 import { parseServerEvent, subscribeEvents } from "./events.ts";
 import { createLogger } from "../logger.ts";
 import { collectingLogger } from "../testing/logs.ts";
+import type { ParsedLog } from "../testing/logs.ts";
 
 const encoder = new TextEncoder();
 
@@ -73,6 +74,12 @@ function createHarness(steps: Step[]) {
   };
   return { calls, opened, events, logs, options };
 }
+
+// 繋ぎ直しの WARN に載った理由。
+const retryReasons = (logs: ParsedLog[]) =>
+  logs
+    .filter((log) => log.severityText === "WARN")
+    .map((log) => log.attributes["todaimori.subscription.retry_reason"]);
 
 // タイマーを差し替えて body を走らせ、必ず元に戻す。
 async function withEnv(body: () => Promise<void>) {
@@ -261,6 +268,7 @@ test("subscribeEvents: 読み取りの失敗で繋ぎ直す", async () => {
     await tick(100);
 
     assert.equal(h.calls.length, 2);
+    assert.deepEqual(retryReasons(h.logs()), ["reset"]);
     await sub.close();
   });
 });
@@ -331,6 +339,7 @@ test("subscribeEvents: 無通信が idleTimeoutMs を超えたら繋ぎ直す", 
     await tick(100);
 
     assert.equal(h.calls.length, 2);
+    assert.deepEqual(retryReasons(h.logs()), ["1000ms 無通信だった"]);
     await sub.close();
   });
 });

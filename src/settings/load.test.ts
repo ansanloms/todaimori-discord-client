@@ -186,6 +186,26 @@ test("loadSettings は設定を読み込む", async () => {
   );
 });
 
+test("loadSettings は定期実行の model と effort を定義に載せ、書かなければ載せない", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "schedulers/own.md":
+        "---\nschedule: s\nmodel: own-m\neffort: own-e\n---\n本文",
+      "schedulers/plain.md": "---\nschedule: s\n---\n本文",
+    },
+    async (dir) => {
+      const { definitions } = (await loadSettings(dir, "discord")).schedulers;
+
+      assert.equal(definitions.get("own")?.model, "own-m");
+      assert.equal(definitions.get("own")?.effort, "own-e");
+      assert.equal("model" in (definitions.get("plain") ?? {}), false);
+      assert.equal("effort" in (definitions.get("plain") ?? {}), false);
+    },
+  );
+});
+
 test("loadSettings は schedulers/ が無くても読み込める", async () => {
   await withConfigDir({ "conversations/general.md": GENERAL }, async (dir) => {
     const settings = await loadSettings(dir, "discord");

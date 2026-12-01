@@ -339,6 +339,22 @@ test("modal: 理由が空白だけなら ephemeral で断り、送らない", as
   assert.deepEqual(s.answered, []);
 });
 
+test("modal: 投稿から開かれていなければ ephemeral で再試行を促し、送らない", async () => {
+  const s = await posted();
+  const { interaction, calls } = modalInteraction(
+    "ap:k1:reasonModal",
+    "理由",
+    false,
+  );
+  await s.approvals.handle(interaction);
+  assert.deepEqual(calls, ["reply"]);
+  assert.deepEqual(
+    interaction.reply.mock.calls[0].arguments[0],
+    ephemeral("送れなかった。もう一度押す。"),
+  );
+  assert.deepEqual(s.answered, []);
+});
+
 test("modal: 理由があれば deferUpdate の後に comment 付きの deny を送る", async () => {
   const s = await posted();
   const { interaction, calls } = modalInteraction(

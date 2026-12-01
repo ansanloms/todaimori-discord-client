@@ -308,11 +308,75 @@ test("createTyping: missing・unsendable・別ギルド・DM では送らない"
       },
     },
   };
-  const { typing, tick } = setup(t, async (channelId) => lookups[channelId]!);
+  const { typing, logs, tick } = setup(
+    t,
+    async (channelId) => lookups[channelId]!,
+  );
   for (const id of ["1", "2", "3", "4"]) {
     typing.onEvent(running(`discord:${id}`));
   }
   await flush();
   await tick(INTERVAL * 5);
   assert.deepEqual(sent, []);
+  // 出せない理由を debug に残す。guild は channel を引けたときだけ載せる。
+  const skipped = logs().filter(
+    (l) => l.body === "入力中の表示を出せない channel なので出さない。",
+  );
+  const guildOf = (channelId: string) =>
+    skipped.find(
+      (l) => l.attributes["todaimori.discord.channel.id"] === channelId,
+    )?.attributes["todaimori.discord.guild.id"];
+  assert.equal(skipped.length, 4);
+  assert.equal(guildOf("1"), undefined);
+  assert.equal(guildOf("2"), undefined);
+  assert.equal(guildOf("3"), "other");
+});
+
+test("createTyping: sendTyping を待つ間に idle が届き、その送信が失敗しても warn は出ない", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let attempts = 0;
+  const { typing, logs, tick } = setup(t, undefined, async () => {
+    attempts++;
+    await gate;
+    throw new Error("boom");
+  });
+  typing.onEvent(running("discord:100"));
+  await flush();
+  typing.onEvent(idle("discord:100"));
+  release();
+  await flush();
+  await tick(INTERVAL * 5);
+  assert.equal(attempts, 1);
+  assert.equal(logs().filter((l) => l.severityText === "WARN").length, 0);
+});
+
+test("createTyping: resolveChannel を待つ間に idle が届き、その引きが失敗しても warn は出ない", async (t) => {
+  let fail!: () => void;
+  const gate = new Promise<void>((_, reject) => {
+    fail = () => reject(new Error("down"));
+  });
+  let lookups = 0;
+  const { typing, logs, tick } = setup(t, async () => {
+    lookups++;
+    await gate;
+    throw new Error("unreachable");
+  });
+  typing.onEvent(running("discord:100"));
+  await flush();
+  typing.onEvent(idle("discord:100"));
+  fail();
+  await flush();
+  await tick(INTERVAL * 5);
+  assert.equal(lookups, 1);
+  assert.equal(logs().filter((l) => l.severityText === "WARN").length, 0);
+});
+
+test("createTyping: 何もしていないときの idle と stopAll はログを出さない", async (t) => {
+  const { typing, logs } = setup(t);
+  typing.onEvent(idle("discord:100"));
+  typing.stopAll();
+  assert.deepEqual(logs(), []);
 });

@@ -144,7 +144,7 @@ test("login の最中の shutdown で login が reject しても、start だけ�
   const unhandled = t.mock.fn();
   process.on("unhandledRejection", unhandled);
   try {
-    const { calls, loginDeferred, lifecycle } = setup();
+    const { calls, logs, loginDeferred, lifecycle } = setup();
     const started = lifecycle.start();
     const startedResult = assert.rejects(started, /boom/);
     const stopped = lifecycle.shutdown();
@@ -156,11 +156,34 @@ test("login の最中の shutdown で login が reject しても、start だけ�
     await stopped;
     await flush();
     assert.deepEqual(calls, ["login", "destroy"]);
+    assert.equal(
+      logs().some((log) => log.severityText === "WARN"),
+      false,
+    );
     await nextMacrotask();
     assert.equal(unhandled.mock.callCount(), 0);
   } finally {
     process.off("unhandledRejection", unhandled);
   }
+});
+
+test("login が同期に throw したら start は reject し、shutdown は待たずに destroy を呼ぶ", async () => {
+  const calls: string[] = [];
+  const { logger } = collectingLogger();
+  const lifecycle = createLifecycle({
+    login: () => {
+      throw new Error("sync");
+    },
+    subscribe: () => ({ close: async () => {} }),
+    destroy: async () => {
+      calls.push("destroy");
+    },
+    logger,
+  });
+
+  await assert.rejects(lifecycle.start(), /sync/);
+  await lifecycle.shutdown();
+  assert.deepEqual(calls, ["destroy"]);
 });
 
 test("login が失敗したら start は reject し、subscribe は呼ばれず、shutdown は destroy を呼ぶ", async () => {
@@ -193,7 +216,7 @@ test("start の前の shutdown は destroy だけを呼び、その後の start 
 
 test("login が上限まで決着しなければ、上限を過ぎてから destroy を呼び、shutdown が解決する", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { calls, lifecycle } = setup(1000);
+  const { calls, logs, lifecycle } = setup(1000);
   void lifecycle.start();
   const stopped = lifecycle.shutdown();
   await flush();
@@ -204,6 +227,9 @@ test("login が上限まで決着しなければ、上限を過ぎてから dest
   t.mock.timers.tick(1);
   await stopped;
   assert.deepEqual(calls, ["login", "destroy"]);
+  const warns = logs().filter((log) => log.severityText === "WARN");
+  assert.equal(warns.length, 1);
+  assert.equal(warns[0]?.body, "login が決着しないまま終了処理を進める。");
 });
 
 test("上限を過ぎた後に login が resolve しても、subscribe は呼ばれない", async (t) => {

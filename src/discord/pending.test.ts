@@ -64,6 +64,16 @@ test("削除すると鍵と id の索引が消える", () => {
   table.delete(key);
 });
 
+test("同じ server の id で入り直していれば、古い鍵の削除で索引を消さない", () => {
+  const keys = ["k1", "k2"];
+  const table = createPendingTable({ randomKey: () => keys.shift() ?? "x" });
+  table.add(base("a1"));
+  table.add(base("a1"));
+  table.delete("k1");
+  assert.equal(table.get("k1"), undefined);
+  assert.equal(table.findByServerId("approval", "a1")?.key, "k2");
+});
+
 const question = (id: string): Question => ({
   id,
   conversation: { id: "discord:100", config: {} as never },

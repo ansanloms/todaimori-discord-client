@@ -53,11 +53,32 @@ test("selectOptions: 範囲外・数値でない値は捨てる", () => {
   const q = question();
   const draft = emptyDraft(q);
   assert.deepEqual(
-    selectOptions(q, draft, 1, ["9", "x", "-1", "1.5", "1", "1"])[1]?.selected,
+    selectOptions(q, draft, 1, ["9", "x", "-1", "1.5", "1", "1", "3"])[1]
+      ?.selected,
     [1],
   );
   // 問いの範囲外は何も変えない。
   assert.deepEqual(selectOptions(q, draft, 5, ["0"]), draft);
+});
+
+test("selectOptions: draft に無い問い、問いに無い draft の項目は同じ draft を返す", () => {
+  const q = question();
+  const short = [{ selected: [], text: "" }];
+  assert.equal(selectOptions(q, short, 1, ["0"]), short);
+  const long = [...emptyDraft(q), { selected: [], text: "" }];
+  assert.equal(selectOptions(q, long, 2, ["0"]), long);
+});
+
+test("selectOptions: 単一選択で有効な選択が無ければ自由入力を残す", () => {
+  const q = question();
+  const draft = [
+    { selected: [], text: "文" },
+    { selected: [], text: "" },
+  ];
+  assert.deepEqual(selectOptions(q, draft, 0, ["9"])[0], {
+    selected: [],
+    text: "文",
+  });
 });
 
 test("selectOptions: 単一選択は選んだら自由入力を消し、複数選択は残す", () => {

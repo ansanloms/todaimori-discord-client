@@ -339,6 +339,53 @@ test("createSchedulerApi.list は本文の読み取り中の失敗を元の例�
   assert.equal(logs().length, 0);
 });
 
+const putBody = { input: "本文", schedule: "0 9 * * *", once: false };
+
+test("createSchedulerApi.put は 200 と 201 を、detail を付けずに status だけで返す", async () => {
+  for (const status of [200, 201]) {
+    const { api, calls } = fakeServer(() =>
+      Response.json({ detail: "x", title: "y" }, { status }),
+    );
+
+    const result = await api.put("d:a", putBody);
+
+    assert.deepEqual(result, { status });
+    assert.equal(calls[0]?.method, "PUT");
+    assert.equal(
+      decodeURIComponent(calls[0]?.url.pathname ?? ""),
+      "/schedulers/d:a",
+    );
+  }
+});
+
+test("createSchedulerApi.put は失敗の応答の detail を返し、無ければ title を使う", async () => {
+  const withDetail = fakeServer(() =>
+    Response.json({ title: "bad", detail: "why" }, { status: 400 }),
+  );
+  assert.deepEqual(await withDetail.api.put("d:a", putBody), {
+    status: 400,
+    detail: "why",
+  });
+
+  const withTitle = fakeServer(() =>
+    Response.json({ title: "gone" }, { status: 404 }),
+  );
+  assert.deepEqual(await withTitle.api.put("d:a", putBody), {
+    status: 404,
+    detail: "gone",
+  });
+});
+
+test("createSchedulerApi.put は本文が JSON でなくても、detail や title が文字列でなくても status だけを返す", async () => {
+  const notJson = fakeServer(() => new Response("oops", { status: 500 }));
+  assert.deepEqual(await notJson.api.put("d:a", putBody), { status: 500 });
+
+  const notStrings = fakeServer(() =>
+    Response.json({ detail: 1, title: 2 }, { status: 400 }),
+  );
+  assert.deepEqual(await notStrings.api.put("d:a", putBody), { status: 400 });
+});
+
 test("createSchedulerApi.trigger は POST /schedulers/<id>/trigger を呼び、status を返す", async () => {
   const { api, calls } = fakeServer(() => new Response(null, { status: 204 }));
 

@@ -2,6 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { splitMessage } from "./split.ts";
 
+test("splitMessage: 先頭の空行は空白だけの断片として捨て、次の改行で切る", () => {
+  assert.deepEqual(splitMessage("\n\nab\ncdef", 6), ["ab\n", "cdef"]);
+  assert.deepEqual(splitMessage("\nabcdef", 4), ["abcd", "ef"]);
+});
+
+test("splitMessage: 上限ちょうどの改行入り text は分けない", () => {
+  assert.deepEqual(splitMessage("ab\ncd", 5), ["ab\ncd"]);
+});
+
+test("splitMessage: 上限 1 でも surrogate pair を 1 つずつに分けて終わる", () => {
+  // 上限 1 は運用では使わない退化した入力である。このテストの狙いは、切る位置が 0 にならず処理が終わることの保証である。
+  // 単独のサロゲートに分かれる出力は現在の挙動であり、望ましい出力として定めたものではない。
+  assert.deepEqual(splitMessage("\u{1F600}", 1), ["\uD83D", "\uDE00"]);
+});
+
 test("splitMessage: 上限ちょうどなら分けない", () => {
   const text = "a".repeat(2000);
   assert.deepEqual(splitMessage(text), [text]);
@@ -33,6 +48,20 @@ test("splitMessage: 改行の無い長文は上限ちょうどで切る", () => 
 test("splitMessage: surrogate pair の間では切らない", () => {
   const pieces = splitMessage("abc\u{1F600}def", 4);
   assert.deepEqual(pieces, ["abc", "\u{1F600}de", "f"]);
+});
+
+test("splitMessage: surrogate pair の両端の code unit でも間では切らない", () => {
+  assert.deepEqual(splitMessage("abc\u{10FFFF}def", 4), [
+    "abc",
+    "\u{10FFFF}de",
+    "f",
+  ]);
+  assert.deepEqual(splitMessage("abc\u{10000}def", 4), [
+    "abc",
+    "\u{10000}de",
+    "f",
+  ]);
+  assert.deepEqual(splitMessage("ab\u{1F600}cd", 4), ["ab\u{1F600}", "cd"]);
 });
 
 test("splitMessage: 空白だけの text は空配列を返す", () => {
