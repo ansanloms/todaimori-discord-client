@@ -64,10 +64,12 @@ function fakeMessage(options: FakeOptions = {}) {
   return message;
 }
 
-async function run(options: FakeOptions) {
+async function run(options: FakeOptions, allowedOverride = allowed) {
   const { logger, byLevel } = collectingLogger();
   const handle = mock.fn(async (_message: IncomingMessage) => {});
-  await createMessageEntry({ allowed, logger, handle })(fakeMessage(options));
+  await createMessageEntry({ allowed: allowedOverride, logger, handle })(
+    fakeMessage(options),
+  );
   return { handle, byLevel };
 }
 
@@ -100,9 +102,8 @@ test("system message は handle に渡さない", async () => {
   assert.equal(handle.mock.callCount(), 0);
 });
 
-test("bot・別ギルド・別ユーザー・DM は handle に渡さず、debug に理由を出す", async () => {
+test("別ギルド・別ユーザー・DM は handle に渡さず、debug に理由を出す", async () => {
   const cases: [FakeOptions, string][] = [
-    [{ bot: true }, "bot"],
     [{ guildId: "guild-2" }, "guild"],
     [{ userId: "user-2" }, "user"],
     [{ guildId: null }, "guild"],
@@ -117,6 +118,30 @@ test("bot・別ギルド・別ユーザー・DM は handle に渡さず、debug 
       reason,
     );
   }
+});
+
+test("発言者が bot でも、ギルドとユーザーが許可と一致すれば handle に渡る", async () => {
+  const { handle } = await run({ bot: true });
+
+  assert.equal(handle.mock.callCount(), 1);
+});
+
+test("発言者が自分 (BOT_ID) なら handle に渡さず、debug を出す", async () => {
+  const { handle, byLevel } = await run({ userId: BOT_ID });
+
+  assert.equal(handle.mock.callCount(), 0);
+  assert.equal(byLevel("WARN").length, 0);
+  assert.equal(byLevel("DEBUG")[0]?.body, "自分の発言を無視した。");
+});
+
+test("許可するユーザが BOT_ID と同じ設定でも、自分の発言は handle に渡さない", async () => {
+  const { handle, byLevel } = await run(
+    { userId: BOT_ID, bot: true },
+    { guildId: "guild-1", userId: BOT_ID },
+  );
+
+  assert.equal(handle.mock.callCount(), 0);
+  assert.equal(byLevel("DEBUG")[0]?.body, "自分の発言を無視した。");
 });
 
 test("thread の場所は threadId と parentId を持つ", async () => {
