@@ -2,6 +2,7 @@ import { createApi } from "./api.ts";
 import { createBot } from "./bot.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { subscribeEvents } from "./events.ts";
+import { createInteractionEntry, interactionTypeName } from "./interactions.ts";
 import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
 import { loadSettings } from "./settings.ts";
@@ -32,7 +33,17 @@ async function run(config: Config) {
   logger.info("イベントの購読先を決めた。", {
     url: `${eventsUrl.origin}${eventsUrl.pathname}`,
   });
-  const client = createBot(logger);
+  // 個別の処理はまだ無い。#17・#18 がここを差し替える。
+  const onInteraction = createInteractionEntry({
+    allowed: { guildId: config.guildId, userId: config.userId },
+    logger,
+    handle: async (interaction) => {
+      logger.warn("対応する処理が無い interaction を受け取った。", {
+        interactionType: interactionTypeName(interaction.type),
+      });
+    },
+  });
+  const client = createBot(logger, { onInteraction });
 
   const lifecycle = createLifecycle({
     // token はコンストラクタの自動読み取りに頼らず、引数で明示して渡す。
