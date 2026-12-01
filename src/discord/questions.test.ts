@@ -9,6 +9,7 @@ import { createPendingTable } from "./pending.ts";
 import { createPoster } from "./post.ts";
 import type { ComponentMessage } from "./post.ts";
 import { createQuestions } from "./questions.ts";
+import { STOPPED_NOTICE } from "./text.ts";
 
 async function flush() {
   for (let i = 0; i < 20; i++) {
@@ -55,6 +56,8 @@ const rejected = (
   ({ type: "question.rejected", question: q, reason, comment }) as ServerEvent;
 
 type Setup = {
+  // 鍵の発行。省くと常に "k1"。
+  randomKey?: () => string;
   post?: (message: ComponentMessage) => Promise<string>;
   guildId?: string;
   edit?: (messageId: string, message: ComponentMessage) => Promise<void>;
@@ -96,7 +99,9 @@ function setup(options: Setup = {}) {
       },
     }),
   });
-  const table = createPendingTable({ randomKey: () => "k1" });
+  const table = createPendingTable({
+    randomKey: options.randomKey ?? (() => "k1"),
+  });
   const answered: { id: string; json: QuestionAnswer }[] = [];
   const questions = createQuestions({
     idPrefix: "discord",
@@ -414,6 +419,54 @@ test("404 で無効になった後の自由入力の modal の submit は描き�
   assert.deepEqual(draftOf(s), before);
   assert.deepEqual(submit.calls, ["reply"]);
   assert.equal(s.edits.length, editsBefore);
+});
+
+// select を受けて描き直しを積んだ後、書き換えが走る前に項目を入れ替える。
+async function selectThenReplace(
+  s: Awaited<ReturnType<typeof posted>>,
+  replace: () => void,
+) {
+  const { interaction } = selectInteraction("qs:k1:sel:0", ["0"]);
+  const deferUpdate = mock.fn(async () => {
+    replace();
+  });
+  interaction.deferUpdate = deferUpdate;
+  await s.questions.handle(interaction);
+  await flush();
+  // 入れ替えが deferUpdate の中で実際に起きたことを確かめる。
+  assert.equal(deferUpdate.mock.callCount(), 1);
+}
+
+test("描き直しが走る前に項目が消えていたら、投稿に触れず、エラーも出さない", async () => {
+  const s = await posted();
+  await selectThenReplace(s, () => s.table.delete("k1"));
+  assert.deepEqual(s.edits, []);
+  assert.deepEqual(
+    s.logs().filter((l) => l.severityText === "ERROR"),
+    [],
+  );
+});
+
+test("描き直しが走る前に投稿のメッセージ ID が無い項目へ入れ替わっていたら、投稿に触れない", async () => {
+  const s = await posted();
+  await selectThenReplace(s, () => {
+    s.table.delete("k1");
+    s.table.add({
+      kind: "question",
+      question: question(),
+      draft: [
+        { selected: [], text: "" },
+        { selected: [], text: "" },
+      ],
+      conversationId: "discord:100",
+      channelId: "100",
+    });
+  });
+  assert.equal(s.edits.length, 0);
+  assert.deepEqual(
+    s.logs().filter((l) => l.severityText === "ERROR"),
+    [],
+  );
 });
 
 const NOT_FOUND = ephemeral("既に答えが出たか、期限が切れたか、打ち切られた。");
@@ -760,8 +813,14 @@ test("承認の custom_id や形に合わないものは warn を出して何も
     await s.questions.handle(interaction);
     assert.deepEqual(calls, [], customId);
   }
+  // select でも、sel 以外の action や知らない custom_id は何も応答しない。
+  for (const customId of ["unknown", "qs:k1:send"]) {
+    const { interaction, calls } = selectInteraction(customId, ["0"]);
+    await s.questions.handle(interaction);
+    assert.deepEqual(calls, [], customId);
+  }
   const warns = s.logs().filter((l) => l.severityText === "WARN");
-  assert.equal(warns.length, 3);
+  assert.equal(warns.length, 5);
   assert.ok(!JSON.stringify(warns).includes("unknown"));
 });
 
@@ -787,4 +846,123 @@ test("答えの中身と comment は debug にだけ載せ、custom id は載せ
   }
   assert.ok(s.logs().some((l) => JSON.stringify(l).includes("SECRET-TEXT")));
   assert.ok(s.logs().some((l) => JSON.stringify(l).includes("SECRET-COMMENT")));
+});
+
+// 鍵を k1, k2, ... と順に発行する。
+function sequentialKeys() {
+  let n = 0;
+  return () => `k${++n}`;
+}
+
+// 期限 (2030-01-01T00:10:00Z) に猶予の 60 秒を足した時刻。
+const ORPHAN_AT = Date.parse("2030-01-01T00:10:00Z") + 60_000;
+
+test("expire: 期限 + 60 秒を過ぎた項目を「結果を受け取れなかった」に書き換え、部品を外して項目を消す", async () => {
+  const s = await posted();
+  s.questions.expire(ORPHAN_AT + 1);
+  await flush();
+  assert.equal(s.edits.length, 1);
+  assert.equal(s.edits[0]?.messageId, "msg-1");
+  assert.deepEqual(s.edits[0]?.message.components, []);
+  assert.ok(
+    s.edits[0]?.message.content.includes(
+      "期限を過ぎた。結果は受け取れなかった。",
+    ),
+  );
+  assert.ok(!s.edits[0]?.message.content.includes("期限が切れた。"));
+  const warn = s.logs().find((l) => l.severityText === "WARN");
+  assert.ok(warn);
+  assert.equal(warn.attributes["todaimori.question.id"], "srv-1");
+  assert.equal(
+    warn.attributes["todaimori.question.expires_at"],
+    "2030-01-01T00:10:00Z",
+  );
+  assert.equal(s.table.get("k1"), undefined);
+});
+
+test("expire: 期限 + 60 秒に達していない項目と、期限が読めない項目は触らない", async () => {
+  const s = setup({ randomKey: sequentialKeys() });
+  s.questions.onEvent(requested(question({ id: "srv-1" })), {
+    duplicate: false,
+  });
+  s.questions.onEvent(
+    requested(question({ id: "srv-2", expiresAt: "読めない" })),
+    { duplicate: false },
+  );
+  await flush();
+  // ちょうど境界の時刻では、まだ過ぎていない。
+  s.questions.expire(ORPHAN_AT);
+  s.questions.expire(Number.MAX_SAFE_INTEGER);
+  await flush();
+  assert.equal(s.edits.length, 1);
+  assert.equal(s.edits[0]?.messageId, "msg-1");
+  assert.equal(s.table.get("k1"), undefined);
+  assert.notEqual(s.table.get("k2"), undefined);
+});
+
+test("expire: 承認の項目は触らない", async () => {
+  const s = setup({ randomKey: sequentialKeys() });
+  s.questions.onEvent(requested(question()), { duplicate: false });
+  await flush();
+  const key = s.table.add({
+    kind: "approval",
+    approval: { id: "a1", expiresAt: "2030-01-01T00:10:00Z" } as never,
+    conversationId: "discord:100",
+    channelId: "100",
+  });
+  s.table.setMessageId(key, "msg-a");
+  s.questions.expire(ORPHAN_AT + 1);
+  await flush();
+  assert.deepEqual(
+    s.edits.map((edit) => edit.messageId),
+    ["msg-1"],
+  );
+  assert.notEqual(s.table.get(key), undefined);
+});
+
+test("expire の後に同じ ID の rejected が届いても、何も起きない", async () => {
+  const s = await posted();
+  s.questions.expire(ORPHAN_AT + 1);
+  await flush();
+  s.questions.onEvent(rejected(question(), "expired"), { duplicate: false });
+  await flush();
+  assert.equal(s.edits.length, 1);
+});
+
+test("stop: 全項目を停止の表示に書き換え、部品を外して項目を消す", async () => {
+  const s = setup({ randomKey: sequentialKeys() });
+  s.questions.onEvent(requested(question({ id: "srv-1" })), {
+    duplicate: false,
+  });
+  s.questions.onEvent(requested(question({ id: "srv-2" })), {
+    duplicate: false,
+  });
+  await flush();
+  s.questions.stop();
+  await flush();
+  assert.equal(s.edits.length, 2);
+  for (const edit of s.edits) {
+    assert.deepEqual(edit.message.components, []);
+    assert.ok(edit.message.content.includes(STOPPED_NOTICE));
+  }
+  assert.equal(s.table.get("k1"), undefined);
+  assert.equal(s.table.get("k2"), undefined);
+});
+
+test("stop: messageId が未設定の項目では編集を呼ばない", async () => {
+  const s = setup({
+    post: async () => {
+      throw new Error("boom");
+    },
+  });
+  s.table.add({
+    kind: "question",
+    question: question(),
+    draft: [],
+    conversationId: "discord:100",
+    channelId: "100",
+  });
+  s.questions.stop();
+  await flush();
+  assert.deepEqual(s.edits, []);
 });

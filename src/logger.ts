@@ -54,7 +54,11 @@ export type LogAttributes = {
   "todaimori.approval.comment"?: string;
   "todaimori.approval.tool_name"?: string;
   "todaimori.approval.answer"?: string;
+  // 期限。サーバが付けた日時の文字列のまま載せる。
+  "todaimori.approval.expires_at"?: string;
   "todaimori.question.id"?: string;
+  // 期限。サーバが付けた日時の文字列のまま載せる。
+  "todaimori.question.expires_at"?: string;
   // 問いの個数。
   "todaimori.question.item_count"?: number;
   // 答えの種別。reply・decline。

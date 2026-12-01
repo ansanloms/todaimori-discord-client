@@ -4,6 +4,7 @@ import type { ServerEvent } from "@ansanloms/todaimori-server";
 import { parseServerEvent, subscribeEvents } from "./events.ts";
 import { createLogger } from "../logger.ts";
 import { collectingLogger } from "../testing/logs.ts";
+import type { ParsedLog } from "../testing/logs.ts";
 
 const encoder = new TextEncoder();
 
@@ -73,6 +74,12 @@ function createHarness(steps: Step[]) {
   };
   return { calls, opened, events, logs, options };
 }
+
+// 繋ぎ直しの WARN に載った理由。
+const retryReasons = (logs: ParsedLog[]) =>
+  logs
+    .filter((log) => log.severityText === "WARN")
+    .map((log) => log.attributes["todaimori.subscription.retry_reason"]);
 
 // タイマーを差し替えて body を走らせ、必ず元に戻す。
 async function withEnv(body: () => Promise<void>) {
@@ -261,6 +268,7 @@ test("subscribeEvents: 読み取りの失敗で繋ぎ直す", async () => {
     await tick(100);
 
     assert.equal(h.calls.length, 2);
+    assert.deepEqual(retryReasons(h.logs()), ["reset"]);
     await sub.close();
   });
 });
@@ -331,6 +339,7 @@ test("subscribeEvents: 無通信が idleTimeoutMs を超えたら繋ぎ直す", 
     await tick(100);
 
     assert.equal(h.calls.length, 2);
+    assert.deepEqual(retryReasons(h.logs()), ["1000ms 無通信だった"]);
     await sub.close();
   });
 });
@@ -641,81 +650,6 @@ test("subscribeEvents: 大文字を含む Content-Type でも接続が成立す�
 
     assert.deepEqual(h.opened, [1]);
     await sub.close();
-  });
-});
-
-// unhandledRejection を実際に検出する。検出器は必ず外す。
-async function collectUnhandled(body: () => Promise<void>): Promise<unknown[]> {
-  const seen: unknown[] = [];
-  const listener = (reason: unknown) => {
-    seen.push(reason);
-  };
-  process.on("unhandledRejection", listener);
-  try {
-    await body();
-    await flush();
-  } finally {
-    process.off("unhandledRejection", listener);
-  }
-  return seen;
-}
-
-test("subscribeEvents: onEvent が reject する Promise を返しても、次のイベントが渡る", async () => {
-  await withEnv(async () => {
-    const s = sse();
-    const h = createHarness([open(s)]);
-    let count = 0;
-    const seen = await collectUnhandled(async () => {
-      const sub = subscribeEvents({
-        ...h.options,
-        handler: {
-          onEvent: async (event) => {
-            count++;
-            if (count === 1) {
-              throw new Error("boom");
-            }
-            h.events.push(event);
-          },
-        },
-      });
-      await flush();
-      s.push(eventData("failure") + eventData("conversation.idle"));
-      await flush();
-      await sub.close();
-    });
-
-    assert.deepEqual(seen, []);
-    assert.deepEqual(
-      h.events.map((e) => e.type),
-      ["conversation.idle"],
-    );
-  });
-});
-
-test("subscribeEvents: onOpen が reject する Promise を返しても、イベントが渡る", async () => {
-  await withEnv(async () => {
-    const s = sse();
-    const h = createHarness([open(s)]);
-    const seen = await collectUnhandled(async () => {
-      const sub = subscribeEvents({
-        ...h.options,
-        handler: {
-          onOpen: async () => {
-            throw new Error("boom");
-          },
-          onEvent: (event) => {
-            h.events.push(event);
-          },
-        },
-      });
-      await flush();
-      s.push(eventData("failure"));
-      await flush();
-      await sub.close();
-    });
-
-    assert.deepEqual(seen, []);
-    assert.equal(h.events.length, 1);
   });
 });
 

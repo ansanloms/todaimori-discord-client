@@ -234,6 +234,10 @@ test("定義に無い名前は無視して warn を出す", async () => {
 
   assert.equal(calls.length, 0);
   assert.ok(logs().some((log) => log.severityText === "WARN"));
+  assert.equal(
+    logs().some((log) => log.severityText === "ERROR"),
+    false,
+  );
 });
 
 test("一時的な会話は DELETE、PUT、POST の順で送る", async () => {
@@ -257,6 +261,19 @@ test("一時的な会話は DELETE、PUT、POST の順で送る", async () => {
     },
   });
   assert.deepEqual(calls[2]?.body, { text: "朝の入力" });
+});
+
+test("model と effort を決められなければ、DELETE だけして PUT も POST もせず error を出す", async () => {
+  const { calls, bridge, logs } = setup({
+    defs: [definition({ name: "a" })],
+    general: null,
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(summary(calls), ["DELETE /conversations/d:sched:a"]);
+  assert.ok(logs().some((log) => log.severityText === "ERROR"));
 });
 
 test("trigger が manual でも同じ流れで送る", async () => {

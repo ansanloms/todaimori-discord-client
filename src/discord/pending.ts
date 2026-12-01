@@ -37,6 +37,8 @@ export type PendingTable = {
   // 質問の入力中の答えを置き換える。質問以外の項目には何もしない。
   setDraft(key: string, draft: Draft): void;
   delete(key: string): void;
+  // 全項目の写し。列挙の最中に項目を消しても影響しない。
+  list(): PendingEntry[];
 };
 
 // server が発行した要求の id。
@@ -90,6 +92,9 @@ export function createPendingTable(
       if (entry !== undefined && entry.kind === "question") {
         entry.draft = draft;
       }
+    },
+    list() {
+      return [...entries.values()];
     },
     delete(key) {
       const entry = entries.get(key);

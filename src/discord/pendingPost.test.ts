@@ -25,11 +25,13 @@ async function flush() {
 
 // 積んだ順に 1 件ずつ走る poster。
 function setup(closedLimit?: number) {
+  let runs = 0;
   const edits: { messageId: string; content: string; components: unknown[] }[] =
     [];
   let chain: Promise<unknown> = Promise.resolve();
   const poster: Pick<Poster, "run"> = {
     run: (_conversationId, _channelId, task) => {
+      runs += 1;
       const result = chain.then(async () => {
         await task({
           edit: async (
@@ -62,7 +64,7 @@ function setup(closedLimit?: number) {
     closedLimit,
     render: (_entry, outcome) => outcome.kind,
   });
-  return { edits, table, rewriter, key };
+  return { edits, table, rewriter, key, runs: () => runs };
 }
 
 test("settle は結果の表示に書き換えて項目を消す", async () => {
@@ -117,6 +119,31 @@ test("積んだ後で settle が入ると、先に積んだ invalidate は実行
     s.edits.map((e) => e.content),
     ["done"],
   );
+});
+
+test("settle を受けた鍵への invalidate は書き換えを積まない", async () => {
+  const s = setup();
+  s.rewriter.settle(s.key, { kind: "done" });
+  s.rewriter.invalidate(s.key);
+  assert.equal(s.runs(), 1);
+  await flush();
+  assert.equal(s.runs(), 1);
+});
+
+test("投稿のメッセージ ID が無い項目は、書き換えずに項目だけ消す", async () => {
+  const s = setup();
+  const key = s.table.add({
+    kind: "question",
+    question,
+    draft: [],
+    conversationId: "discord:100",
+    channelId: "100",
+  });
+  assert.equal(s.table.get(key)?.messageId, undefined);
+  s.rewriter.settle(key, { kind: "done" });
+  await flush();
+  assert.deepEqual(s.edits, []);
+  assert.equal(s.table.get(key), undefined);
 });
 
 test("項目が無ければ何もしない", async () => {

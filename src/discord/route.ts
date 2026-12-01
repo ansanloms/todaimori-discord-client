@@ -1,3 +1,6 @@
+import type { Logger } from "../logger.ts";
+import { DISCORD_ID_PATTERN } from "../settings/discordId.ts";
+
 export type Route =
   | { kind: "channel"; channelId: string }
   | { kind: "foreign" }
@@ -18,8 +21,33 @@ export function routeConversation(
   if (rest.startsWith("sched:")) {
     return { kind: "scheduler" };
   }
-  if (/^\d+$/.test(rest)) {
+  if (DISCORD_ID_PATTERN.test(rest)) {
     return { kind: "channel", channelId: rest };
   }
   return { kind: "invalid" };
+}
+
+// routeConversation の結果が channel ならその ID を返す。
+// foreign・scheduler は dropped を debug で、invalid は invalid を warn で出して undefined を返す。
+export function channelIdOrSkip(
+  logger: Logger,
+  idPrefix: string,
+  conversationId: string,
+  messages: { dropped: string; invalid: string },
+): string | undefined {
+  const route = routeConversation(idPrefix, conversationId);
+  if (route.kind === "foreign" || route.kind === "scheduler") {
+    logger.debug(messages.dropped, {
+      "todaimori.conversation.id": conversationId,
+      "todaimori.conversation.route": route.kind,
+    });
+    return undefined;
+  }
+  if (route.kind === "invalid") {
+    logger.warn(messages.invalid, {
+      "todaimori.conversation.id": conversationId,
+    });
+    return undefined;
+  }
+  return route.channelId;
 }

@@ -18,6 +18,7 @@ import { parseCustomId } from "./customId.ts";
 import { interactionTypeName } from "./interactions.ts";
 import type { PendingEntry, PendingTable } from "./pending.ts";
 import {
+  createOrphanSettlers,
   createRewriter,
   RETRY_NOTICE,
   ephemeral,
@@ -26,7 +27,7 @@ import {
 } from "./pendingPost.ts";
 import type { InvalidOutcome } from "./pendingPost.ts";
 import type { Poster } from "./post.ts";
-import { routeConversation } from "./route.ts";
+import { channelIdOrSkip } from "./route.ts";
 
 export type ApprovalsOptions = {
   idPrefix: string;
@@ -41,6 +42,10 @@ export type Approvals = {
   onEvent(event: ServerEvent, state: { duplicate: boolean }): void;
   // ボタンと modal の submit を扱う。応答の失敗は呼び出し側 (入口) が受ける。
   handle(interaction: Interaction): Promise<void>;
+  // 期限 + 猶予を過ぎても終了のイベントが届かない投稿を「期限を過ぎた。結果は受け取れなかった。」に書き換える。
+  expire(now: number): void;
+  // 待ちの投稿をすべて「client を止めた」旨に書き換える。poster を閉じる前に呼ぶ。
+  stop(): void;
 };
 
 const BLANK_REASON_NOTICE = "理由が空白だけなので送らない。";
@@ -63,18 +68,11 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
     duplicate: boolean,
   ) => {
     const conversationId = approval.conversation.id;
-    const route = routeConversation(idPrefix, conversationId);
-    if (route.kind === "foreign" || route.kind === "scheduler") {
-      logger.debug("対象外の会話の承認を捨てた。", {
-        "todaimori.conversation.id": conversationId,
-        "todaimori.conversation.route": route.kind,
-      });
-      return;
-    }
-    if (route.kind === "invalid") {
-      logger.warn("会話 ID から承認の投稿先を決められない。", {
-        "todaimori.conversation.id": conversationId,
-      });
+    const channelId = channelIdOrSkip(logger, idPrefix, conversationId, {
+      dropped: "対象外の会話の承認を捨てた。",
+      invalid: "会話 ID から承認の投稿先を決められない。",
+    });
+    if (channelId === undefined) {
       return;
     }
     if (duplicate) {
@@ -95,10 +93,10 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
       kind: "approval",
       approval,
       conversationId,
-      channelId: route.channelId,
+      channelId,
     });
     poster
-      .run(conversationId, route.channelId, async (channel) => {
+      .run(conversationId, channelId, async (channel) => {
         const messageId = await channel.post({
           content: approvalContent(approval),
           components: approvalComponents(key, approval),
@@ -271,5 +269,21 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
     }
   };
 
-  return { onEvent, handle };
+  const { expire, stop } = createOrphanSettlers({
+    table,
+    rewriter,
+    kind: "approval",
+    expiresAt: (entry) => entry.approval.expiresAt,
+    logFields: (entry) => ({
+      "todaimori.conversation.id": entry.conversationId,
+      "todaimori.approval.id": entry.approval.id,
+      "todaimori.approval.expires_at": entry.approval.expiresAt,
+    }),
+    label: "承認",
+    logger,
+    lost: { kind: "lost" },
+    stopped: { kind: "stopped" },
+  });
+
+  return { onEvent, handle, expire, stop };
 }

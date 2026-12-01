@@ -75,6 +75,35 @@ test("approvalContent: rules は 300 文字に収め、省いたら注記する"
   assert.ok(content.length <= 2000);
 });
 
+test("approvalContent: 規則の残り幅が 1 文字なら載せ、足りなければ注記する", () => {
+  const notice = "(規則の一部を省略)";
+  const cases: { rules: string[]; shown: string[]; omitted: string[] }[] = [
+    { rules: ["r".repeat(293), "x", "y"], shown: ["`x`"], omitted: ["`y`"] },
+    { rules: ["r".repeat(293), "xy"], shown: ["`x`"], omitted: ["`xy`"] },
+    { rules: ["r".repeat(400)], shown: [], omitted: ["`x`"] },
+  ];
+  for (const { rules, shown, omitted } of cases) {
+    const content = approvalContent(approval({ rules }));
+    for (const value of shown) {
+      assert.ok(content.includes(value), value);
+    }
+    for (const value of omitted) {
+      assert.ok(!content.includes(value), value);
+    }
+    assert.ok(
+      content.includes(notice),
+      JSON.stringify(rules.map((r) => r.length)),
+    );
+  }
+  const fit = approvalContent(approval({ rules: ["r".repeat(293), "x"] }));
+  assert.ok(fit.includes("`x`"));
+  assert.ok(!fit.includes(notice));
+});
+
+test("approvalContent: rules が空配列なら規則の節を出さない", () => {
+  assert.ok(!approvalContent(approval({ rules: [] })).includes("常に許可"));
+});
+
 test("approvalContent: 上限ちょうどまでは切らず、超えたら注記を付けて 2000 以下にする", () => {
   const empty = approvalContent(approval({ input: { v: "" } }));
   const room = 2000 - empty.length;
@@ -221,6 +250,14 @@ test("approvalResultContent: outcome ごとの表示", () => {
   assert.equal(
     approvalResultContent(a, { kind: "invalid" }),
     `${head}\nこの投稿は無効になった。`,
+  );
+  assert.equal(
+    approvalResultContent(a, { kind: "stopped" }),
+    `${head}\nclient を止めた。待ちが残っていれば、起動し直したときに新しい投稿が出る。`,
+  );
+  assert.equal(
+    approvalResultContent(a, { kind: "lost" }),
+    `${head}\n期限を過ぎた。結果は受け取れなかった。`,
   );
 });
 

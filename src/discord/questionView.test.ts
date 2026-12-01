@@ -159,6 +159,17 @@ test("textModal: 問いごとに text input を 1 つ持ち、入れた文を va
   assert.equal(second.label.length, 45);
 });
 
+test("textModal: 問いの文を description に入れ、空なら description を持たない", () => {
+  const q = question([
+    item({ question: "どれにする" }),
+    item({ question: "" }),
+  ]);
+  const modal = json(textModal("k1", q, emptyDraft(q)));
+  const [first, second] = modal.components;
+  assert.equal(first.description, "どれにする");
+  assert.equal("description" in second, false);
+});
+
 test("declineModal: 任意の理由の入力を 1 つ持つ", () => {
   const modal = json(declineModal("k1"));
   assert.equal(modal.custom_id, "qs:k1:declineModal");
@@ -205,6 +216,16 @@ test("questionResultContent: outcome ごとの表示", () => {
   assert.ok(
     questionResultContent(q, { kind: "invalid" }).includes(
       "この投稿は無効になった。",
+    ),
+  );
+  assert.ok(
+    questionResultContent(q, { kind: "stopped" }).includes(
+      "client を止めた。待ちが残っていれば、起動し直したときに新しい投稿が出る。",
+    ),
+  );
+  assert.ok(
+    questionResultContent(q, { kind: "lost" }).includes(
+      "期限を過ぎた。結果は受け取れなかった。",
     ),
   );
 });

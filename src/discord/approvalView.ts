@@ -13,6 +13,8 @@ import { buildCustomId } from "./customId.ts";
 import {
   CONTENT_LIMIT,
   INVALID_NOTICE,
+  LOST_NOTICE,
+  STOPPED_NOTICE,
   deadlineLine,
   escapeCodeFence,
   inline,
@@ -38,7 +40,11 @@ export type ApprovalOutcome =
       comment?: string;
     }
   // 404 を受けた、または古い投稿。
-  | { kind: "invalid" };
+  | { kind: "invalid" }
+  // client を止めるために、待ちの投稿を閉じる。
+  | { kind: "stopped" }
+  // 期限 + 猶予を過ぎても終了のイベントが届かず、結果が分からない。
+  | { kind: "lost" };
 
 function heading(approval: Approval, verb: string): string {
   return `${verb}: ${inline(truncate(approval.toolName, TOOL_NAME_LIMIT))}`;
@@ -146,7 +152,7 @@ export function reasonModal(key: string): ModalBuilder {
     );
 }
 
-// 解決・拒否・無効の後に投稿へ書く本文。先頭に元の見出しを残す。
+// 解決・拒否・無効・停止の後に投稿へ書く本文。先頭に元の見出しを残す。
 export function approvalResultContent(
   approval: Approval,
   outcome: ApprovalOutcome,
@@ -157,6 +163,10 @@ export function approvalResultContent(
       return truncate(`${head}\n許可された。`, CONTENT_LIMIT);
     case "invalid":
       return truncate(`${head}\n${INVALID_NOTICE}`, CONTENT_LIMIT);
+    case "stopped":
+      return truncate(`${head}\n${STOPPED_NOTICE}`, CONTENT_LIMIT);
+    case "lost":
+      return truncate(`${head}\n${LOST_NOTICE}`, CONTENT_LIMIT);
     case "rejected": {
       if (outcome.reason === "expired") {
         return truncate(`${head}\n期限が切れた。`, CONTENT_LIMIT);

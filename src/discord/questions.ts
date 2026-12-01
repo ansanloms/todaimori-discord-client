@@ -13,6 +13,7 @@ import { interactionTypeName } from "./interactions.ts";
 import type { PendingEntry, PendingTable } from "./pending.ts";
 import {
   RETRY_NOTICE,
+  createOrphanSettlers,
   createRewriter,
   ephemeral,
   reportAnswer,
@@ -37,7 +38,7 @@ import {
   textModal,
 } from "./questionView.ts";
 import type { QuestionOutcome } from "./questionView.ts";
-import { routeConversation } from "./route.ts";
+import { channelIdOrSkip } from "./route.ts";
 
 export type QuestionsOptions = {
   idPrefix: string;
@@ -52,6 +53,10 @@ export type Questions = {
   onEvent(event: ServerEvent, state: { duplicate: boolean }): void;
   // select・ボタン・modal の submit を扱う。応答の失敗は呼び出し側 (入口) が受ける。
   handle(interaction: Interaction): Promise<void>;
+  // 期限 + 猶予を過ぎても終了のイベントが届かない投稿を「期限を過ぎた。結果は受け取れなかった。」に書き換える。
+  expire(now: number): void;
+  // 待ちの投稿をすべて「client を止めた」旨に書き換える。poster を閉じる前に呼ぶ。
+  stop(): void;
 };
 
 type QuestionEntry = Extract<PendingEntry, { kind: "question" }>;
@@ -71,18 +76,11 @@ export function createQuestions(options: QuestionsOptions): Questions {
 
   const onRequested = (question: Question, duplicate: boolean) => {
     const conversationId = question.conversation.id;
-    const route = routeConversation(idPrefix, conversationId);
-    if (route.kind === "foreign" || route.kind === "scheduler") {
-      logger.debug("対象外の会話の質問を捨てた。", {
-        "todaimori.conversation.id": conversationId,
-        "todaimori.conversation.route": route.kind,
-      });
-      return;
-    }
-    if (route.kind === "invalid") {
-      logger.warn("会話 ID から質問の投稿先を決められない。", {
-        "todaimori.conversation.id": conversationId,
-      });
+    const channelId = channelIdOrSkip(logger, idPrefix, conversationId, {
+      dropped: "対象外の会話の質問を捨てた。",
+      invalid: "会話 ID から質問の投稿先を決められない。",
+    });
+    if (channelId === undefined) {
       return;
     }
     if (duplicate) {
@@ -103,10 +101,10 @@ export function createQuestions(options: QuestionsOptions): Questions {
       question,
       draft,
       conversationId,
-      channelId: route.channelId,
+      channelId,
     });
     poster
-      .run(conversationId, route.channelId, async (channel) => {
+      .run(conversationId, channelId, async (channel) => {
         const messageId = await channel.post({
           content: questionContent(question, draft),
           components: questionComponents(key, question, draft),
@@ -367,5 +365,21 @@ export function createQuestions(options: QuestionsOptions): Questions {
     }
   };
 
-  return { onEvent, handle };
+  const { expire, stop } = createOrphanSettlers({
+    table,
+    rewriter,
+    kind: "question",
+    expiresAt: (entry) => entry.question.expiresAt,
+    logFields: (entry) => ({
+      "todaimori.conversation.id": entry.conversationId,
+      "todaimori.question.id": entry.question.id,
+      "todaimori.question.expires_at": entry.question.expiresAt,
+    }),
+    label: "質問",
+    logger,
+    lost: { kind: "lost" },
+    stopped: { kind: "stopped" },
+  });
+
+  return { onEvent, handle, expire, stop };
 }

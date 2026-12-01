@@ -55,6 +55,23 @@ test("detail が無ければ title を使う", async () => {
   });
 });
 
+test("detail や title が文字列でなければ使わない", async () => {
+  const { api: withTitle } = setup(() =>
+    Response.json({ detail: 1, title: "t" }, { status: 400 }),
+  );
+  assert.deepEqual(await withTitle.answerApproval("a1", { answer: "allow" }), {
+    status: 400,
+    detail: "t",
+  });
+  const { api: withNothing } = setup(() =>
+    Response.json({ title: 1 }, { status: 400 }),
+  );
+  assert.deepEqual(
+    await withNothing.answerApproval("a1", { answer: "allow" }),
+    { status: 400 },
+  );
+});
+
 test("本文が JSON でなくても status を返す", async () => {
   const { api } = setup(() => new Response("oops", { status: 500 }));
   assert.deepEqual(await api.answerApproval("a1", { answer: "allow" }), {

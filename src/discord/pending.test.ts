@@ -64,6 +64,16 @@ test("削除すると鍵と id の索引が消える", () => {
   table.delete(key);
 });
 
+test("同じ server の id で入り直していれば、古い鍵の削除で索引を消さない", () => {
+  const keys = ["k1", "k2"];
+  const table = createPendingTable({ randomKey: () => keys.shift() ?? "x" });
+  table.add(base("a1"));
+  table.add(base("a1"));
+  table.delete("k1");
+  assert.equal(table.get("k1"), undefined);
+  assert.equal(table.findByServerId("approval", "a1")?.key, "k2");
+});
+
 const question = (id: string): Question => ({
   id,
   conversation: { id: "discord:100", config: {} as never },
@@ -124,4 +134,29 @@ test("setDraft は質問の入力中の答えを置き換える", () => {
   table.delete(key);
   table.setDraft(key, []);
   assert.equal(table.get(key), undefined);
+});
+
+test("list は全項目を返し、削除した項目は含まない", () => {
+  const table = createPendingTable();
+  assert.deepEqual(table.list(), []);
+  const a = table.add(base("a1"));
+  const q = table.add({
+    kind: "question",
+    question: question("q1"),
+    draft: [],
+    conversationId: "discord:100",
+    channelId: "100",
+  });
+  assert.deepEqual(
+    table
+      .list()
+      .map((entry) => entry.key)
+      .sort(),
+    [a, q].sort(),
+  );
+  table.delete(a);
+  assert.deepEqual(
+    table.list().map((entry) => entry.key),
+    [q],
+  );
 });

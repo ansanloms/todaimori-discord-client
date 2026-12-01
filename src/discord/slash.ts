@@ -2,6 +2,7 @@ import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import type { SlashCommandSubcommandBuilder } from "discord.js";
 import type { Client, Interaction } from "discord.js";
 import { interactionTypeName } from "./interactions.ts";
+import { truncate } from "./text.ts";
 import type { Logger } from "../logger.ts";
 import { placeOf } from "../settings/resolve.ts";
 import type { Place } from "../settings/resolve.ts";
@@ -12,21 +13,16 @@ export type Reply = { content: string };
 const MAX_CONTENT_LENGTH = 2000;
 const TRUNCATED_NOTICE = "\n(長いので以降を省いた。)";
 
-function isHighSurrogate(code: number): boolean {
-  return code >= 0xd800 && code <= 0xdbff;
-}
-
 // 上限を超える応答は、editReply が拒まれないよう末尾を切り、省いた旨を付ける。
 function fitContent(content: string): string {
   if (content.length <= MAX_CONTENT_LENGTH) {
     return content;
   }
-  let end = MAX_CONTENT_LENGTH - TRUNCATED_NOTICE.length;
-  // 切れ目がサロゲートペアの途中だと上位サロゲートだけが残り壊れた文字列になるので、1 つ手前で切る。
-  if (isHighSurrogate(content.charCodeAt(end - 1))) {
-    end -= 1;
-  }
-  return content.slice(0, end) + TRUNCATED_NOTICE;
+  // 切れ目がサロゲートペアの途中なら、truncate が 1 つ手前で切る。
+  return (
+    truncate(content, MAX_CONTENT_LENGTH - TRUNCATED_NOTICE.length) +
+    TRUNCATED_NOTICE
+  );
 }
 
 // 文字列の必須引数。name は Discord の制約 (小文字、1〜32 文字) に従う。検査は builder の setName が行う。
@@ -34,7 +30,6 @@ export type StringOption = { name: string; description: string };
 
 export type Context<Env> = {
   env: Env;
-  channelId: string;
   // thread の中で打った場合は thread の場所になる。
   place: Place;
   // 宣言した引数の値を返す。宣言に無い名前は throw する。
@@ -241,7 +236,6 @@ export function slashCommand<Env extends { logger: Logger }>(
           }
           const reply = await run.handler({
             env,
-            channelId: interaction.channelId,
             place: placeOf(interaction.channelId, interaction.channel),
             option: (optionName) => {
               const value = values.get(optionName);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
+import { LoggerProvider } from "@opentelemetry/sdk-logs";
 import { createLogger, LOG_LEVELS, type LogLevel } from "./logger.ts";
 import { parseLogLine } from "./testing/logs.ts";
 
@@ -491,6 +492,18 @@ test("AggregateError の errors は 10 個まで開き、超えた分は個数�
   assert.equal(value[10], "... 2 more errors");
 });
 
+test("AggregateError の errors がちょうど 10 個なら、個数の行を足さない", () => {
+  const { lines, logger } = setup();
+  const errors = Array.from({ length: 10 }, (_, i) => new Error(`e${i}`));
+  logger.error("m", { err: new AggregateError(errors, "束") });
+
+  const value = attributesOf(lines[0])[
+    "todaimori.exception.errors"
+  ] as unknown[];
+  assert.equal(value.length, 10);
+  assert.equal((value[9] as Record<string, unknown>).message, "e9");
+});
+
 test("循環する cause でも投げず、1 行が出る", () => {
   const { lines, logger } = setup();
   const a = new Error("a");
@@ -686,9 +699,31 @@ test("emit が失敗する経路でも、文字列でない body は文字列に
     assert.equal(raw(line).record?.attributes.length, 1);
     assert.ok(!line.includes("SECRET-VALUE"));
   }
+  // 代わりの行の時刻は、渡された時刻から取る。
+  assert.equal(
+    raw(lines[0]).record?.timeUnixNano,
+    String(BigInt(FIXED.getTime()) * 1_000_000n),
+  );
   assert.match(
     String(a?.attributes["todaimori.log.failure_message"]),
     /getTime failed/,
+  );
+});
+
+test("初期化に失敗したロガーは、呼び出しごとに ERROR の代わりの行を 1 行だけ出す", (t) => {
+  t.mock.method(LoggerProvider.prototype, "getLogger", () => {
+    throw new Error("setup");
+  });
+  const { lines, logger } = setup();
+
+  assert.doesNotThrow(() => logger.info("x"));
+
+  assert.equal(lines.length, 1);
+  const log = parseLogLine(lines[0] ?? "");
+  assert.equal(log.severityText, "ERROR");
+  assert.match(
+    String(log.attributes["todaimori.log.failure_message"]),
+    /setup/,
   );
 });
 

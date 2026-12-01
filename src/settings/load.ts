@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { DISCORD_ID_PATTERN } from "./discordId.ts";
 import { parseFrontmatter, splitFrontmatter } from "./frontmatter.ts";
 
 export type ConversationFileName =
@@ -60,7 +61,6 @@ export type Settings = {
 const EXTENSION = ".md";
 const THREAD_SUFFIX = ".thread";
 const GENERAL_FILE_NAME = "general.md";
-const DISCORD_ID_PATTERN = /^\d+$/;
 const SCHEDULER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_:-]*$/;
 
 // 定期実行の名前として使える文字列か。md のファイル名と、command の引数の両方で使う規則である。

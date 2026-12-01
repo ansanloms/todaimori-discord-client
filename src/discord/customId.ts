@@ -1,9 +1,6 @@
 // custom_id の形は `<種別>:<鍵>:<操作>`。select だけは `qs:<鍵>:sel:<添字>`。
 // server の id は埋めない。id は不透明で、長さの上限が定義に無いため。
 
-export const CUSTOM_ID_KINDS = ["ap", "qs"] as const;
-export type CustomIdKind = (typeof CUSTOM_ID_KINDS)[number];
-
 // 承認の操作。
 export const CUSTOM_ID_ACTIONS = [
   "allow",
