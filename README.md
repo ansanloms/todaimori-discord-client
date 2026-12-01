@@ -1,6 +1,6 @@
 # todaimori-discord-client
 
-todaimori-server に接続する Discord client である。現状は Discord gateway への接続までを実装している。
+todaimori-server に接続する Discord client である。現状は Discord gateway への接続と、サーバのイベントの購読までを実装している。
 
 ## 必要なもの
 
@@ -17,6 +17,12 @@ todaimori-server に接続する Discord client である。現状は Discord ga
 `DISCORD_TOKEN` が未設定または空文字の場合は、エラーを出して起動しない。
 
 `TODAIMORI_SERVER_URL` で todaimori-server の URL を指定する。任意で、未設定または空文字なら `http://127.0.0.1:3000` を使う。http または https 以外の値や URL として不正な値は、エラーを出して起動しない。
+
+## イベントの購読
+
+Discord へのログインに成功すると、todaimori-server の `GET /events` (SSE) を購読する。切断と無通信 (45 秒) では繋ぎ直す。繋ぎ直す間隔は 1 秒から倍々に延ばし、上限は 30 秒である。サーバは切断中のイベントを再送しないので、その間のイベントは取りこぼす。接続直後の再現にも含まれない `scheduler.triggered` は、取りこぼすと戻せない。
+
+受け取ったイベントは、現状では種別をログに出すだけである。
 
 ## サーバの型の更新
 
