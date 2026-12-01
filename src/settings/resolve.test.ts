@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ConversationSettings, Settings } from "./load.ts";
-import { resolveConversation, usesTriggerAll } from "./resolve.ts";
+import {
+  conversationId,
+  placeOf,
+  resolveConversation,
+  usesTriggerAll,
+} from "./resolve.ts";
 
 type Own = Partial<Omit<ConversationSettings, "path">>;
 
@@ -158,5 +163,47 @@ test("usesTriggerAll: general・channels・threads のどれかが all なら真
   assert.equal(
     usesTriggerAll(conversations({}, {}, { p1: { trigger: "all" } })),
     true,
+  );
+});
+
+test("placeOf: thread でなければ channel、thread なら親付きの thread", () => {
+  assert.deepEqual(placeOf("c1", { isThread: () => false }), {
+    kind: "channel",
+    channelId: "c1",
+  });
+  assert.deepEqual(placeOf("t1", { isThread: () => true, parentId: "p1" }), {
+    kind: "thread",
+    threadId: "t1",
+    parentId: "p1",
+  });
+});
+
+test("placeOf: 親が null の thread は parentId が null、parentId が無くても null", () => {
+  assert.deepEqual(placeOf("t1", { isThread: () => true, parentId: null }), {
+    kind: "thread",
+    threadId: "t1",
+    parentId: null,
+  });
+  assert.deepEqual(placeOf("t1", { isThread: () => true }), {
+    kind: "thread",
+    threadId: "t1",
+    parentId: null,
+  });
+});
+
+test("placeOf: channel が null・undefined なら channel として扱う", () => {
+  const expected = { kind: "channel", channelId: "c1" };
+  assert.deepEqual(placeOf("c1", null), expected);
+  assert.deepEqual(placeOf("c1", undefined), expected);
+});
+
+test("conversationId: channel は channelId、thread は threadId を使う", () => {
+  assert.equal(
+    conversationId("d", { kind: "channel", channelId: "c1" }),
+    "d:c1",
+  );
+  assert.equal(
+    conversationId("d", { kind: "thread", threadId: "t1", parentId: "p1" }),
+    "d:t1",
   );
 });

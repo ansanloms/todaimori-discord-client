@@ -3,6 +3,8 @@ import type { SlashCommandSubcommandBuilder } from "discord.js";
 import type { Client, Interaction } from "discord.js";
 import { interactionTypeName } from "./interactions.ts";
 import type { Logger } from "../logger.ts";
+import { placeOf } from "../settings/resolve.ts";
+import type { Place } from "../settings/resolve.ts";
 
 export type Reply = { content: string };
 
@@ -33,6 +35,8 @@ export type StringOption = { name: string; description: string };
 export type Context<Env> = {
   env: Env;
   channelId: string;
+  // thread の中で打った場合は thread の場所になる。
+  place: Place;
   // 宣言した引数の値を返す。宣言に無い名前は throw する。
   option(name: string): string;
   text(content: string): Reply;
@@ -43,6 +47,8 @@ export type Handler<Env> = (c: Context<Env>) => Promise<Reply>;
 // 振り分けが使う interaction のメンバだけを持つ型。テストで素のオブジェクトを渡すため。
 export type CommandInteraction = {
   channelId: string;
+  // thread が cache に無いと null になる。
+  channel: { isThread(): boolean; parentId?: string | null } | null;
   options: {
     getSubcommandGroup(required: false): string | null;
     getSubcommand(): string;
@@ -236,6 +242,7 @@ export function slashCommand<Env extends { logger: Logger }>(
           const reply = await run.handler({
             env,
             channelId: interaction.channelId,
+            place: placeOf(interaction.channelId, interaction.channel),
             option: (optionName) => {
               const value = values.get(optionName);
               if (value === undefined) {

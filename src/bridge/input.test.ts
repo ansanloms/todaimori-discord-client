@@ -30,9 +30,10 @@ const hang: Reply = (signal) =>
     signal?.addEventListener("abort", () => reject(signal.reason));
   });
 
-// 応答を方法とパスごとに差し替えられる fetch。呼び出しは calls に残す。
+// 応答を方法ごとに差し替えられる fetch。POST は /stop を STOP、それ以外 (/inputs) を POST として分ける。
+// 呼び出しは calls に残す。
 function setup(
-  replies: Partial<Record<"PUT" | "POST", Reply[]>> = {},
+  replies: Partial<Record<"PUT" | "POST" | "DELETE" | "STOP", Reply[]>> = {},
   conv: Settings["conversations"] = conversations,
   requestTimeoutMs?: number,
   attachmentFetch?: typeof fetch,
@@ -56,11 +57,15 @@ function setup(
       path: new URL(request.url).pathname,
       body: text === "" ? undefined : JSON.parse(text),
     });
-    const queue = replies[method as "PUT" | "POST"];
-    const reply = queue?.shift();
+    const key =
+      method === "POST" && new URL(request.url).pathname.endsWith("/stop")
+        ? "STOP"
+        : (method as "PUT" | "POST" | "DELETE");
+    const reply = replies[key]?.shift();
+    const status = { PUT: 201, POST: 202, DELETE: 204, STOP: 204 }[key];
     return reply
       ? reply(init?.signal ?? undefined)
-      : new Response(null, { status: method === "PUT" ? 201 : 202 });
+      : new Response(null, { status });
   }) as typeof fetch;
   const api = createApi("http://server.test", { fetch: fetchFn });
   const bridge = createInputBridge({
@@ -89,7 +94,9 @@ const message = (values: Partial<IncomingMessage> = {}): IncomingMessage => ({
 test("mention で mention 無しなら何も打たない", async () => {
   const { calls, bridge } = setup();
 
-  await bridge(message({ place: { kind: "channel", channelId: "chan-m" } }));
+  await bridge.send(
+    message({ place: { kind: "channel", channelId: "chan-m" } }),
+  );
 
   assert.equal(calls.length, 0);
 });
@@ -97,7 +104,7 @@ test("mention で mention 無しなら何も打たない", async () => {
 test("mention で mention 有りなら打つ", async () => {
   const { calls, bridge } = setup();
 
-  await bridge(
+  await bridge.send(
     message({
       place: { kind: "channel", channelId: "chan-m" },
       mentioned: true,
@@ -110,7 +117,7 @@ test("mention で mention 有りなら打つ", async () => {
 test("all なら mention 無しでも PUT の後に POST を打ち、パスと body は仕様どおり", async () => {
   const { calls, bridge } = setup();
 
-  await bridge(message());
+  await bridge.send(message());
 
   assert.deepEqual(calls, [
     {
@@ -129,7 +136,7 @@ test("all なら mention 無しでも PUT の後に POST を打ち、パスと b
 test("thread の会話 ID は threadId を使う", async () => {
   const { calls, bridge } = setup();
 
-  await bridge(
+  await bridge.send(
     message({ place: { kind: "thread", threadId: "th-1", parentId: "p" } }),
   );
 
@@ -143,7 +150,7 @@ test("systemPrompt があれば config に載せ、trigger は送らない", asy
   };
   const { calls, bridge } = setup({}, conv);
 
-  await bridge(message());
+  await bridge.send(message());
 
   assert.deepEqual(calls[0]?.body, {
     config: { model: "m", effort: "e", systemPrompt: "指示" },
@@ -153,7 +160,7 @@ test("systemPrompt があれば config に載せ、trigger は送らない", asy
 test("systemPrompt が無ければ、送る body の文字列にも systemPrompt を含めない", async () => {
   const { rawBodies, bridge } = setup();
 
-  await bridge(message());
+  await bridge.send(message());
 
   assert.equal(rawBodies.length, 2);
   for (const raw of rawBodies) {
@@ -164,7 +171,7 @@ test("systemPrompt が無ければ、送る body の文字列にも systemPrompt
 test("PUT と POST の要求に signal が渡る", async () => {
   const { signals, bridge } = setup();
 
-  await bridge(message());
+  await bridge.send(message());
 
   assert.equal(signals.length, 2);
   assert.ok(signals.every((s) => s instanceof AbortSignal));
@@ -173,7 +180,7 @@ test("PUT と POST の要求に signal が渡る", async () => {
 test("PUT が応答しなくても、打ち切り時間の後に error を出して解決し、POST は打たない", async () => {
   const { calls, bridge, logs } = setup({ PUT: [hang] }, conversations, 20);
 
-  await bridge(message());
+  await bridge.send(message());
 
   assert.deepEqual(
     calls.map((c) => c.method),
@@ -187,7 +194,7 @@ test("PUT が応答しなくても、打ち切り時間の後に error を出し
 test("POST が応答しなくても打ち切って解決する", async () => {
   const { calls, bridge, logs } = setup({ POST: [hang] }, conversations, 20);
 
-  await bridge(message());
+  await bridge.send(message());
 
   assert.deepEqual(
     calls.map((c) => c.method),
@@ -199,8 +206,8 @@ test("POST が応答しなくても打ち切って解決する", async () => {
 test("1 件目の PUT が打ち切られても 2 件目が送られる", async () => {
   const { calls, bridge } = setup({ PUT: [hang] }, conversations, 20);
 
-  const first = bridge(message({ text: "1" }));
-  const second = bridge(message({ text: "2" }));
+  const first = bridge.send(message({ text: "1" }));
+  const second = bridge.send(message({ text: "2" }));
   await Promise.all([first, second]);
 
   assert.deepEqual(
@@ -216,7 +223,7 @@ test("1 件目の PUT が打ち切られても 2 件目が送られる", async (
 test("空の本文は送らず、info に出す", async () => {
   const { calls, bridge, logs } = setup();
 
-  await bridge(message({ text: "" }));
+  await bridge.send(message({ text: "" }));
 
   assert.equal(calls.length, 0);
   assert.equal(logs().filter((l) => l.severityText === "INFO").length, 1);
@@ -233,7 +240,7 @@ test("PUT が失敗したら POST を打たず、status と detail を error に
     ],
   });
 
-  await bridge(message());
+  await bridge.send(message());
 
   assert.deepEqual(
     calls.map((c) => c.method),
@@ -250,7 +257,7 @@ test("失敗の本文が JSON でなくても落ちず、error に出す", async
     POST: [async () => new Response("<html>", { status: 503 })],
   });
 
-  await bridge(message());
+  await bridge.send(message());
 
   const errors = logs().filter((l) => l.severityText === "ERROR");
   assert.equal(errors.length, 1);
@@ -271,8 +278,8 @@ test("2 件を続けて渡しても、1 件目の POST の後に 2 件目の PUT
     ],
   });
 
-  const first = bridge(message({ messageId: "a", text: "1" }));
-  const second = bridge(message({ messageId: "b", text: "2" }));
+  const first = bridge.send(message({ messageId: "a", text: "1" }));
+  const second = bridge.send(message({ messageId: "b", text: "2" }));
   await new Promise<void>((resolve) => setImmediate(resolve));
   release();
   await Promise.all([first, second]);
@@ -301,8 +308,8 @@ test("1 件目が失敗しても 2 件目が送られる", async () => {
     ],
   });
 
-  await bridge(message({ text: "1" }));
-  await bridge(message({ text: "2" }));
+  await bridge.send(message({ text: "1" }));
+  await bridge.send(message({ text: "2" }));
 
   // 1 件目は PUT で失敗し (記録は残る)、2 件目は PUT と POST が通る。
   assert.deepEqual(
@@ -325,7 +332,7 @@ test("本文と system_prompt は DEBUG だけに載り、INFO 以上は text_le
     conv,
   );
 
-  await bridge(message({ text: "秘密の本文" }));
+  await bridge.send(message({ text: "秘密の本文" }));
 
   for (const entry of logs()) {
     const line = JSON.stringify(entry);
@@ -349,16 +356,257 @@ test("本文と system_prompt は DEBUG だけに載り、INFO 以上は text_le
 test("設定を途中で替えると、次の発言はその設定で PUT される", async () => {
   const { calls, bridge, setConversations } = setup();
 
-  await bridge(message());
+  await bridge.send(message());
   setConversations({
     ...conversations,
     general: { ...conversations.general, model: "m2", effort: "e2" },
   });
-  await bridge(message());
+  await bridge.send(message());
 
   const puts = calls.filter((c) => c.method === "PUT");
   assert.deepEqual(puts[0]?.body, { config: { model: "m", effort: "e" } });
   assert.deepEqual(puts[1]?.body, { config: { model: "m2", effort: "e2" } });
+});
+
+const failure = (status: number, detail?: string): Reply => {
+  return async () =>
+    Response.json({ type: "t", title: "t", status, detail }, { status });
+};
+
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+const channelPlace = { kind: "channel", channelId: "chan-1" } as const;
+
+test("reset: POST /stop、DELETE、PUT の順に打ち、done (existed) を返す", async () => {
+  const { calls, bridge, logs } = setup();
+
+  const outcome = await bridge.reset(channelPlace);
+
+  assert.deepEqual(outcome, { kind: "done", existed: true });
+  assert.deepEqual(calls, [
+    { method: "POST", path: "/conversations/d:chan-1/stop", body: undefined },
+    { method: "DELETE", path: "/conversations/d:chan-1", body: undefined },
+    {
+      method: "PUT",
+      path: "/conversations/d:chan-1",
+      body: { config: { model: "m", effort: "e" } },
+    },
+  ]);
+  assert.equal(logs().filter((l) => l.severityText === "WARN").length, 0);
+  assert.equal(logs().filter((l) => l.severityText === "ERROR").length, 0);
+});
+
+test("reset: stop が 404 なら warn を出さず DELETE へ進む", async () => {
+  const { calls, bridge, logs } = setup({ STOP: [failure(404)] });
+
+  const outcome = await bridge.reset(channelPlace);
+
+  assert.deepEqual(outcome, { kind: "done", existed: true });
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ["POST", "DELETE", "PUT"],
+  );
+  assert.equal(logs().filter((l) => l.severityText === "WARN").length, 0);
+});
+
+test("reset: stop が 500 でも DELETE へ進み、warn を 1 行出す", async () => {
+  const { calls, bridge, logs } = setup({ STOP: [failure(500, "壊れた")] });
+
+  const outcome = await bridge.reset(channelPlace);
+
+  assert.deepEqual(outcome, { kind: "done", existed: true });
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ["POST", "DELETE", "PUT"],
+  );
+  const warns = logs().filter((l) => l.severityText === "WARN");
+  assert.equal(warns.length, 1);
+  assert.equal(warns[0]?.attributes["http.response.status_code"], 500);
+});
+
+test("reset: stop が応答しなくても DELETE へ進み、warn を 1 行出す", async () => {
+  const { calls, bridge, logs } = setup({ STOP: [hang] }, conversations, 20);
+
+  const outcome = await bridge.reset(channelPlace);
+
+  assert.deepEqual(outcome, { kind: "done", existed: true });
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ["POST", "DELETE", "PUT"],
+  );
+  assert.equal(logs().filter((l) => l.severityText === "WARN").length, 1);
+});
+
+test("reset: DELETE が 404 でも PUT へ進み、existed は false", async () => {
+  const { calls, bridge, logs } = setup({ DELETE: [failure(404)] });
+
+  const outcome = await bridge.reset(channelPlace);
+
+  assert.deepEqual(outcome, { kind: "done", existed: false });
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ["POST", "DELETE", "PUT"],
+  );
+  assert.equal(logs().filter((l) => l.severityText === "ERROR").length, 0);
+});
+
+test("reset: DELETE が 500 なら PUT を打たず delete-failed を返し、detail を error に出す", async () => {
+  const { calls, bridge, logs } = setup({ DELETE: [failure(500, "削除不能")] });
+
+  const outcome = await bridge.reset(channelPlace);
+
+  assert.deepEqual(outcome, { kind: "delete-failed", status: 500 });
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ["POST", "DELETE"],
+  );
+  const errors = logs().filter((l) => l.severityText === "ERROR");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0]?.attributes["http.response.status_code"], 500);
+  assert.equal(errors[0]?.attributes["todaimori.failure.detail"], "削除不能");
+});
+
+test("reset: DELETE が応答しなければ status 無しの delete-failed", async () => {
+  const { calls, bridge, logs } = setup({ DELETE: [hang] }, conversations, 20);
+
+  const outcome = await bridge.reset(channelPlace);
+
+  assert.deepEqual(outcome, { kind: "delete-failed" });
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ["POST", "DELETE"],
+  );
+  assert.equal(logs().filter((l) => l.severityText === "ERROR").length, 1);
+});
+
+test("reset: DELETE の後に PUT が 500 なら recreate-failed", async () => {
+  const { bridge, logs } = setup({ PUT: [failure(500, "作れない")] });
+
+  const outcome = await bridge.reset(channelPlace);
+
+  assert.deepEqual(outcome, {
+    kind: "recreate-failed",
+    existed: true,
+    status: 500,
+  });
+  const errors = logs().filter((l) => l.severityText === "ERROR");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0]?.attributes["todaimori.failure.detail"], "作れない");
+});
+
+test("reset: PUT が応答しなければ status 無しの recreate-failed", async () => {
+  const { bridge } = setup({ PUT: [hang] }, conversations, 20);
+
+  const outcome = await bridge.reset(channelPlace);
+
+  assert.deepEqual(outcome, { kind: "recreate-failed", existed: true });
+});
+
+test("reset: thread は threadId のパスを使い、親 channel の thread 用の設定を載せる", async () => {
+  const conv: Settings["conversations"] = {
+    ...conversations,
+    threads: new Map([["p", { path: "/t.md", body: "thread 用の指示" }]]),
+  };
+  const { calls, bridge } = setup({}, conv);
+
+  await bridge.reset({ kind: "thread", threadId: "th-1", parentId: "p" });
+
+  assert.deepEqual(
+    calls.map((c) => c.path),
+    [
+      "/conversations/d:th-1/stop",
+      "/conversations/d:th-1",
+      "/conversations/d:th-1",
+    ],
+  );
+  assert.deepEqual(calls[2]?.body, {
+    config: { model: "m", effort: "e", systemPrompt: "thread 用の指示" },
+  });
+});
+
+test("reset: 先の発言の POST を止めている間に呼ぶと、reset は発言の後に出る", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { calls, bridge } = setup({
+    POST: [
+      async () => {
+        await gate;
+        return new Response(null, { status: 202 });
+      },
+    ],
+  });
+
+  const sent = bridge.send(message());
+  const resetting = bridge.reset(channelPlace);
+  await tick();
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ["PUT", "POST"],
+  );
+  release();
+  await Promise.all([sent, resetting]);
+
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.path}`),
+    [
+      "PUT /conversations/d:chan-1",
+      "POST /conversations/d:chan-1/inputs",
+      "POST /conversations/d:chan-1/stop",
+      "DELETE /conversations/d:chan-1",
+      "PUT /conversations/d:chan-1",
+    ],
+  );
+});
+
+test("reset: DELETE を止めている間に発言を送ると、発言は reset の PUT の後に出る", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { calls, bridge } = setup({
+    DELETE: [
+      async () => {
+        await gate;
+        return new Response(null, { status: 204 });
+      },
+    ],
+  });
+
+  const resetting = bridge.reset(channelPlace);
+  const sent = bridge.send(message());
+  await tick();
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ["POST", "DELETE"],
+  );
+  release();
+  await Promise.all([resetting, sent]);
+
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.path}`),
+    [
+      "POST /conversations/d:chan-1/stop",
+      "DELETE /conversations/d:chan-1",
+      "PUT /conversations/d:chan-1",
+      "PUT /conversations/d:chan-1",
+      "POST /conversations/d:chan-1/inputs",
+    ],
+  );
+});
+
+test("reset が失敗しても、次の発言は送られる", async () => {
+  const { calls, bridge } = setup({ DELETE: [failure(500)] });
+
+  const outcome = await bridge.reset(channelPlace);
+  await bridge.send(message());
+
+  assert.equal(outcome.kind, "delete-failed");
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ["POST", "DELETE", "PUT", "POST"],
+  );
 });
 
 const pdfAttachment = (name: string, url = `https://cdn.test/${name}`) => ({
@@ -375,9 +623,11 @@ const pdfFetch = (async () =>
 
 test("添付ありの発言は POST の body に files を載せ、添付 0 件なら files の key を持たない", async () => {
   const withFiles = setup({}, conversations, undefined, pdfFetch);
-  await withFiles.bridge(message({ attachments: [pdfAttachment("a.pdf")] }));
+  await withFiles.bridge.send(
+    message({ attachments: [pdfAttachment("a.pdf")] }),
+  );
   const without = setup();
-  await without.bridge(message());
+  await without.bridge.send(message());
 
   assert.deepEqual(withFiles.calls[1]?.body, {
     text: "こんにちは",
@@ -395,7 +645,9 @@ test("添付ありの発言は POST の body に files を載せ、添付 0 件�
 test("本文が空で添付ありなら、定型文を本文にして送る", async () => {
   const { calls, bridge } = setup({}, conversations, undefined, pdfFetch);
 
-  await bridge(message({ text: "", attachments: [pdfAttachment("a.pdf")] }));
+  await bridge.send(
+    message({ text: "", attachments: [pdfAttachment("a.pdf")] }),
+  );
 
   assert.deepEqual(calls[1]?.body, {
     text: "(本文なし。添付ファイルだけの発言。)",
@@ -406,7 +658,7 @@ test("本文が空で添付ありなら、定型文を本文にして送る", as
 test("落とした添付があると、注記が本文の末尾に付き、warn が 1 件ずつ出る", async () => {
   const { calls, bridge, logs } = setup({}, conversations, undefined, pdfFetch);
 
-  await bridge(
+  await bridge.send(
     message({
       attachments: [
         {
@@ -441,7 +693,7 @@ test("落とした添付があると、注記が本文の末尾に付き、warn 
 test("落とした添付だけで本文が空の発言も、定型文と注記で送る", async () => {
   const { calls, bridge } = setup();
 
-  await bridge(
+  await bridge.send(
     message({
       text: "",
       attachments: [
@@ -471,10 +723,10 @@ test("添付の取得に時間が掛かる発言を、後の発言が追い越�
   }) as typeof fetch;
   const { calls, bridge } = setup({}, conversations, undefined, slowFetch);
 
-  const first = bridge(
+  const first = bridge.send(
     message({ messageId: "a", text: "1", attachments: [pdfAttachment("a")] }),
   );
-  const second = bridge(message({ messageId: "b", text: "2" }));
+  const second = bridge.send(message({ messageId: "b", text: "2" }));
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(calls.length, 0);
   release();

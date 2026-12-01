@@ -102,6 +102,12 @@ async function run(config: Config) {
       logger.error("定期実行を server と揃えられなかった。", { err: error });
     },
   );
+  const bridge = createInputBridge({
+    api,
+    idPrefix: config.idPrefix,
+    conversations: () => settings.conversations,
+    logger,
+  });
   // slash command の処理。
   const slash = todaimori.handler({
     logger,
@@ -112,6 +118,7 @@ async function run(config: Config) {
       });
       return res.status;
     },
+    resetConversation: (place) => bridge.reset(place),
     reload: async () => {
       const outcome = await reloader.reload();
       switch (outcome.kind) {
@@ -162,12 +169,7 @@ async function run(config: Config) {
   const onMessage = createMessageEntry({
     allowed: { guildId: config.guildId, userId: config.userId },
     logger,
-    handle: createInputBridge({
-      api,
-      idPrefix: config.idPrefix,
-      conversations: () => settings.conversations,
-      logger,
-    }),
+    handle: bridge.send,
   });
   const client = createBot(logger, {
     onInteraction,

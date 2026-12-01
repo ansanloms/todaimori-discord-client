@@ -33,6 +33,7 @@ async function run(outcome: ReloadOutcome): Promise<string> {
     logger: createLogger({ level: "ERROR", write: () => {} }),
     idPrefix: "d",
     stopConversation: async () => 204,
+    resetConversation: async () => ({ kind: "done", existed: true }),
     reload: async () => outcome,
     listSchedulers: async () => ({ status: 200, items: [] }),
     triggerScheduler: async () => 204,

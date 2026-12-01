@@ -33,6 +33,7 @@ function setup(stopConversation: (id: string) => Promise<number>) {
     logger,
     idPrefix: "prefix",
     stopConversation,
+    resetConversation: async () => ({ kind: "done", existed: true }),
     reload: async () => ({ kind: "busy" }),
     listSchedulers: async () => ({ status: 200, items: [] }),
     triggerScheduler: async () => 204,
