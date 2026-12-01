@@ -33,6 +33,12 @@ type FakeOptions = {
   mentionedRoleIds?: string[];
   // 省略は bot のロール無し。"no-me" は guild.members.me が null。
   botRoleId?: string | "no-me";
+  attachments?: {
+    name: string;
+    contentType: string | null;
+    size: number;
+    url: string;
+  }[];
 };
 
 function fakeMessage(options: FakeOptions = {}) {
@@ -46,6 +52,9 @@ function fakeMessage(options: FakeOptions = {}) {
     channel: options.thread
       ? { isThread: () => true, parentId: options.thread.parentId }
       : { isThread: () => false },
+    attachments: new Map(
+      (options.attachments ?? []).map((a, i) => [String(i), a]),
+    ),
     client: { user: { id: BOT_ID } },
     mentions: {
       users: new Set(options.mentionedIds ?? []),
@@ -86,7 +95,18 @@ test("通る発言は handle に渡る", async () => {
     messageId: "msg-1",
     text: "こんにちは",
     mentioned: false,
+    attachments: [],
   });
+});
+
+test("添付は並び順のまま IncomingAttachment に写る", async () => {
+  const attachments = [
+    { name: "a.png", contentType: "image/png", size: 10, url: "https://x/a" },
+    { name: "b.bin", contentType: null, size: 20, url: "https://x/b" },
+  ];
+  const { handle } = await run({ attachments });
+
+  assert.deepEqual(handle.mock.calls[0].arguments[0].attachments, attachments);
 });
 
 test("system message は handle に渡さない", async () => {
