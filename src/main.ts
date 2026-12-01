@@ -2,7 +2,7 @@ import { createApi } from "./api.ts";
 import { createBot } from "./bot.ts";
 import { loadConfig } from "./config.ts";
 import { subscribeEvents } from "./events.ts";
-import type { EventsSubscription } from "./events.ts";
+import { createLifecycle } from "./lifecycle.ts";
 
 const config = loadConfig(process.env);
 const api = createApi(config.serverUrl);
@@ -11,27 +11,13 @@ const eventsUrl = api.events.$url();
 console.log(`イベントの購読先: ${eventsUrl.origin}${eventsUrl.pathname}`);
 const client = createBot();
 
-// どちらのシグナルでも接続を閉じて終了する。二重に走らないよう、最初の 1 回だけ処理する。
-// process.exit() は呼ばず、接続が閉じてイベントループが空になるのに任せる。
-let shuttingDown = false;
-let subscription: EventsSubscription | undefined;
-const shutdown = async () => {
-  if (shuttingDown) {
-    return;
-  }
-  shuttingDown = true;
-  // 購読がまだ無い場合 (login の前後) は client の破棄だけを待つ。
-  await Promise.all([subscription?.close(), client.destroy()]);
-};
-process.once("SIGINT", shutdown);
-process.once("SIGTERM", shutdown);
-
-// token はコンストラクタの自動読み取りに頼らず、引数で明示して渡す。
-try {
-  await client.login(config.discordToken);
-  // login の完了を待つ間にシグナルが来た場合は、購読を始めない (始めると閉じられずに残る)。
-  if (!shuttingDown) {
-    subscription = subscribeEvents({
+const lifecycle = createLifecycle({
+  // token はコンストラクタの自動読み取りに頼らず、引数で明示して渡す。
+  login: async () => {
+    await client.login(config.discordToken);
+  },
+  subscribe: () =>
+    subscribeEvents({
       url: eventsUrl.toString(),
       handler: {
         onOpen: () => {
@@ -41,8 +27,24 @@ try {
           console.log(`イベントを受け取った: ${event.type}`);
         },
       },
-    });
-  }
+    }),
+  destroy: () => client.destroy(),
+});
+
+// どちらのシグナルでも接続を閉じて終了する。二重に走らないことと、login の決着を待つことは lifecycle が持つ。
+// process.exit() は呼ばず、接続が閉じてイベントループが空になるのに任せる。
+// 終了処理の失敗は handler の中で受け、未処理の rejection でプロセスを落とさない。
+const onSignal = () => {
+  lifecycle.shutdown().catch((error: unknown) => {
+    console.error("終了処理に失敗した。", error);
+    process.exitCode = 1;
+  });
+};
+process.once("SIGINT", onSignal);
+process.once("SIGTERM", onSignal);
+
+try {
+  await lifecycle.start();
 } catch (error) {
   console.error("Discord へのログインに失敗した。", error);
   process.exitCode = 1;
