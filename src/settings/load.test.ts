@@ -7,7 +7,7 @@ import {
   loadSettings,
   parseConversationFileName,
   parseSchedulerFileName,
-} from "./settings.ts";
+} from "./load.ts";
 
 test("conversations の general.md は general になる", () => {
   assert.deepEqual(parseConversationFileName("general.md"), {
@@ -439,7 +439,7 @@ test("loadSettings は複数のエラーを 1 つの Error にまとめる", asy
 });
 
 test("examples/config をそのまま読み込める", async () => {
-  const dir = path.resolve(import.meta.dirname, "../examples/config");
+  const dir = path.resolve(import.meta.dirname, "../../examples/config");
 
   const settings = await loadSettings(dir, "discord");
 

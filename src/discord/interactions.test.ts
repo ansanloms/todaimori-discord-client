@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { InteractionType, MessageFlags } from "discord.js";
 import { createInteractionEntry } from "./interactions.ts";
-import { createLogger } from "./logger.ts";
+import { createLogger } from "../logger.ts";
 
 const allowed = { guildId: "guild-1", userId: "user-1" };
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import type { ServerEvent } from "@ansanloms/todaimori-server";
 import { parseServerEvent, subscribeEvents } from "./events.ts";
-import { createLogger } from "./logger.ts";
+import { createLogger } from "../logger.ts";
 
 const encoder = new TextEncoder();
 
