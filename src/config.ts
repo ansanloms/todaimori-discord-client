@@ -1,4 +1,5 @@
 import path from "node:path";
+import { LOG_LEVELS, type LogLevel } from "./logger.ts";
 
 export type Config = {
   discordToken: string;
@@ -7,14 +8,20 @@ export type Config = {
   idPrefix: string; // TODAIMORI_ID_PREFIX
   guildId: string; // DISCORD_GUILD_ID
   userId: string; // DISCORD_USER_ID
+  logLevel: LogLevel; // LOG_LEVEL
 };
 
 const DEFAULT_SERVER_URL = "http://127.0.0.1:3000";
 const DEFAULT_ID_PREFIX = "discord";
+const DEFAULT_LOG_LEVEL: LogLevel = "info";
 
 // 接頭辞に ":" と "." を許さない。照合を "<prefix>:" で行えば、前方一致する接頭辞同士でも取り違えない。
 const ID_PREFIX_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const DISCORD_ID_PATTERN = /^\d+$/;
+
+function isLogLevel(value: string): value is LogLevel {
+  return (LOG_LEVELS as readonly string[]).includes(value);
+}
 
 // 環境変数を検査して設定にする。空文字も未設定と同じに扱い、不正なら起動を止める。
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
@@ -68,5 +75,21 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     );
   }
 
-  return { discordToken, serverUrl, configDir, idPrefix, guildId, userId };
+  // 値そのものはメッセージに含めない。
+  const logLevel = env.LOG_LEVEL || DEFAULT_LOG_LEVEL;
+  if (!isLogLevel(logLevel)) {
+    throw new Error(
+      `環境変数 LOG_LEVEL は ${LOG_LEVELS.join("・")} のいずれかである必要がある。`,
+    );
+  }
+
+  return {
+    discordToken,
+    serverUrl,
+    configDir,
+    idPrefix,
+    guildId,
+    userId,
+    logLevel,
+  };
 }

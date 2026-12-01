@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import type { ServerEvent } from "@ansanloms/todaimori-server";
 import { parseServerEvent, subscribeEvents } from "./events.ts";
+import { createLogger } from "./logger.ts";
 
 const encoder = new TextEncoder();
 
@@ -44,6 +45,13 @@ function createHarness(steps: Step[]) {
   const calls: { url: string; signal: AbortSignal | null | undefined }[] = [];
   const opened: number[] = [];
   const events: ServerEvent[] = [];
+  const logs: Record<string, unknown>[] = [];
+  const logger = createLogger({
+    level: "debug",
+    write: (line) => {
+      logs.push(JSON.parse(line) as Record<string, unknown>);
+    },
+  });
   const fetchFn = (async (
     input: string | URL | Request,
     init?: RequestInit,
@@ -54,6 +62,7 @@ function createHarness(steps: Step[]) {
   }) as typeof fetch;
   const options = {
     url: "http://server.test/events",
+    logger,
     fetch: fetchFn,
     idleTimeoutMs: 1_000,
     initialRetryMs: 100,
@@ -67,19 +76,16 @@ function createHarness(steps: Step[]) {
       },
     },
   };
-  return { calls, opened, events, options };
+  return { calls, opened, events, logs, options };
 }
 
-// タイマーと console を差し替えて body を走らせ、必ず元に戻す。
+// タイマーを差し替えて body を走らせ、必ず元に戻す。
 async function withEnv(body: () => Promise<void>) {
   mock.timers.enable({ apis: ["setTimeout"] });
-  mock.method(console, "warn", () => {});
-  mock.method(console, "error", () => {});
   try {
     await body();
   } finally {
     mock.timers.reset();
-    mock.restoreAll();
   }
 }
 
@@ -91,36 +97,41 @@ const rejects: Step = async () => {
   throw new TypeError("fetch failed");
 };
 
+const silent = createLogger({ level: "error", write: () => {} });
+
 test("parseServerEvent: 有効なイベントを返す", () => {
   const event = parseServerEvent(
     JSON.stringify({ type: "conversation.idle", id: "x" }),
+    silent,
   );
 
   assert.equal(event?.type, "conversation.idle");
 });
 
-test("parseServerEvent: 読めない値は undefined を返す", () => {
-  mock.method(console, "warn", () => {});
-  try {
-    for (const data of [
-      "{",
-      '{"id":"x"}',
-      "null",
-      "1",
-      "[]",
-      '"text"',
-      '{"type":1}',
-    ]) {
-      assert.equal(parseServerEvent(data), undefined, data);
-    }
-  } finally {
-    mock.restoreAll();
+test("parseServerEvent: 読めない値は undefined を返し、warn を出す", () => {
+  const lines: Record<string, unknown>[] = [];
+  const logger = createLogger({
+    level: "warn",
+    write: (line) => {
+      lines.push(JSON.parse(line) as Record<string, unknown>);
+    },
+  });
+  const inputs = ["{", '{"id":"x"}', "null", "1", "[]", '"text"', '{"type":1}'];
+  for (const data of inputs) {
+    assert.equal(parseServerEvent(data, logger), undefined, data);
   }
+
+  assert.equal(lines.length, inputs.length);
+  assert.ok(lines.every((line) => line.level === "warn"));
 });
 
 test("parseServerEvent: 未知の種別とプロトタイプ上のキーは undefined を返す", () => {
   for (const type of ["unknown.type", "toString", "constructor", "__proto__"]) {
-    assert.equal(parseServerEvent(JSON.stringify({ type })), undefined, type);
+    assert.equal(
+      parseServerEvent(JSON.stringify({ type }), silent),
+      undefined,
+      type,
+    );
   }
 });
 

@@ -164,3 +164,33 @@ test("DISCORD_USER_ID は文字列のまま userId に入る", () => {
 
   assert.equal(config.userId, "987654321098765432");
 });
+
+test("LOG_LEVEL が未設定なら info になる", () => {
+  const config = loadConfig({ ...BASE_ENV });
+
+  assert.equal(config.logLevel, "info");
+});
+
+test("LOG_LEVEL が空文字なら info になる", () => {
+  const config = loadConfig({ ...BASE_ENV, LOG_LEVEL: "" });
+
+  assert.equal(config.logLevel, "info");
+});
+
+test("LOG_LEVEL に 4 つの水準を指定すると logLevel に入る", () => {
+  for (const level of ["error", "warn", "info", "debug"] as const) {
+    const config = loadConfig({ ...BASE_ENV, LOG_LEVEL: level });
+
+    assert.equal(config.logLevel, level);
+  }
+});
+
+test("LOG_LEVEL が不正なら変数名を含み、値を含まないエラーを投げる", () => {
+  assert.throws(
+    () => loadConfig({ ...BASE_ENV, LOG_LEVEL: "bogus" }),
+    (error: unknown) =>
+      error instanceof Error &&
+      /LOG_LEVEL/.test(error.message) &&
+      !error.message.includes("bogus"),
+  );
+});
