@@ -66,10 +66,10 @@ export function createInputBridge(
       );
       if (put.status !== 200 && put.status !== 201) {
         logger.error("会話の作成に失敗した。", {
-          conversationId: id,
-          messageId,
-          status: put.status,
-          detail: await readDetail(put),
+          "todaimori.conversation.id": id,
+          "todaimori.discord.message.id": messageId,
+          "http.response.status_code": put.status,
+          "todaimori.failure.detail": await readDetail(put),
         });
         return;
       }
@@ -83,16 +83,16 @@ export function createInputBridge(
       );
       if (post.status !== 202) {
         logger.error("入力の送信に失敗した。", {
-          conversationId: id,
-          messageId,
-          status: post.status,
-          detail: await readDetail(post),
+          "todaimori.conversation.id": id,
+          "todaimori.discord.message.id": messageId,
+          "http.response.status_code": post.status,
+          "todaimori.failure.detail": await readDetail(post),
         });
       }
     } catch (error) {
       logger.error("server への送信に失敗した。", {
-        conversationId: id,
-        messageId,
+        "todaimori.conversation.id": id,
+        "todaimori.discord.message.id": messageId,
         err: error,
       });
     }
@@ -110,23 +110,23 @@ export function createInputBridge(
     }`;
     if (text === "") {
       logger.info("本文が空なので送らなかった。", {
-        conversationId: id,
-        messageId,
+        "todaimori.conversation.id": id,
+        "todaimori.discord.message.id": messageId,
       });
       return;
     }
 
-    // 本文と systemPrompt は debug でだけ載せる。
+    // 本文と system_prompt は debug でだけ載せる。
     logger.debug("入力を送る。", {
-      conversationId: id,
-      messageId,
-      text,
-      systemPrompt: resolved.systemPrompt,
+      "todaimori.conversation.id": id,
+      "todaimori.discord.message.id": messageId,
+      "todaimori.message.text": text,
+      "todaimori.conversation.system_prompt": resolved.systemPrompt,
     });
     logger.info("入力を送る。", {
-      conversationId: id,
-      messageId,
-      textLength: text.length,
+      "todaimori.conversation.id": id,
+      "todaimori.discord.message.id": messageId,
+      "todaimori.message.text_length": text.length,
     });
 
     const config: { model: string; effort: string; systemPrompt?: string } = {

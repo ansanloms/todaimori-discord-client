@@ -30,7 +30,7 @@ async function run(outcome: ReloadOutcome): Promise<string> {
     editReply,
   };
   const handle = slashCommand("todaimori", "説明。", reload).handler({
-    logger: createLogger({ level: "error", write: () => {} }),
+    logger: createLogger({ level: "ERROR", write: () => {} }),
     idPrefix: "d",
     stopConversation: async () => 204,
     reload: async () => outcome,

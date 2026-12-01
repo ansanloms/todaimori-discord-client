@@ -249,7 +249,7 @@ export function slashCommand<Env extends { logger: Logger }>(
         } catch (error) {
           logger.error("サブコマンドの処理に失敗した。", {
             err: error,
-            subcommand: key,
+            "todaimori.discord.command.subcommand": key,
           });
           content = "処理に失敗した。";
         }
@@ -262,7 +262,9 @@ export function slashCommand<Env extends { logger: Logger }>(
           interaction.commandName !== name
         ) {
           logger.warn("対応する処理が無い interaction を受け取った。", {
-            interactionType: interactionTypeName(interaction.type),
+            "todaimori.discord.interaction.type": interactionTypeName(
+              interaction.type,
+            ),
           });
           return;
         }

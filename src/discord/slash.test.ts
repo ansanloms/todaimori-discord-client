@@ -2,25 +2,10 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { InteractionType, MessageFlags } from "discord.js";
 import { Commands, slashCommand } from "./slash.ts";
-import { createLogger } from "../logger.ts";
+import { collectingLogger } from "../testing/logs.ts";
 import type { Logger } from "../logger.ts";
 
 type Env = { logger: Logger; label: string };
-
-function setupLogger() {
-  const lines: string[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      lines.push(line);
-    },
-  });
-  const byLevel = (level: string) =>
-    lines
-      .map((line) => JSON.parse(line) as Record<string, unknown>)
-      .filter((entry) => entry.level === level);
-  return { logger, byLevel };
-}
 
 type FakeOptions = {
   chatInput?: boolean;
@@ -52,7 +37,7 @@ function fakeInteraction(options: FakeOptions = {}) {
 }
 
 function setup(app: Commands<Env>) {
-  const { logger, byLevel } = setupLogger();
+  const { logger, byLevel } = collectingLogger();
   const handle = slashCommand("test", "テスト用。", app).handler({
     logger,
     label: "env-1",
@@ -136,7 +121,7 @@ test("slash command 以外は defer も応答もせず、警告を 1 行出す",
 
   assert.equal(deferReply.mock.callCount(), 0);
   assert.equal(editReply.mock.callCount(), 0);
-  assert.equal(byLevel("warn").length, 1);
+  assert.equal(byLevel("WARN").length, 1);
 });
 
 test("別名の command は defer も応答もせず、警告を 1 行出す", async () => {
@@ -149,7 +134,7 @@ test("別名の command は defer も応答もせず、警告を 1 行出す", a
 
   assert.equal(deferReply.mock.callCount(), 0);
   assert.equal(editReply.mock.callCount(), 0);
-  assert.equal(byLevel("warn").length, 1);
+  assert.equal(byLevel("WARN").length, 1);
 });
 
 test("一致したサブコマンドの処理が c.env と c.channelId を受けて呼ばれる", async () => {
@@ -209,7 +194,7 @@ test("処理が reject しても、失敗の応答を返し、error を 1 行出
   assert.deepEqual(editReply.mock.calls[0].arguments[0], {
     content: "処理に失敗した。",
   });
-  assert.equal(byLevel("error").length, 1);
+  assert.equal(byLevel("ERROR").length, 1);
 });
 
 test("宣言に無いサブコマンドは未対応の旨を返す", async () => {
@@ -360,7 +345,7 @@ test("宣言に無い名前を読むと失敗の応答を返し、error を 1 �
   assert.deepEqual(editReply.mock.calls[0].arguments[0], {
     content: "処理に失敗した。",
   });
-  assert.equal(byLevel("error").length, 1);
+  assert.equal(byLevel("ERROR").length, 1);
 });
 
 test("引数を持たないコマンドでは getString を呼ばない", async () => {
