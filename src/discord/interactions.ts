@@ -23,7 +23,6 @@ export function createInteractionEntry(
   return async (interaction) => {
     try {
       const denial = authorize(options.allowed, {
-        bot: interaction.user.bot,
         userId: interaction.user.id,
         guildId: interaction.guildId,
       });

@@ -8,7 +8,6 @@ const allowed = { guildId: "guild-1", userId: "user-1" };
 
 type FakeOptions = {
   userId?: string;
-  bot?: boolean;
   guildId?: string | null;
   autocomplete?: boolean;
   reply?: () => Promise<void>;
@@ -19,7 +18,7 @@ function fakeInteraction(options: FakeOptions = {}) {
   const reply = mock.fn(options.reply ?? (async (_options: unknown) => {}));
   const respond = mock.fn(async (_options: unknown) => {});
   const interaction: any = {
-    user: { bot: options.bot ?? false, id: options.userId ?? "user-1" },
+    user: { id: options.userId ?? "user-1" },
     guildId: options.guildId === undefined ? "guild-1" : options.guildId,
     type: autocomplete
       ? InteractionType.ApplicationCommandAutocomplete
@@ -108,22 +107,6 @@ test("handle が reject しても、返した関数は reject しない", async 
 
   assert.equal(handle.mock.callCount(), 1);
   assert.equal(byLevel("ERROR").length, 1);
-});
-
-test("bot の interaction なら handle を呼ばず、reason が bot の warn を 1 つ出す", async () => {
-  const { logger, byLevel } = collectingLogger();
-  const handle = mock.fn(async (_interaction: unknown) => {});
-  const { interaction } = fakeInteraction({ bot: true });
-
-  await createInteractionEntry({ allowed, logger, handle })(interaction);
-
-  assert.equal(handle.mock.callCount(), 0);
-  const warns = byLevel("WARN");
-  assert.equal(warns.length, 1);
-  assert.equal(
-    warns[0]?.attributes["todaimori.authorization.denial_reason"],
-    "bot",
-  );
 });
 
 test("DM (guildId が null) の interaction なら handle を呼ばず、reason が guild の warn を 1 つ出す", async () => {

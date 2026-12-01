@@ -41,8 +41,17 @@ export function createMessageEntry(
         return;
       }
 
+      // 許可するユーザに client 自身を設定したとき、自分の返信を入力にして応答し続けるのを防ぐ。
+      const botId = message.client.user.id;
+      if (message.author.id === botId) {
+        options.logger.debug("自分の発言を無視した。", {
+          "todaimori.discord.message.id": message.id,
+          "todaimori.discord.channel.id": message.channelId,
+        });
+        return;
+      }
+
       const denial = authorize(options.allowed, {
-        bot: message.author.bot,
         userId: message.author.id,
         guildId: message.guildId,
       });
@@ -58,7 +67,6 @@ export function createMessageEntry(
 
       const place = placeOf(message.channelId, message.channel);
 
-      const botId = message.client.user.id;
       // bot には同名の managed role があり、入力補完でロール側を選ぶこともある。引けないときはロールを判定しない。
       const roleId = message.guild?.members.me?.roles.botRole?.id;
       const userMentioned = message.mentions.users.has(botId);

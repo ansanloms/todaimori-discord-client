@@ -2,18 +2,24 @@
 
 ## 環境変数
 
-| 変数                   | 必須 | 既定値                  | 内容                                                                                           |
-| ---------------------- | ---- | ----------------------- | ---------------------------------------------------------------------------------------------- |
-| `DISCORD_TOKEN`        | 必須 | なし                    | Discord の bot token。未設定なら起動しない。                                                   |
-| `TODAIMORI_SERVER_URL` | 任意 | `http://127.0.0.1:3000` | todaimori-server の URL。http または https の URL に限る。                                     |
-| `TODAIMORI_CONFIG_DIR` | 必須 | なし                    | 設定ディレクトリ (`conversations/` と `schedulers/` を置く場所) のパス。未設定なら起動しない。 |
-| `TODAIMORI_ID_PREFIX`  | 任意 | `discord`               | server の会話 ID に付ける接頭辞。英数字で始まり、英数字・`_`・`-` だけを使える。               |
-| `DISCORD_GUILD_ID`     | 必須 | なし                    | 対象の Discord サーバ (guild) の ID。数字だけの文字列。未設定なら起動しない。                  |
-| `DISCORD_USER_ID`      | 必須 | なし                    | bot を操作する Discord ユーザの ID。数字だけの文字列。未設定なら起動しない。                   |
-| `LOG_LEVEL`            | 任意 | `INFO`                  | ログの水準の下限。`ERROR`・`WARN`・`INFO`・`DEBUG` のいずれか。大文字と小文字は区別しない。    |
-| `OTEL_SERVICE_NAME`    | 任意 | なし                    | ログの `service.name` を上書きする。未設定なら `todaimori-discord-client`。                    |
+| 変数                   | 必須 | 既定値                  | 内容                                                                                                                                                            |
+| ---------------------- | ---- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DISCORD_TOKEN`        | 必須 | なし                    | Discord の bot token。未設定なら起動しない。                                                                                                                    |
+| `TODAIMORI_SERVER_URL` | 任意 | `http://127.0.0.1:3000` | todaimori-server の URL。http または https の URL に限る。                                                                                                      |
+| `TODAIMORI_CONFIG_DIR` | 必須 | なし                    | 設定ディレクトリ (`conversations/` と `schedulers/` を置く場所) のパス。未設定なら起動しない。                                                                  |
+| `TODAIMORI_ID_PREFIX`  | 任意 | `discord`               | server の会話 ID に付ける接頭辞。英数字で始まり、英数字・`_`・`-` だけを使える。                                                                                |
+| `DISCORD_GUILD_ID`     | 必須 | なし                    | 対象の Discord サーバ (guild) の ID。数字だけの文字列。未設定なら起動しない。                                                                                   |
+| `DISCORD_USER_ID`      | 必須 | なし                    | bot を操作する Discord ユーザの ID。bot の ID も指定できる。client 自身の発言は、この設定に関わらず入力として扱わない。数字だけの文字列。未設定なら起動しない。 |
+| `LOG_LEVEL`            | 任意 | `INFO`                  | ログの水準の下限。`ERROR`・`WARN`・`INFO`・`DEBUG` のいずれか。大文字と小文字は区別しない。                                                                     |
+| `OTEL_SERVICE_NAME`    | 任意 | なし                    | ログの `service.name` を上書きする。未設定なら `todaimori-discord-client`。                                                                                     |
 
 空文字は未設定と同じに扱う。不正な値なら起動を止める。
+
+`DISCORD_USER_ID` に bot の ID を指定するときは、次の点に注意する。
+
+- slash command・承認・質問の操作も、同じ ID のユーザだけに許す。bot の ID を指定すると、人間はこれらを操作できない。
+- この client の発言に自動で応答する bot を指定しない。互いの発言を入力にして、応答し続ける。
+- client 自身の ID を指定しない。自分の発言は入力として扱わず、ほかの発言は許可されないので、発言を一切受け付けなくなる。
 
 ## Gateway の intent
 
