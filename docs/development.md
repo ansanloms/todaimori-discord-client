@@ -1,4 +1,6 @@
-# src の構成と import の規則
+# 開発
+
+## src の構成と import の規則
 
 `src/` は外部依存の境界でディレクトリを分ける。
 
@@ -26,3 +28,15 @@
 規則は `.oxlintrc.json` の `no-restricted-imports` と `typescript/no-import-type-side-effects` が検査する。`npm run lint` で確かめられる。
 
 `.oxlintrc.json` の `overrides` は、同じルールの設定を置き換える (ルートの設定とは合成しない)。禁止する import を足すときは、ルートの `rules` に加えて、該当する `overrides` にも書く。`no-restricted-imports` を持つ `overrides` は `src/discord/**`・`src/server/**`・`src/bridge/**`・`src/settings/**` の 4 つである。
+
+## E2E 試験
+
+server と client をローカルで起動し、Discord を経由して動作を確かめる。slash command・ボタン・select・modal は bot からは操作できない。そこで、発言は試験用の bot に投稿させ、承認と質問は server の API で解決する。
+
+- 試験用の bot を client の bot とは別に用意する。client は `.env` を書き換えず、`DISCORD_USER_ID=<試験用の bot の ID>` を環境変数で上書きして起動する。試験用の bot の名義で Discord の REST API から mention を投稿する。
+- 設定ディレクトリは `TODAIMORI_CONFIG_DIR` を環境変数で上書きして、試験用のものを使う。設定を変えたら client を再起動する。
+- 承認と質問は server の `POST /approvals/{id}/answer` と `POST /questions/{id}/answer` を直接呼んで解決する。
+- 期限切れを試すときは、server を `TODAIMORI_ANSWER_TIMEOUT_SECONDS=45` のように短い期限で起動する。
+- 実行時カバレッジは `NODE_V8_COVERAGE=<ディレクトリ>` を付けて起動して取る。`node --watch` の親を先に止めると、子がカバレッジを書き出す前に落ちる。`--watch` なしで起動するか、子だけを SIGTERM で止める。
+
+投稿、ログの整形、server の API の呼び出しをまとめた補助スクリプトは、[#65](https://github.com/ansanloms/todaimori-discord-client/issues/65) の「追記 6」にある。ミューテーション相当の確認に使ったスクリプトは [#67](https://github.com/ansanloms/todaimori-discord-client/issues/67) にある。
