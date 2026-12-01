@@ -3,8 +3,16 @@ import { createBot } from "./bot.ts";
 import { loadConfig } from "./config.ts";
 import { subscribeEvents } from "./events.ts";
 import { createLifecycle } from "./lifecycle.ts";
+import { loadSettings } from "./settings.ts";
 
 const config = loadConfig(process.env);
+const settings = await loadSettings(config.configDir, config.idPrefix);
+for (const warning of settings.warnings) {
+  console.warn(warning);
+}
+console.log(
+  `設定を読み込んだ: チャンネル ${settings.conversations.channels.size} 件、スレッド ${settings.conversations.threads.size} 件、定期実行 ${settings.schedulers.definitions.size} 件`,
+);
 const api = createApi(config.serverUrl);
 // path の prefix まで含めて出す。userinfo と query は秘密を含みうるので出さない。
 const eventsUrl = api.events.$url();

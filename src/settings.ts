@@ -1,0 +1,479 @@
+import { readdir, readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { parseFrontmatter, splitFrontmatter } from "./frontmatter.ts";
+
+export type ConversationFileName =
+  | { kind: "general" }
+  | { kind: "channel"; channelId: string }
+  | { kind: "thread"; channelId: string }
+  | { kind: "skip"; reason: string };
+
+export type SchedulerFileName =
+  | { kind: "general" }
+  | { kind: "definition"; name: string };
+
+export type ConversationSettings = {
+  path: string; // 絶対パス
+  model?: string;
+  effort?: string;
+  trigger?: "all" | "mention";
+  body: string; // 無ければ ""
+};
+
+export type SchedulerGeneralSettings = {
+  path: string;
+  model?: string;
+  effort?: string;
+  body: string;
+};
+
+export type SchedulerDefinition = {
+  name: string;
+  path: string;
+  schedule: string;
+  once: boolean; // 省略時 false
+  conversation?: string;
+  model?: string;
+  effort?: string;
+  body: string; // server の input。空は不可
+};
+
+export type Settings = {
+  conversations: {
+    general: ConversationSettings;
+    channels: Map<string, ConversationSettings>; // キーは channelId
+    threads: Map<string, ConversationSettings>; // キーは親 channelId
+  };
+  schedulers: {
+    general: SchedulerGeneralSettings | null;
+    definitions: Map<string, SchedulerDefinition>; // キーは名前
+  };
+  warnings: string[];
+};
+
+const EXTENSION = ".md";
+const THREAD_SUFFIX = ".thread";
+const GENERAL_FILE_NAME = "general.md";
+const DISCORD_ID_PATTERN = /^\d+$/;
+const SCHEDULER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_:-]*$/;
+// server の ID の上限。
+const MAX_ID_LENGTH = 128;
+
+// conversations/ のファイル名を解釈する。label は読み捨て、最後の "." 以降を ID とする。
+export function parseConversationFileName(
+  fileName: string,
+): ConversationFileName {
+  if (fileName === GENERAL_FILE_NAME) {
+    return { kind: "general" };
+  }
+
+  let rest = fileName.slice(0, -EXTENSION.length);
+  let kind: "channel" | "thread" = "channel";
+  if (rest.endsWith(THREAD_SUFFIX) && rest.length > THREAD_SUFFIX.length) {
+    rest = rest.slice(0, -THREAD_SUFFIX.length);
+    kind = "thread";
+  }
+
+  const channelId = rest.slice(rest.lastIndexOf(".") + 1);
+  if (!DISCORD_ID_PATTERN.test(channelId)) {
+    return {
+      kind: "skip",
+      reason: `ファイル名 ${fileName} の ID "${channelId}" が数字だけではないので読み飛ばす。`,
+    };
+  }
+  return { kind, channelId };
+}
+
+// schedulers/ のファイル名を解釈する。名前は最後の "." 以降で、不正なら投げる。
+export function parseSchedulerFileName(
+  fileName: string,
+  idPrefix: string,
+): SchedulerFileName {
+  if (fileName === GENERAL_FILE_NAME) {
+    return { kind: "general" };
+  }
+
+  const rest = fileName.slice(0, -EXTENSION.length);
+  const name = rest.slice(rest.lastIndexOf(".") + 1);
+  if (name === "general") {
+    throw new Error(`ファイル名 ${fileName} の名前 general は予約済みである。`);
+  }
+  if (!SCHEDULER_NAME_PATTERN.test(name)) {
+    throw new Error(
+      `ファイル名 ${fileName} の名前 "${name}" は英数字で始まり、英数字・_・:・- だけからなる必要がある。`,
+    );
+  }
+  // 発火時の一時的な会話の ID は "<prefix>:sched:<名前>" になる。
+  const id = `${idPrefix}:sched:${name}`;
+  if (id.length > MAX_ID_LENGTH) {
+    throw new Error(
+      `ファイル名 ${fileName} の名前から作る ID ${id} が ${MAX_ID_LENGTH} 文字を超える。`,
+    );
+  }
+  return { kind: "definition", name };
+}
+
+type Entry = { fileName: string; filePath: string };
+
+// 対象は ".md" で終わり "." で始まらない通常ファイルだけ。辞書順に返す。
+// ディレクトリを読めなければ投げる。エントリごとの stat の失敗は errors に足して続ける。
+async function listMarkdownFiles(
+  dir: string,
+  errors: string[],
+): Promise<Entry[]> {
+  const names = (await readdir(dir)).sort();
+  const entries: Entry[] = [];
+  for (const fileName of names) {
+    if (fileName.startsWith(".") || !fileName.endsWith(EXTENSION)) {
+      continue;
+    }
+    const filePath = path.join(dir, fileName);
+    try {
+      if ((await stat(filePath)).isFile()) {
+        entries.push({ fileName, filePath });
+      }
+    } catch (error) {
+      errors.push(`${filePath}: ${describeError(error)}`);
+    }
+  }
+  return entries;
+}
+
+type Parsed = { frontmatter: Record<string, unknown>; body: string };
+
+async function readMarkdown(filePath: string): Promise<Parsed> {
+  const text = await readFile(filePath, "utf8");
+  const { frontmatter, body } = splitFrontmatter(text);
+  return { frontmatter: parseFrontmatter(frontmatter), body };
+}
+
+// frontmatter の検査。不備はメッセージの配列で返す。
+class Checker {
+  readonly problems: string[] = [];
+  private readonly filePath: string;
+  private readonly frontmatter: Record<string, unknown>;
+
+  constructor(
+    filePath: string,
+    frontmatter: Record<string, unknown>,
+    allowedKeys: readonly string[],
+  ) {
+    this.filePath = filePath;
+    this.frontmatter = frontmatter;
+    for (const key of Object.keys(frontmatter)) {
+      if (!allowedKeys.includes(key)) {
+        this.fail(`未知のキー ${key} がある。`);
+      }
+    }
+  }
+
+  fail(message: string): void {
+    this.problems.push(`${this.filePath}: ${message}`);
+  }
+
+  string(key: string): string | undefined {
+    const value = this.frontmatter[key];
+    if (value === undefined) {
+      return undefined;
+    }
+    if (typeof value !== "string" || value.trim() === "") {
+      this.fail(`${key} は空でない文字列である必要がある。`);
+      return undefined;
+    }
+    return value;
+  }
+
+  requiredString(key: string): string | undefined {
+    if (this.frontmatter[key] === undefined) {
+      this.fail(`${key} は必須である。`);
+      return undefined;
+    }
+    return this.string(key);
+  }
+
+  trigger(): "all" | "mention" | undefined {
+    const value = this.frontmatter.trigger;
+    if (value === undefined) {
+      return undefined;
+    }
+    if (value !== "all" && value !== "mention") {
+      this.fail(`trigger は "all" か "mention" である必要がある。`);
+      return undefined;
+    }
+    return value;
+  }
+
+  once(): boolean {
+    const value = this.frontmatter.once;
+    if (value === undefined) {
+      return false;
+    }
+    if (typeof value !== "boolean") {
+      this.fail("once は真偽値である必要がある。");
+      return false;
+    }
+    return value;
+  }
+
+  conversation(): string | undefined {
+    const value = this.frontmatter.conversation;
+    if (value === undefined) {
+      return undefined;
+    }
+    if (typeof value === "number") {
+      // 桁の大きい数値は丸められているので、文字列に直して使わない。
+      this.fail(
+        `conversation が数値になっている。丸められている恐れがあるので、引用符で囲んで文字列にする。`,
+      );
+      return undefined;
+    }
+    if (typeof value !== "string" || !DISCORD_ID_PATTERN.test(value)) {
+      this.fail("conversation は数字だけの文字列である必要がある。");
+      return undefined;
+    }
+    return value;
+  }
+}
+
+const CONVERSATION_KEYS = ["model", "effort", "trigger"] as const;
+const SCHEDULER_GENERAL_KEYS = ["model", "effort"] as const;
+const SCHEDULER_KEYS = [
+  "schedule",
+  "once",
+  "conversation",
+  "model",
+  "effort",
+] as const;
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// 設定ディレクトリ (conversations/・schedulers/) の md を読み込んで検査する。
+// 不備は全件集めて 1 つの Error にまとめて投げる。状態は持たない。
+export async function loadSettings(
+  configDir: string,
+  idPrefix: string,
+): Promise<Settings> {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  const conversationsDir = path.join(configDir, "conversations");
+  const schedulersDir = path.join(configDir, "schedulers");
+
+  let conversationEntries: Entry[] = [];
+  let conversationsReadable = true;
+  try {
+    conversationEntries = await listMarkdownFiles(conversationsDir, errors);
+  } catch (error) {
+    conversationsReadable = false;
+    errors.push(
+      `設定ディレクトリ ${conversationsDir} が読めない: ${describeError(error)}`,
+    );
+  }
+
+  // schedulers/ は存在しないときだけ無いものとして扱う。それ以外の失敗はエラーにする。
+  let schedulerEntries: Entry[] = [];
+  try {
+    schedulerEntries = await listMarkdownFiles(schedulersDir, errors);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      errors.push(
+        `設定ディレクトリ ${schedulersDir} が読めない: ${describeError(error)}`,
+      );
+    }
+  }
+
+  let generalFound = false;
+  let general: ConversationSettings | null = null;
+  const channels = new Map<string, ConversationSettings>();
+  const threads = new Map<string, ConversationSettings>();
+
+  for (const { fileName, filePath } of conversationEntries) {
+    const parsedName = parseConversationFileName(fileName);
+    if (parsedName.kind === "skip") {
+      warnings.push(`${filePath}: ${parsedName.reason}`);
+      continue;
+    }
+
+    if (parsedName.kind === "general") {
+      generalFound = true;
+    }
+
+    let parsed: Parsed;
+    try {
+      parsed = await readMarkdown(filePath);
+    } catch (error) {
+      errors.push(`${filePath}: ${describeError(error)}`);
+      continue;
+    }
+
+    const checker = new Checker(
+      filePath,
+      parsed.frontmatter,
+      CONVERSATION_KEYS,
+    );
+    const settings: ConversationSettings = {
+      path: filePath,
+      body: parsed.body,
+    };
+    const model = checker.string("model");
+    const effort = checker.string("effort");
+    const trigger = checker.trigger();
+    if (model !== undefined) {
+      settings.model = model;
+    }
+    if (effort !== undefined) {
+      settings.effort = effort;
+    }
+    if (trigger !== undefined) {
+      settings.trigger = trigger;
+    }
+    errors.push(...checker.problems);
+
+    if (parsedName.kind === "general") {
+      general = settings;
+      continue;
+    }
+    const target = parsedName.kind === "thread" ? threads : channels;
+    const label = parsedName.kind === "thread" ? "スレッド" : "チャンネル";
+    const existing = target.get(parsedName.channelId);
+    if (existing) {
+      errors.push(
+        `${label} ${parsedName.channelId} を指すファイルが重複している: ${existing.path}, ${filePath}`,
+      );
+      continue;
+    }
+    target.set(parsedName.channelId, settings);
+  }
+
+  const generalPath = path.join(conversationsDir, GENERAL_FILE_NAME);
+  if (!generalFound) {
+    // ディレクトリを読めなかったときは、その旨を既に報告している。
+    if (conversationsReadable) {
+      errors.push(`${generalPath}: 必須のファイルが無い。`);
+    }
+  } else if (general !== null) {
+    if (general.model === undefined) {
+      errors.push(`${generalPath}: model は必須である。`);
+    }
+    if (general.effort === undefined) {
+      errors.push(`${generalPath}: effort は必須である。`);
+    }
+  }
+
+  let schedulerGeneral: SchedulerGeneralSettings | null = null;
+  const definitions = new Map<string, SchedulerDefinition>();
+
+  for (const { fileName, filePath } of schedulerEntries) {
+    let parsedName: SchedulerFileName;
+    try {
+      parsedName = parseSchedulerFileName(fileName, idPrefix);
+    } catch (error) {
+      errors.push(`${filePath}: ${describeError(error)}`);
+      continue;
+    }
+
+    let parsed: Parsed;
+    try {
+      parsed = await readMarkdown(filePath);
+    } catch (error) {
+      errors.push(`${filePath}: ${describeError(error)}`);
+      continue;
+    }
+
+    if (parsedName.kind === "general") {
+      const checker = new Checker(
+        filePath,
+        parsed.frontmatter,
+        SCHEDULER_GENERAL_KEYS,
+      );
+      const settings: SchedulerGeneralSettings = {
+        path: filePath,
+        body: parsed.body,
+      };
+      const model = checker.string("model");
+      const effort = checker.string("effort");
+      if (model !== undefined) {
+        settings.model = model;
+      }
+      if (effort !== undefined) {
+        settings.effort = effort;
+      }
+      errors.push(...checker.problems);
+      schedulerGeneral = settings;
+      continue;
+    }
+
+    const checker = new Checker(filePath, parsed.frontmatter, SCHEDULER_KEYS);
+    const schedule = checker.requiredString("schedule");
+    const once = checker.once();
+    const conversation = checker.conversation();
+    const model = checker.string("model");
+    const effort = checker.string("effort");
+    errors.push(...checker.problems);
+    if (parsed.body === "") {
+      errors.push(
+        `${filePath}: 本文が空である。本文は server への input になる。`,
+      );
+    }
+
+    const existing = definitions.get(parsedName.name);
+    if (existing) {
+      errors.push(
+        `定期実行 ${parsedName.name} を指すファイルが重複している: ${existing.path}, ${filePath}`,
+      );
+      continue;
+    }
+    const definition: SchedulerDefinition = {
+      name: parsedName.name,
+      path: filePath,
+      schedule: schedule ?? "",
+      once,
+      body: parsed.body,
+    };
+    if (conversation !== undefined) {
+      definition.conversation = conversation;
+    }
+    if (model !== undefined) {
+      definition.model = model;
+    }
+    if (effort !== undefined) {
+      definition.effort = effort;
+    }
+    definitions.set(parsedName.name, definition);
+  }
+
+  // conversation を持たない定期実行は一時的な会話を作るので、model と effort が要る。
+  for (const settings of definitions.values()) {
+    const filePath = settings.path;
+    if (settings.conversation !== undefined) {
+      continue;
+    }
+    if (settings.model === undefined && schedulerGeneral?.model === undefined) {
+      errors.push(
+        `${filePath}: model が決まらない。自身か ${path.join(schedulersDir, GENERAL_FILE_NAME)} に書く。`,
+      );
+    }
+    if (
+      settings.effort === undefined &&
+      schedulerGeneral?.effort === undefined
+    ) {
+      errors.push(
+        `${filePath}: effort が決まらない。自身か ${path.join(schedulersDir, GENERAL_FILE_NAME)} に書く。`,
+      );
+    }
+  }
+
+  if (errors.length > 0 || general === null) {
+    throw new Error(
+      `設定ディレクトリ ${configDir} に不備がある。\n${errors.join("\n")}`,
+    );
+  }
+
+  return {
+    conversations: { general, channels, threads },
+    schedulers: { general: schedulerGeneral, definitions },
+    warnings,
+  };
+}
