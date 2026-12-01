@@ -8,6 +8,8 @@ import { parseCustomId } from "./discord/customId.ts";
 import { createPendingTable } from "./discord/pending.ts";
 import { discordPlaces } from "./discord/place.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
+import { createSerialQueue } from "./discord/queue.ts";
+import { routeConversation } from "./discord/route.ts";
 import { createQuestions } from "./discord/questions.ts";
 import { createTyping } from "./discord/typing.ts";
 import { type Config, loadConfig } from "./config.ts";
@@ -245,6 +247,9 @@ async function run(config: Config) {
     isBusy: (id) => state.isBusy(id),
     sender,
     lookupPlace: discordPlaces(client),
+    queue: createSerialQueue(),
+    isSchedulerConversation: (id) =>
+      routeConversation(config.idPrefix, id).kind === "scheduler",
     logger,
   });
 

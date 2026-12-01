@@ -1,12 +1,32 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ServerEvent } from "@ansanloms/todaimori-server";
+import type { ServerEvent } from "../server/events.ts";
 import { createSchedulerBridge } from "./scheduler.ts";
 import { createSender } from "./send.ts";
 import type { PlaceLookup } from "../discord/place.ts";
+import type { SerialQueue } from "../discord/queue.ts";
 import { createApi } from "../server/api.ts";
 import type { SchedulerDefinition, Settings } from "../settings/load.ts";
 import { collectingLogger } from "../testing/logs.ts";
+
+// キーごとに処理を繋ぐ直列キュー。task が失敗しても次を止めない。
+// 本物 (src/discord/queue.ts の createSerialQueue) は使えない。src/bridge/ は src/discord/ を値で import できず、テストにも同じ規則が掛かる。
+const createTestQueue = (): Pick<SerialQueue, "push"> => {
+  const tails = new Map<string, Promise<void>>();
+  return {
+    push(key, task) {
+      const tail = (tails.get(key) ?? Promise.resolve()).then(async () => {
+        try {
+          await task();
+        } catch {
+          // 次の task を止めない。
+        }
+      });
+      tails.set(key, tail);
+      return true;
+    },
+  };
+};
 
 type Call = { method: string; path: string; body: unknown };
 type Method = "PUT" | "POST" | "DELETE";
@@ -152,6 +172,8 @@ function setup(
     conversations: () => conversations,
     isBusy: options.busy ?? (() => false),
     sender,
+    queue: createTestQueue(),
+    isSchedulerConversation: (id) => id.startsWith("d:sched:"),
     lookupPlace:
       options.lookup ??
       (async () => ({
