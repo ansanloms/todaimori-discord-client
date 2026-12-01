@@ -37,6 +37,9 @@ function setup(env: {
     stopConversation: async () => 204,
     resetConversation: async () => ({ kind: "done", existed: true }),
     reload: async () => ({ kind: "busy" }),
+    conversationStatus: () => {
+      throw new Error("未使用である。");
+    },
     listSchedulers:
       env.listSchedulers ?? (async () => ({ status: 200, items: [] })),
     triggerScheduler: env.triggerScheduler ?? (async () => 204),
