@@ -214,3 +214,91 @@ test("handle の例外は error に出して握る", async () => {
 
   assert.equal(byLevel("ERROR").length, 1);
 });
+
+test("system message は debug の行を 1 つ出す", async () => {
+  const { byLevel } = await run({ system: true });
+
+  assert.equal(byLevel("DEBUG").length, 1);
+  assert.equal(byLevel("DEBUG")[0].body, "system message を無視した。");
+});
+
+test("通る発言は「発言を受け取った。」を出し、channel の種別と文字数を持ち、本文は載せない", async () => {
+  const { byLevel } = await run({ content: "秘密の本文" });
+
+  const lines = byLevel("DEBUG").filter((l) => l.body === "発言を受け取った。");
+  assert.equal(lines.length, 1);
+  const attributes = lines[0].attributes;
+  assert.equal(attributes["todaimori.discord.message.id"], "msg-1");
+  assert.equal(attributes["todaimori.discord.channel.id"], "chan-1");
+  assert.equal(attributes["todaimori.discord.channel.kind"], "channel");
+  assert.equal("todaimori.discord.channel.parent_id" in attributes, false);
+  assert.equal(attributes["todaimori.message.text_length"], 5);
+  assert.equal(JSON.stringify(lines[0]).includes("秘密の本文"), false);
+});
+
+test("thread の「発言を受け取った。」は kind と parent_id を持ち、親が無ければ parent_id を省く", async () => {
+  const withParent = await run({ thread: { parentId: "parent-1" } });
+  const noParent = await run({ thread: { parentId: null } });
+
+  const a = withParent
+    .byLevel("DEBUG")
+    .find((l) => l.body === "発言を受け取った。");
+  const b = noParent
+    .byLevel("DEBUG")
+    .find((l) => l.body === "発言を受け取った。");
+  // thread の発言の channel.id は thread の ID で、親の channel の ID ではない。
+  assert.equal(a?.attributes["todaimori.discord.channel.id"], "chan-1");
+  assert.equal(a?.attributes["todaimori.discord.channel.kind"], "thread");
+  assert.equal(
+    a?.attributes["todaimori.discord.channel.parent_id"],
+    "parent-1",
+  );
+  assert.equal(b?.attributes["todaimori.discord.channel.kind"], "thread");
+  assert.equal(
+    "todaimori.discord.channel.parent_id" in (b?.attributes ?? {}),
+    false,
+  );
+});
+
+test("mention_kind は bot 本体・bot のロール・両方・無しで user・role・user・none になる", async () => {
+  const cases: [FakeOptions, string, boolean][] = [
+    [{ mentionedIds: [BOT_ID] }, "user", true],
+    [{ botRoleId: "role-bot", mentionedRoleIds: ["role-bot"] }, "role", true],
+    [
+      {
+        botRoleId: "role-bot",
+        mentionedIds: [BOT_ID],
+        mentionedRoleIds: ["role-bot"],
+      },
+      "user",
+      true,
+    ],
+    [{ botRoleId: "role-bot", mentionedIds: ["other"] }, "none", false],
+  ];
+  for (const [options, kind, mentioned] of cases) {
+    const { handle, byLevel } = await run(options);
+
+    const line = byLevel("DEBUG").find((l) => l.body === "発言を受け取った。");
+    assert.equal(
+      line?.attributes["todaimori.discord.message.mention_kind"],
+      kind,
+    );
+    assert.equal(handle.mock.calls[0].arguments[0].mentioned, mentioned);
+  }
+});
+
+test("text_length は bot への mention を除いた後の長さである", async () => {
+  const { byLevel } = await run({ content: `<@${BOT_ID}> やって` });
+
+  const line = byLevel("DEBUG").find((l) => l.body === "発言を受け取った。");
+  assert.equal(line?.attributes["todaimori.message.text_length"], 3);
+});
+
+test("拒否された発言では「発言を受け取った。」を出さない", async () => {
+  const { byLevel } = await run({ userId: "user-2" });
+
+  assert.equal(
+    byLevel("DEBUG").some((l) => l.body === "発言を受け取った。"),
+    false,
+  );
+});

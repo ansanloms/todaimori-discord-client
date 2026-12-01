@@ -101,6 +101,67 @@ test("mention で mention 無しなら何も打たない", async () => {
   assert.equal(calls.length, 0);
 });
 
+test("mention で mention 無しなら、DEBUG の行を 1 つ出し、trigger と settings_source を持つ", async () => {
+  const { bridge, logs } = setup();
+
+  await bridge.send(
+    message({ place: { kind: "channel", channelId: "chan-m" } }),
+  );
+
+  const lines = logs().filter(
+    (l) => l.body === "mention が無いので送らなかった。",
+  );
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].severityText, "DEBUG");
+  assert.equal(lines[0].attributes["todaimori.conversation.id"], "d:chan-m");
+  assert.equal(lines[0].attributes["todaimori.discord.message.id"], "msg-1");
+  assert.equal(
+    lines[0].attributes["todaimori.conversation.trigger"],
+    "mention",
+  );
+  assert.equal(
+    lines[0].attributes["todaimori.conversation.settings_source"],
+    "individual",
+  );
+  assert.equal(lines[0].attributes["todaimori.message.text_length"], 5);
+});
+
+test("「入力を送る。」の INFO の行に trigger と settings_source が載り、PUT の config に source を載せない", async () => {
+  const { bridge, logs, rawBodies } = setup();
+
+  await bridge.send(message());
+
+  const info = logs().find(
+    (l) => l.severityText === "INFO" && l.body === "入力を送る。",
+  );
+  assert.equal(info?.attributes["todaimori.conversation.trigger"], "all");
+  assert.equal(
+    info?.attributes["todaimori.conversation.settings_source"],
+    "general",
+  );
+  const put = JSON.parse(rawBodies[0]) as { config: object };
+  assert.deepEqual(Object.keys(put), ["config"]);
+  assert.deepEqual(Object.keys(put.config).sort(), ["effort", "model"]);
+});
+
+test("systemPrompt が在る PUT の config の key は model・effort・systemPrompt だけである", async () => {
+  const conv: Settings["conversations"] = {
+    ...conversations,
+    general: { ...conversations.general, body: "source を扱う指示" },
+  };
+  const { bridge, rawBodies } = setup({}, conv);
+
+  await bridge.send(message());
+
+  const put = JSON.parse(rawBodies[0]) as { config: object };
+  assert.deepEqual(Object.keys(put), ["config"]);
+  assert.deepEqual(Object.keys(put.config).sort(), [
+    "effort",
+    "model",
+    "systemPrompt",
+  ]);
+});
+
 test("mention で mention 有りなら打つ", async () => {
   const { calls, bridge } = setup();
 

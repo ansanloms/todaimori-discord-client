@@ -1,5 +1,7 @@
 // OTLP の JSON (OpenTelemetry の file exporter の形式) を出すロガー。1 行に LogsData 1 つ、その中に LogRecord 1 件を出す。
-// 形と属性の名前の正本は server の Issue #162 (https://github.com/ansanloms/todaimori-server/issues/162)。
+// 1 行の形と exception.* の載せ方は server の Issue #162 (https://github.com/ansanloms/todaimori-server/issues/162、閉じている) に従う。
+// client の属性の名前の正本は、下の LogAttributes である。
+// 名前の規則: OpenTelemetry の semantic conventions に、意味がそのまま合う Stable の名前が在れば、それを使う (http.response.status_code・url.full・exception.*)。無いものは todaimori. を接頭辞にする。Discord 由来は todaimori.discord.*。小文字で、. で名前空間を分け、複数語は snake_case にする。件数は _count、ミリ秒は _ms で終える。
 // 実装は server の src/logging/logging.ts と同じ作りにしている。出力の形が揃わなくなるので、片方だけ変えない。
 // server と意図して違う点が 3 つある。
 // - todaimori.exception.properties には、許可した名前 (code・status・errno・syscall・method) の string か有限の number だけを載せる。
@@ -40,8 +42,8 @@ const SEVERITY_NUMBERS: Record<LogLevel, number> = {
   DEBUG: 5,
 };
 
-// 属性の名前の一覧。Issue #162 の表のうち、client が使うもの。
-// 表に無い名前は型検査で弾く。属性を足すときは、先に Issue #162 の表へ足す。
+// 属性の名前の正本。client が使う名前をここに並べ、ここに無い名前は型検査で弾く。
+// 名前の規則 (semantic conventions の Stable の名前を使う例外を含む) は冒頭のコメントに従う。属性を足すときは、ここに足す。
 // 値が null の属性は載せない (ギルドの無い発言の guildId のように、null になりうるものだけ型で許す)。
 export type LogAttributes = {
   "todaimori.conversation.id"?: string;
@@ -54,12 +56,22 @@ export type LogAttributes = {
   "todaimori.approval.answer"?: string;
   "todaimori.question.id"?: string;
   "todaimori.conversation.route"?: string;
+  // 解決した trigger。all・mention。
+  "todaimori.conversation.trigger"?: "all" | "mention";
+  // 使った設定。general (個別ファイルが無い)・individual (個別ファイルが在る)。
+  "todaimori.conversation.settings_source"?: "general" | "individual";
   // DEBUG に限る。
   "todaimori.conversation.system_prompt"?: string;
   "http.response.status_code"?: number;
   "url.full"?: string;
   "todaimori.discord.message.id"?: string;
   "todaimori.discord.channel.id"?: string;
+  // 発言の場所の種別。channel・thread。
+  "todaimori.discord.channel.kind"?: "channel" | "thread";
+  // thread の親の channel の ID。親が在るときだけ載せる。
+  "todaimori.discord.channel.parent_id"?: string;
+  // bot への mention の種別。user (bot 本体への mention。@ON の reply と、ロールも在る場合を含む)・role (bot 自身のロール)・none。
+  "todaimori.discord.message.mention_kind"?: "user" | "role" | "none";
   "todaimori.discord.guild.id"?: string | null;
   "todaimori.discord.user.id"?: string;
   "todaimori.discord.user.tag"?: string;

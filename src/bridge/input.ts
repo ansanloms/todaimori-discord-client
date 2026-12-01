@@ -125,6 +125,7 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
     rawText: string,
     attachments: IncomingAttachment[],
     messageId: string,
+    decision: Pick<ResolvedConversation, "trigger" | "source">,
   ): Promise<void> => {
     try {
       // 添付の取得と縮小もキューの中で行う。重い発言を、後の発言が追い越さないようにする。
@@ -147,12 +148,16 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
       logger.debug("入力を送る。", {
         "todaimori.conversation.id": id,
         "todaimori.discord.message.id": messageId,
+        "todaimori.conversation.trigger": decision.trigger,
+        "todaimori.conversation.settings_source": decision.source,
         "todaimori.message.text": text,
         "todaimori.conversation.system_prompt": config.systemPrompt,
       });
       logger.info("入力を送る。", {
         "todaimori.conversation.id": id,
         "todaimori.discord.message.id": messageId,
+        "todaimori.conversation.trigger": decision.trigger,
+        "todaimori.conversation.settings_source": decision.source,
         "todaimori.message.text_length": text.length,
         "todaimori.discord.attachment.sent_count": files.length,
         "todaimori.discord.attachment.dropped_count": dropped.length,
@@ -196,21 +201,36 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
   const send = async (message: IncomingMessage): Promise<void> => {
     const { place, messageId, text, mentioned, attachments } = message;
     const resolved = resolveConversation(conversations(), place);
+    const id = conversationId(idPrefix, place);
     if (resolved.trigger === "mention" && !mentioned) {
+      logger.debug("mention が無いので送らなかった。", {
+        "todaimori.conversation.id": id,
+        "todaimori.discord.message.id": messageId,
+        "todaimori.conversation.trigger": resolved.trigger,
+        "todaimori.conversation.settings_source": resolved.source,
+        "todaimori.message.text_length": text.length,
+      });
       return;
     }
 
-    const id = conversationId(idPrefix, place);
     if (text === "" && attachments.length === 0) {
       logger.info("本文が空なので送らなかった。", {
         "todaimori.conversation.id": id,
         "todaimori.discord.message.id": messageId,
+        "todaimori.conversation.trigger": resolved.trigger,
+        "todaimori.conversation.settings_source": resolved.source,
       });
       return;
     }
 
     const config = conversationConfig(resolved);
-    await enqueue(() => deliver(id, config, text, attachments, messageId));
+    const decision = {
+      trigger: resolved.trigger,
+      source: resolved.source,
+    };
+    await enqueue(() =>
+      deliver(id, config, text, attachments, messageId, decision),
+    );
   };
 
   // 実行を止め、会話を消して、いまの設定で作り直す。thread は親 channel の thread 用の設定で作る。
