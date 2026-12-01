@@ -24,7 +24,13 @@ function nextMacrotask() {
   return new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-function setup(loginGraceMs?: number) {
+function setup(
+  loginGraceMs?: number,
+  extra: {
+    drain?: () => Promise<void>;
+    close?: () => Promise<void>;
+  } = {},
+) {
   const calls: string[] = [];
   // 出力された行を記録する。
   const logs: Record<string, unknown>[] = [];
@@ -45,9 +51,17 @@ function setup(loginGraceMs?: number) {
       return {
         close: async () => {
           calls.push("close");
+          await extra.close?.();
         },
       };
     },
+    drain:
+      extra.drain === undefined
+        ? undefined
+        : async () => {
+            calls.push("drain");
+            await extra.drain?.();
+          },
     destroy: async () => {
       calls.push("destroy");
     },
@@ -65,7 +79,58 @@ test("通常は login、subscribe の順に呼び、shutdown で close と destr
   assert.deepEqual(calls, ["login", "subscribe"]);
 
   await lifecycle.shutdown();
-  assert.deepEqual(calls.slice(2).sort(), ["close", "destroy"]);
+  assert.deepEqual(calls.slice(2), ["close", "destroy"]);
+});
+
+test("drain を渡すと、shutdown は close、drain、destroy の順に呼ぶ", async () => {
+  const { calls, loginDeferred, lifecycle } = setup(undefined, {
+    drain: async () => {},
+  });
+  const started = lifecycle.start();
+  loginDeferred.resolve();
+  await started;
+
+  await lifecycle.shutdown();
+  assert.deepEqual(calls, ["login", "subscribe", "close", "drain", "destroy"]);
+});
+
+test("drain が終わるまで destroy を呼ばない", async () => {
+  const draining = deferred();
+  const { calls, loginDeferred, lifecycle } = setup(undefined, {
+    drain: () => draining.promise,
+  });
+  const started = lifecycle.start();
+  loginDeferred.resolve();
+  await started;
+
+  const stopped = lifecycle.shutdown();
+  await flush();
+  assert.deepEqual(calls, ["login", "subscribe", "close", "drain"]);
+
+  draining.resolve();
+  await stopped;
+  assert.deepEqual(calls, ["login", "subscribe", "close", "drain", "destroy"]);
+});
+
+test("close が reject しても drain と destroy が順に呼ばれ、shutdown は reject する", async () => {
+  const { calls, loginDeferred, lifecycle } = setup(undefined, {
+    close: async () => {
+      throw new Error("boom");
+    },
+    drain: async () => {},
+  });
+  const started = lifecycle.start();
+  loginDeferred.resolve();
+  await started;
+
+  await assert.rejects(lifecycle.shutdown(), /boom/);
+  assert.deepEqual(calls, ["login", "subscribe", "close", "drain", "destroy"]);
+});
+
+test("購読が無い終了 (login の前) でも、drain の後に destroy が呼ばれる", async () => {
+  const { calls, lifecycle } = setup(undefined, { drain: async () => {} });
+  await lifecycle.shutdown();
+  assert.deepEqual(calls, ["drain", "destroy"]);
 });
 
 test("login の最中の shutdown は login の決着まで destroy を呼ばず、subscribe もしない", async () => {
@@ -201,4 +266,37 @@ test("login が上限より先に決着したら、タイマーは残らず警�
     logs.some((line) => line.level === "warn"),
     false,
   );
+});
+
+test("close と destroy が両方失敗したら、close の例外で reject し、destroy の例外を error ログに残す", async () => {
+  const closeError = new Error("close failed");
+  const destroyError = new Error("destroy failed");
+  const logs: Record<string, unknown>[] = [];
+  const logger = createLogger({
+    level: "debug",
+    write: (line) => {
+      logs.push(JSON.parse(line) as Record<string, unknown>);
+    },
+  });
+  const lifecycle = createLifecycle({
+    login: async () => {},
+    subscribe: () => ({
+      close: async () => {
+        throw closeError;
+      },
+    }),
+    destroy: async () => {
+      throw destroyError;
+    },
+    logger,
+  });
+  await lifecycle.start();
+  await assert.rejects(lifecycle.shutdown(), (error) => {
+    assert.equal(error, closeError);
+    return true;
+  });
+  const errors = logs.filter((log) => log.level === "error");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0]?.msg, "終了処理の後続の手順が失敗した。");
+  assert.match(JSON.stringify(errors[0]), /destroy failed/);
 });

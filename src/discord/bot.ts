@@ -49,3 +49,30 @@ export function createBot(logger: Logger, options: BotOptions): Client {
 
   return client;
 }
+
+// login して、ClientReady が出るまで待つ。
+// client.login() は gateway の READY で解決し、guild の cache が埋まる (ClientReady) より前に返る。
+// その前に購読を始めると、応答の投稿先の channel を引けず捨ててしまうので、ClientReady まで待つ。
+// 待ち受けは login の前に登録し、発火の取りこぼしを防ぐ。login が失敗したら待ち受けを外す。
+// error イベントはここでは扱わない (createBot の handler がログに出す)。
+export async function loginAndWaitReady(
+  client: {
+    login(token: string): Promise<unknown>;
+    once(event: typeof Events.ClientReady, listener: () => void): unknown;
+    off(event: typeof Events.ClientReady, listener: () => void): unknown;
+  },
+  token: string,
+): Promise<void> {
+  let listener: () => void = () => {};
+  const ready = new Promise<void>((resolve) => {
+    listener = resolve;
+    client.once(Events.ClientReady, listener);
+  });
+  try {
+    await client.login(token);
+  } catch (error) {
+    client.off(Events.ClientReady, listener);
+    throw error;
+  }
+  await ready;
+}
