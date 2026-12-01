@@ -67,6 +67,11 @@ export type LogAttributes = {
   "todaimori.discord.gateway.close_code"?: number;
   "todaimori.discord.interaction.type"?: string;
   "todaimori.discord.command.subcommand"?: string;
+  "todaimori.discord.attachment.sent_count"?: number;
+  "todaimori.discord.attachment.dropped_count"?: number;
+  "todaimori.discord.attachment.content_type"?: string | null;
+  "todaimori.discord.attachment.size"?: number;
+  "todaimori.discord.attachment.drop_reason"?: string;
   "todaimori.discord.post.piece_count"?: number;
   "todaimori.discord.post.skipped_count"?: number;
   "todaimori.discord.post.pending_count"?: number;
