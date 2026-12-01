@@ -21,15 +21,107 @@
 - この client の発言に自動で応答する bot を指定しない。互いの発言を入力にして、応答し続ける。
 - client 自身の ID を指定しない。自分の発言は入力として扱わず、ほかの発言は許可されないので、発言を一切受け付けなくなる。
 
-## Gateway の intent
+## Discord 側の準備
 
-`GUILD_MESSAGES` を使う。
+bot を Discord に用意するときに要る scope・権限・intent・Developer Portal の設定を挙げる。Discord の仕様は公式ドキュメントに拠る。この client の挙動はコードに拠る。公式ドキュメントに記述が無い点は、実機で確かめた日付を添えるか、確かめていないと書く。
+
+### 招待 (scope)
+
+bot をサーバに入れるときの OAuth2 の scope は `bot` である。slash command の登録に要る `applications.commands` は `bot` に自動で含まれる。この client は slash command を `DISCORD_GUILD_ID` のギルドのコマンドとして登録する。
+
+招待の URL には `scope=bot` と `permissions=<権限の整数>` を付ける。権限の整数は次の「権限」の値を使う。
+
+公式: [OAuth2](https://discord.com/developers/docs/topics/oauth2)・[Application Commands](https://discord.com/developers/docs/interactions/application-commands)
+
+### 権限
+
+bot に要る権限は次の 3 つである。
+
+| 権限                       | 値        | 用途                                                                                    |
+| -------------------------- | --------- | --------------------------------------------------------------------------------------- |
+| `VIEW_CHANNEL`             | `1 << 10` | チャンネルを見る。拒否されると、そのチャンネルのほかの権限も暗黙に拒否される。          |
+| `SEND_MESSAGES`            | `1 << 11` | 応答・承認・質問・失敗の通知を投稿する。                                                |
+| `SEND_MESSAGES_IN_THREADS` | `1 << 38` | スレッド (フォーラムの投稿を含む) で投稿する。スレッドでは `SEND_MESSAGES` が効かない。 |
+
+3 つの合計は `274877910016` である。スレッドで使わないなら `3072` でよい。
+
+権限は bot のロールで付けても、`@everyone` などほかのロールから得てもよい。権限を 0 にして招待し、ロールを 1 つも持たない bot が、`@everyone` の権限だけで動くことを 2026-12-01 に確かめた。
+
+次の権限は要らない。
+
+- `READ_MESSAGE_HISTORY`: 履歴を取得せず、返信 (reply) の形でも投稿しない。
+- `ATTACH_FILES`・`EMBED_LINKS`: 添付も埋め込みも送らない。
+- `MENTION_EVERYONE`: 投稿では `allowedMentions: { parse: [] }` で mention を無効にしている。
+- `MANAGE_MESSAGES`: 書き換えるのは自分の投稿だけである。自分の投稿の `content` と `components` は、投稿者自身が編集できる。
+
+`MANAGE_THREADS` (`1 << 34`) は、次の場合にだけ要る。
+
+- 招待されていない非公開スレッドを見る。
+- ロックされたスレッドで投稿・編集する。
+
+スレッドについて、公式ドキュメントには次の記述がある。
+
+- アーカイブされたスレッドは、投稿すると自動で解除される (ロックされている場合を除く)。
+- アーカイブされたスレッドの中の投稿は編集できない。
+- 非公開スレッドの発言は、bot がスレッドのメンバーであるか、`MANAGE_THREADS` を持つ場合にだけ届く。
+
+この記述から、アーカイブされたスレッドでは承認と質問の投稿の書き換えが失敗するはずである。実機では確かめていない。
+
+入力中の表示 (Trigger Typing Indicator) と、ボタンや select を付けた投稿に追加の権限が要るかは、公式ドキュメントに記述が無い。上の 3 つを持つ bot で、どちらも動くことを 2026-12-01 に確かめた。ただし、その bot は `@everyone` 経由でほかの権限も持っていたので、3 つだけで足りることの確認にはなっていない。
+
+slash command とボタンなどの操作への応答は、interaction のトークンを使う webhook 経由で行う。チャンネルの権限は使わない。slash command を使う人の側には `USE_APPLICATION_COMMANDS` が要る。
+
+添付は発言に付いた署名付きの URL から認証なしで取得する。
+
+公式: [Permissions](https://discord.com/developers/docs/topics/permissions)・[Threads](https://discord.com/developers/docs/topics/threads)・[Message](https://discord.com/developers/docs/resources/message)・[Receiving and Responding](https://discord.com/developers/docs/interactions/receiving-and-responding)
+
+### Gateway の intent
+
+常に `GUILDS` と `GUILD_MESSAGES` を指定する。`GUILDS` はギルド・チャンネル・スレッド・ロールのイベントに、`GUILD_MESSAGES` は発言のイベントに対応する。どちらも privileged intent ではない。
 
 設定のどれか (`general.md`・チャンネルやスレッドの個別ファイル) が `trigger: all` のときだけ、`MESSAGE_CONTENT` も指定する。`trigger: mention` だけなら指定しない。
 
-`MESSAGE_CONTENT` は privileged intent である。指定する場合は、Developer Portal の Bot のページで Message Content Intent を有効にする。有効にしないと、Discord が close code 4014 で接続を閉じ、bot は起動できない。
+`MESSAGE_CONTENT` は privileged intent である。指定する場合は、Developer Portal の Bot のページの「Privileged Gateway Intents」で Message Content Intent を有効にする。有効にしないと、Discord が close code 4014 (Disallowed intent(s)) で接続を閉じ、bot は起動できない。無効のまま `trigger: all` で起動して 4014 になることを、2026-12-01 に確かめた。
 
-`MESSAGE_CONTENT` を指定しないと、Discord は本文と添付を bot を mention した発言等にしか渡さない。添付が読めるのも、その発言に限られる。
+`MESSAGE_CONTENT` を指定しないと、Discord は `content`・`embeds`・`attachments`・`components`・`poll` を空にして渡す。次の発言は例外で、空にしない。
+
+- bot が送った発言
+- bot との DM
+- bot が mention された発言
+- メッセージのコンテキストメニューコマンドの対象
+
+mention された発言に、bot のロールへの mention が含まれるかは、公式ドキュメントに記述が無い。確かめてもいない。
+
+利用者が 10,000 未満のアプリは、Developer Portal で有効にするだけで Message Content Intent を使える。検証済みのアプリは承認も要る (100 以上のサーバに入るアプリは検証が必須)。この client は 1 つのギルドで使う作りなので、Portal のスイッチだけで足りる。
+
+公式: [Gateway](https://discord.com/developers/docs/events/gateway)・[Opcodes and Status Codes](https://discord.com/developers/docs/topics/opcodes-and-status-codes)
+
+### そのほかの設定
+
+- bot のロール: mention の判定では、bot 自身への mention に加えて、bot のロール (Discord が bot ごとに作る managed role) への mention も見る。bot のロールが無いサーバでは、ロールへの mention を判定しない。
+  - 2026-12-01 に確かめたところ、権限を 0 にして招待した bot にはロールが無く、権限を付けて招待した別の bot にはロールがあった。ロールが作られる条件は、公式ドキュメントに記述が無い。
+  - ロールへの mention を使いたいなら、この観測に従って、権限を付けて招待する。
+- Public Bot: Developer Portal の Bot のページの Public Bot が有効だと、アプリの所有者以外も bot を自分のサーバへ招待できる。この client は `DISCORD_GUILD_ID` のギルドの発言と操作しか受け付けないので、ほかのサーバに招待されても応答しない。それでも、個人で使うなら無効にしておく。
+- Requires OAuth2 Code Grant: 有効にすると、bot の招待に OAuth2 のコード付与の完了が要る。無効のままにする。
+
+公式: [Application](https://discord.com/developers/docs/resources/application)
+
+### 機能ごとの一覧
+
+| 機能                            | scope                                      | 権限                                              | intent                                | Developer Portal                                        |
+| ------------------------------- | ------------------------------------------ | ------------------------------------------------- | ------------------------------------- | ------------------------------------------------------- |
+| ログイン                        | `bot`                                      | —                                                 | `GUILDS`・`GUILD_MESSAGES`            | bot の token                                            |
+| 発言の受信 (`trigger: mention`) | `bot`                                      | `VIEW_CHANNEL` (注)                               | `GUILD_MESSAGES`                      | —                                                       |
+| 発言の受信 (`trigger: all`)     | `bot`                                      | `VIEW_CHANNEL` (注)                               | `GUILD_MESSAGES`・`MESSAGE_CONTENT`   | Message Content Intent を有効にする                     |
+| 応答・失敗の通知の投稿          | `bot`                                      | `VIEW_CHANNEL`・`SEND_MESSAGES`                   | —                                     | —                                                       |
+| スレッドでの投稿                | `bot`                                      | `VIEW_CHANNEL`・`SEND_MESSAGES_IN_THREADS`        | `GUILDS`                              | —                                                       |
+| 入力中の表示                    | `bot`                                      | 投稿と同じ (追加の権限は確かめていない)           | —                                     | —                                                       |
+| 承認・質問の投稿と書き換え      | `bot`                                      | 投稿と同じ                                        | —                                     | —                                                       |
+| slash command・ボタンなどの操作 | `applications.commands` (`bot` に含まれる) | bot には不要。使う人に `USE_APPLICATION_COMMANDS` | —                                     | —                                                       |
+| 添付の受信                      | `bot`                                      | —                                                 | `trigger: all` なら `MESSAGE_CONTENT` | `trigger: all` なら Message Content Intent を有効にする |
+| ロールへの mention の判定       | `bot`                                      | bot のロールがあること                            | `GUILDS`                              | —                                                       |
+
+注: 公式ドキュメントで、発言のイベントの節に要る権限を明記した文は無い。`VIEW_CHANNEL` の説明が「テキストチャンネルの発言を読む」ことを含み、見えないスレッドは Gateway で通知されないとあるので、要ると読んでいる。
 
 ## 動作
 
