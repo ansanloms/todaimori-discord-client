@@ -1,4 +1,5 @@
 import type { Api } from "./api.ts";
+import { DEFAULT_REQUEST_TIMEOUT_MS, readDetail } from "./http.ts";
 
 export type ApprovalAnswer =
   | { answer: "allow" }
@@ -23,29 +24,6 @@ export type AnswerApi = {
     json: QuestionAnswer,
   ): Promise<{ status: number; detail?: string }>;
 };
-
-// server が応答しないとき、答えの送信が undici の既定 (300 秒) まで止まらないようにする打ち切り時間。
-const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-
-// 失敗した応答から detail (無ければ title) を取り出す。本文が JSON でなくても落ちない。
-async function readDetail(response: {
-  json(): Promise<unknown>;
-}): Promise<string | undefined> {
-  try {
-    const body: unknown = await response.json();
-    if (typeof body === "object" && body !== null) {
-      if ("detail" in body && typeof body.detail === "string") {
-        return body.detail;
-      }
-      if ("title" in body && typeof body.title === "string") {
-        return body.title;
-      }
-    }
-  } catch {
-    // 本文が無い、または JSON でない。detail 無しとして扱う。
-  }
-  return undefined;
-}
 
 export function createAnswerApi(
   api: Api,

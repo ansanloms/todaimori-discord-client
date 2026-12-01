@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { routeConversation } from "./route.ts";
+import { channelIdOrSkip, routeConversation } from "./route.ts";
+import { collectingLogger } from "../testing/logs.ts";
 
 test("routeConversation: 接頭辞が一致して数字の ID なら channel", () => {
   assert.deepEqual(routeConversation("discord", "discord:123456"), {
@@ -43,4 +44,57 @@ test("routeConversation: 空の残りは invalid", () => {
   assert.deepEqual(routeConversation("discord", "discord:"), {
     kind: "invalid",
   });
+});
+
+test("channelIdOrSkip: channel なら ID を返し、ログを出さない", () => {
+  const { logger, lines } = collectingLogger("DEBUG");
+  assert.equal(
+    channelIdOrSkip(logger, "discord", "discord:123", {
+      dropped: "捨てた",
+      invalid: "決められない",
+    }),
+    "123",
+  );
+  assert.deepEqual(lines, []);
+});
+
+test("channelIdOrSkip: foreign・scheduler は debug に route 付きで出し、invalid は warn に出す", () => {
+  const { logger, logs } = collectingLogger("DEBUG");
+  const messages = { dropped: "捨てた", invalid: "決められない" };
+
+  assert.equal(
+    channelIdOrSkip(logger, "discord", "slack:1", messages),
+    undefined,
+  );
+  assert.equal(
+    channelIdOrSkip(logger, "discord", "discord:sched:daily", messages),
+    undefined,
+  );
+  assert.equal(
+    channelIdOrSkip(logger, "discord", "discord:abc", messages),
+    undefined,
+  );
+
+  assert.deepEqual(
+    logs().map((l) => [l.severityText, l.body, l.attributes]),
+    [
+      [
+        "DEBUG",
+        "捨てた",
+        {
+          "todaimori.conversation.id": "slack:1",
+          "todaimori.conversation.route": "foreign",
+        },
+      ],
+      [
+        "DEBUG",
+        "捨てた",
+        {
+          "todaimori.conversation.id": "discord:sched:daily",
+          "todaimori.conversation.route": "scheduler",
+        },
+      ],
+      ["WARN", "決められない", { "todaimori.conversation.id": "discord:abc" }],
+    ],
+  );
 });

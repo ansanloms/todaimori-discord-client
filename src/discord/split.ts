@@ -1,3 +1,5 @@
+import { safeBoundary } from "./text.ts";
+
 // text の先頭から max 文字以内で、切る位置 (先頭からの長さ) を決める。
 // 優先順: 最後の空行の直後、最後の改行の直後、max ちょうど。常に 1 以上を返す。
 function findCut(text: string, max: number): number {
@@ -10,16 +12,8 @@ function findCut(text: string, max: number): number {
   if (newline >= 0) {
     return newline + 1;
   }
-  let cut = max;
-  if (cut > 1) {
-    const last = text.charCodeAt(cut - 1);
-    const next = text.charCodeAt(cut);
-    // surrogate pair の間なら 1 つ手前で切る。
-    if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-      cut -= 1;
-    }
-  }
-  return cut;
+  // surrogate pair の間なら 1 つ手前で切る。常に 1 以上を返すため、max が 1 以下ならそのまま返す。
+  return max > 1 ? safeBoundary(text, max) : max;
 }
 
 // Discord の 1 メッセージの上限に収まるよう text を分ける。長さは UTF-16 code unit で数える。

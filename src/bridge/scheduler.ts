@@ -4,8 +4,10 @@ import type { PlaceLookup } from "../discord/place.ts";
 import type { SerialQueue } from "../discord/queue.ts";
 import type { Logger } from "../logger.ts";
 import type { Api } from "../server/api.ts";
+import { DEFAULT_REQUEST_TIMEOUT_MS } from "../server/http.ts";
 import type { SchedulerDefinition, Settings } from "../settings/load.ts";
 import { resolveConversation } from "../settings/resolve.ts";
+import { conversationConfig } from "./send.ts";
 import type { ConversationConfig, Sender } from "./send.ts";
 
 export type SchedulerBridgeOptions = {
@@ -35,8 +37,6 @@ export type SchedulerBridge = {
   // 同期で返す。処理は裏で行い、例外は投げない。
   onEvent(event: ServerEvent): void;
 };
-
-const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 type Trigger = "manual" | "schedule";
 
@@ -233,16 +233,9 @@ export function createSchedulerBridge(
     }
     // trigger は見ない。定期実行側の model・effort と schedulers/general.md も使わない。
     const resolved = resolveConversation(conversations(), lookup.place);
-    const config: ConversationConfig = {
-      model: resolved.model,
-      effort: resolved.effort,
-    };
-    if (resolved.systemPrompt !== undefined) {
-      config.systemPrompt = resolved.systemPrompt;
-    }
     await sender.send({
       id,
-      config,
+      config: conversationConfig(resolved),
       text,
       context: {
         "todaimori.scheduler.id": schedulerId(definition.name),
