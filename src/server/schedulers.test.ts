@@ -8,6 +8,7 @@ import {
 import type { SchedulerApi } from "./schedulers.ts";
 import { createApi } from "./api.ts";
 import type { SchedulerDefinition } from "../settings/load.ts";
+import { collectingLogger } from "../testing/logs.ts";
 
 function def(name: string, schedule = "0 9 * * *"): SchedulerDefinition {
   return {
@@ -240,10 +241,12 @@ function fakeServer(respond: (method: string, url: URL) => Response) {
     calls.push({ method: request.method, url });
     return respond(request.method, url);
   }) as typeof fetch;
+  const { logger, logs, byLevel } = collectingLogger("DEBUG");
   const api = createSchedulerApi(
     createApi("http://server.test", { fetch: fetchFn }),
+    { logger },
   );
-  return { api, calls };
+  return { api, calls, logs, byLevel };
 }
 
 test("createSchedulerApi.list は limit と offset を query に載せ、input を載せない", async () => {
@@ -277,6 +280,63 @@ test("createSchedulerApi.list は 200 以外なら items を空にする", async
     status: 500,
     items: [],
   });
+});
+
+test("createSchedulerApi.list は 200 の本文が JSON でなければ、本文の断片を含まない例外で reject する", async () => {
+  const { api } = fakeServer(
+    () => new Response("SECRET-SCHEDULER-INPUT", { status: 200 }),
+  );
+
+  await assert.rejects(
+    api.list({ limit: 100, offset: 0 }),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(
+        error.message,
+        "定期実行の一覧の応答を JSON として読めなかった。",
+      );
+      assert.ok(!(error.stack ?? "").includes("SECRET"));
+      assert.equal(error.cause, undefined);
+      return true;
+    },
+  );
+});
+
+test("createSchedulerApi.list は JSON を読めなかった理由を DEBUG の行にだけ載せる", async () => {
+  const { api, logs, byLevel } = fakeServer(
+    () => new Response("SECRET-SCHEDULER-INPUT", { status: 200 }),
+  );
+
+  await assert.rejects(api.list({ limit: 100, offset: 0 }));
+
+  const debugLogs = byLevel("DEBUG");
+  assert.equal(debugLogs.length, 1);
+  assert.ok(debugLogs[0]?.attributes["exception.message"]);
+  assert.ok(logs().every((log) => log.severityText === "DEBUG"));
+});
+
+test("createSchedulerApi.list は本文の読み取り中の失敗を元の例外のまま reject する", async () => {
+  const failure = new TypeError("terminated");
+  const { api, logs } = fakeServer(
+    () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(failure);
+          },
+        }),
+        { status: 200 },
+      ),
+  );
+
+  await assert.rejects(
+    api.list({ limit: 100, offset: 0 }),
+    (error: unknown) => {
+      assert.equal(error, failure);
+      return true;
+    },
+  );
+  assert.equal(logs().length, 0);
 });
 
 test("createSchedulerApi.trigger は POST /schedulers/<id>/trigger を呼び、status を返す", async () => {

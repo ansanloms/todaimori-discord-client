@@ -1,3 +1,4 @@
+import type { Logger } from "../logger.ts";
 import type { Api } from "./api.ts";
 import type { SchedulerDefinition } from "../settings/load.ts";
 import { schedulerId } from "../settings/resolve.ts";
@@ -53,7 +54,7 @@ async function readDetail(response: {
 
 export function createSchedulerApi(
   api: Api,
-  options: { requestTimeoutMs?: number } = {},
+  options: { logger: Logger; requestTimeoutMs?: number },
 ): SchedulerApi {
   const requestTimeoutMs =
     options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -85,7 +86,23 @@ export function createSchedulerApi(
       if (res.status !== 200) {
         return { status: res.status, items: [] };
       }
-      const body = await res.json();
+      let body: Awaited<ReturnType<typeof res.json>>;
+      try {
+        body = await res.json();
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) {
+          throw error;
+        }
+        // 本文の断片が例外の文に入るのは JSON の構文の例外 (SyntaxError) だけである (一覧の応答は input を含む)。
+        // それだけを、DEBUG にだけ載せて文が固定の例外に替える。
+        // 打ち切りと通信の失敗はそのまま投げ直す。
+        // cause を付けないのは、ロガーが cause を開いて載せるからである。
+        options.logger.debug(
+          "定期実行の一覧の応答を JSON として読めなかった理由。",
+          { err: error },
+        );
+        throw new Error("定期実行の一覧の応答を JSON として読めなかった。");
+      }
       return {
         status: 200,
         items: body.items.map((item) => ({
