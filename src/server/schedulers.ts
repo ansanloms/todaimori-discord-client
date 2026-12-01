@@ -1,0 +1,158 @@
+import type { Api } from "./api.ts";
+import type { SchedulerDefinition } from "../settings/load.ts";
+
+export type SchedulerBody = { input: string; schedule: string; once: boolean };
+
+export type SchedulerApi = {
+  put(
+    id: string,
+    body: SchedulerBody,
+  ): Promise<{ status: number; detail?: string }>;
+  list(page: {
+    limit: number;
+    offset: number;
+  }): Promise<{ status: number; ids: string[] }>;
+  remove(id: string): Promise<{ status: number }>;
+};
+
+export type SyncResult = {
+  registered: number;
+  removed: number;
+  errors: string[];
+};
+
+// server が応答しないとき、揃える処理が undici の既定 (300 秒) まで止まらないようにする打ち切り時間。
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+const LIST_LIMIT = 100;
+
+// server の scheduler の ID。会話の ID (<prefix>:<channelId>) と同じ接頭辞の形に揃える。
+export function schedulerId(idPrefix: string, name: string): string {
+  return `${idPrefix}:${name}`;
+}
+
+// 失敗した応答から detail (無ければ title) を取り出す。本文が JSON でなくても落ちない。
+async function readDetail(response: {
+  json(): Promise<unknown>;
+}): Promise<string | undefined> {
+  try {
+    const body: unknown = await response.json();
+    if (typeof body === "object" && body !== null) {
+      if ("detail" in body && typeof body.detail === "string") {
+        return body.detail;
+      }
+      if ("title" in body && typeof body.title === "string") {
+        return body.title;
+      }
+    }
+  } catch {
+    // 本文が無い、または JSON でない。detail 無しとして扱う。
+  }
+  return undefined;
+}
+
+export function createSchedulerApi(
+  api: Api,
+  options: { requestTimeoutMs?: number } = {},
+): SchedulerApi {
+  const requestTimeoutMs =
+    options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const init = () => ({
+    init: { signal: AbortSignal.timeout(requestTimeoutMs) },
+  });
+
+  return {
+    async put(id, body) {
+      const res = await api.schedulers[":id"].$put(
+        { param: { id }, json: body },
+        init(),
+      );
+      if (res.status === 200 || res.status === 201) {
+        return { status: res.status };
+      }
+      const detail = await readDetail(res);
+      return detail === undefined
+        ? { status: res.status }
+        : { status: res.status, detail };
+    },
+    async list(page) {
+      const res = await api.schedulers.$get(
+        {
+          query: { limit: String(page.limit), offset: String(page.offset) },
+        },
+        init(),
+      );
+      if (res.status !== 200) {
+        return { status: res.status, ids: [] };
+      }
+      const body = await res.json();
+      return { status: 200, ids: body.items.map((item) => item.id) };
+    },
+    async remove(id) {
+      const res = await api.schedulers[":id"].$delete(
+        { param: { id } },
+        init(),
+      );
+      return { status: res.status };
+    },
+  };
+}
+
+// ファイルの定義を server へ登録し、ファイルに無い定義を server から消す。
+// 通信の失敗と打ち切り (reject) は捕まえない。登録や一覧の途中で起きれば、削除は 1 件も行わない。
+export async function syncSchedulers(options: {
+  api: SchedulerApi;
+  idPrefix: string;
+  definitions: ReadonlyMap<string, SchedulerDefinition>;
+}): Promise<SyncResult> {
+  const { api, idPrefix, definitions } = options;
+  const result: SyncResult = { registered: 0, removed: 0, errors: [] };
+
+  for (const [name, definition] of definitions) {
+    const res = await api.put(schedulerId(idPrefix, name), {
+      input: definition.body,
+      schedule: definition.schedule,
+      once: definition.once,
+    });
+    if (res.status === 200 || res.status === 201) {
+      result.registered += 1;
+      continue;
+    }
+    const detail = res.detail ?? "";
+    result.errors.push(
+      `${definition.path}: server が定義を受け付けなかった (status ${res.status})。${detail}`,
+    );
+  }
+
+  // 件数が limit 未満のページで終える。count が総件数かどうかは型から確定できないので頼らない。
+  const ids: string[] = [];
+  for (let offset = 0; ; offset += LIST_LIMIT) {
+    const page = await api.list({ limit: LIST_LIMIT, offset });
+    if (page.status !== 200) {
+      result.errors.push(
+        `定期実行の一覧を取得できなかった (status ${page.status})。削除は行わなかった。`,
+      );
+      return result;
+    }
+    ids.push(...page.ids);
+    if (page.ids.length < LIST_LIMIT) {
+      break;
+    }
+  }
+
+  // 別の client の定義 (接頭辞が違う) には触らない。"d:" は "dev:x" に前方一致しない。
+  const owned = `${idPrefix}:`;
+  for (const id of ids) {
+    if (!id.startsWith(owned) || definitions.has(id.slice(owned.length))) {
+      continue;
+    }
+    const res = await api.remove(id);
+    if (res.status === 204) {
+      result.removed += 1;
+    } else if (res.status !== 404) {
+      result.errors.push(`${id}: 定義を消せなかった (status ${res.status})。`);
+    }
+  }
+
+  return result;
+}

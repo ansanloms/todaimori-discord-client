@@ -36,6 +36,7 @@ function setup(
   conv: Settings["conversations"] = conversations,
   requestTimeoutMs?: number,
 ) {
+  let current = conv;
   const calls: Call[] = [];
   const rawBodies: string[] = [];
   const signals: (AbortSignal | undefined)[] = [];
@@ -70,13 +71,16 @@ function setup(
   const bridge = createInputBridge({
     api,
     idPrefix: "d",
-    conversations: conv,
+    conversations: () => current,
     logger,
     requestTimeoutMs,
   });
   const logs = () =>
     lines.map((line) => JSON.parse(line) as Record<string, unknown>);
-  return { calls, rawBodies, signals, bridge, lines, logs };
+  const setConversations = (next: Settings["conversations"]) => {
+    current = next;
+  };
+  return { calls, rawBodies, signals, bridge, lines, logs, setConversations };
 }
 
 const message = (values: Partial<IncomingMessage> = {}): IncomingMessage => ({
@@ -339,4 +343,19 @@ test("本文と systemPrompt は debug だけに載り、info 以上は textLeng
   const info = logs().find((l) => l.level === "info");
   assert.equal(info?.textLength, 5);
   assert.ok(logs().some((l) => l.level === "debug" && l.text === "秘密の本文"));
+});
+
+test("設定を途中で替えると、次の発言はその設定で PUT される", async () => {
+  const { calls, bridge, setConversations } = setup();
+
+  await bridge(message());
+  setConversations({
+    ...conversations,
+    general: { ...conversations.general, model: "m2", effort: "e2" },
+  });
+  await bridge(message());
+
+  const puts = calls.filter((c) => c.method === "PUT");
+  assert.deepEqual(puts[0]?.body, { config: { model: "m", effort: "e" } });
+  assert.deepEqual(puts[1]?.body, { config: { model: "m2", effort: "e2" } });
 });
