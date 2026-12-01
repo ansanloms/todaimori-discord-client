@@ -3,8 +3,10 @@ import { createInputBridge } from "./bridge/input.ts";
 import { createApi } from "./server/api.ts";
 import { createBot, loginAndWaitReady } from "./discord/bot.ts";
 import { createApprovals } from "./discord/approvals.ts";
+import { parseCustomId } from "./discord/customId.ts";
 import { createPendingTable } from "./discord/pending.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
+import { createQuestions } from "./discord/questions.ts";
 import { createTyping } from "./discord/typing.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { subscribeEvents } from "./server/events.ts";
@@ -156,15 +158,20 @@ async function run(config: Config) {
     listSchedulers: () => listAllSchedulers(schedulerApi),
     triggerScheduler: async (id) => (await schedulerApi.trigger(id)).status,
   });
-  // ボタンと modal の submit は承認の処理へ、それ以外は slash command へ渡す。
-  // approvals は poster と client の後に作るので、遅延参照する。
+  // 部品と modal の submit は custom_id の種別で承認か質問の処理へ、それ以外は slash command へ渡す。
+  // approvals と questions は poster と client の後に作るので、遅延参照する。
   const onInteraction = createInteractionEntry({
     allowed: { guildId: config.guildId, userId: config.userId },
     logger,
-    handle: (interaction) =>
-      interaction.isMessageComponent() || interaction.isModalSubmit()
-        ? approvals.handle(interaction)
-        : slash(interaction),
+    handle: (interaction) => {
+      if (interaction.isMessageComponent() || interaction.isModalSubmit()) {
+        // 解釈できない custom_id は承認の処理が warn を出して捨てる。
+        return parseCustomId(interaction.customId)?.kind === "qs"
+          ? questions.handle(interaction)
+          : approvals.handle(interaction);
+      }
+      return slash(interaction);
+    },
   });
   const onMessage = createMessageEntry({
     allowed: { guildId: config.guildId, userId: config.userId },
@@ -199,11 +206,20 @@ async function run(config: Config) {
     resolveChannel: discordChannels(client),
     logger,
   });
+  const pendingTable = createPendingTable();
+  const answerApi = createAnswerApi(api);
   const approvals = createApprovals({
     idPrefix: config.idPrefix,
     poster,
-    table: createPendingTable(),
-    answers: createAnswerApi(api),
+    table: pendingTable,
+    answers: answerApi,
+    logger,
+  });
+  const questions = createQuestions({
+    idPrefix: config.idPrefix,
+    poster,
+    table: pendingTable,
+    answers: answerApi,
     logger,
   });
   const state = createEventState();
@@ -261,6 +277,7 @@ async function run(config: Config) {
             }
             poster.onEvent(event);
             approvals.onEvent(event, { duplicate });
+            questions.onEvent(event, { duplicate });
           },
         },
       }),

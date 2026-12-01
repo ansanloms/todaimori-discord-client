@@ -1,17 +1,25 @@
 import { randomBytes } from "node:crypto";
-import type { Approval } from "../server/state.ts";
+import type { Approval, Question } from "../server/state.ts";
 
-export type PendingEntry = {
-  kind: "approval";
+// 質問ごとの入力中の答え。添字は `options` の位置。`text` は空文字が「無し」。
+export type DraftItem = { selected: number[]; text: string };
+export type Draft = DraftItem[];
+
+type EntryBase = {
   key: string;
-  approval: Approval;
   conversationId: string;
   channelId: string;
   // 投稿が済んだら入る。
   messageId?: string;
 };
 
-export type NewPendingEntry = Omit<PendingEntry, "key" | "messageId">;
+export type PendingEntry =
+  | (EntryBase & { kind: "approval"; approval: Approval })
+  | (EntryBase & { kind: "question"; question: Question; draft: Draft });
+
+export type NewPendingEntry =
+  | Omit<Extract<PendingEntry, { kind: "approval" }>, "key" | "messageId">
+  | Omit<Extract<PendingEntry, { kind: "question" }>, "key" | "messageId">;
 
 export type PendingTableOptions = {
   // 鍵の発行。テストで差し替える。
@@ -26,8 +34,15 @@ export type PendingTable = {
     id: string,
   ): PendingEntry | undefined;
   setMessageId(key: string, messageId: string): void;
+  // 質問の入力中の答えを置き換える。質問以外の項目には何もしない。
+  setDraft(key: string, draft: Draft): void;
   delete(key: string): void;
 };
+
+// server が発行した要求の id。
+function serverId(entry: PendingEntry | NewPendingEntry): string {
+  return entry.kind === "approval" ? entry.approval.id : entry.question.id;
+}
 
 // Discord に出した投稿と server の要求の対応表。メモリだけに持ち、SSE を繋ぎ直しても捨てない。
 export function createPendingTable(
@@ -54,7 +69,7 @@ export function createPendingTable(
         key = randomKey();
       }
       entries.set(key, { ...entry, key });
-      index(entry.kind).set(entry.approval.id, key);
+      index(entry.kind).set(serverId(entry), key);
       return key;
     },
     get(key) {
@@ -70,6 +85,12 @@ export function createPendingTable(
         entry.messageId = messageId;
       }
     },
+    setDraft(key, draft) {
+      const entry = entries.get(key);
+      if (entry !== undefined && entry.kind === "question") {
+        entry.draft = draft;
+      }
+    },
     delete(key) {
       const entry = entries.get(key);
       if (entry === undefined) {
@@ -78,8 +99,8 @@ export function createPendingTable(
       entries.delete(key);
       const ids = index(entry.kind);
       // 同じ id で別の鍵が入り直していたら、その索引は消さない。
-      if (ids.get(entry.approval.id) === key) {
-        ids.delete(entry.approval.id);
+      if (ids.get(serverId(entry)) === key) {
+        ids.delete(serverId(entry));
       }
     },
   };

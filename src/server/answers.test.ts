@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAnswerApi } from "./answers.ts";
+import type { QuestionAnswer } from "./answers.ts";
 import { createApi } from "./api.ts";
 
 function setup(respond: (request: Request) => Response | Promise<Response>) {
@@ -66,4 +67,42 @@ test("通信の失敗は reject のまま返す", async () => {
     throw new Error("down");
   });
   await assert.rejects(api.answerApproval("a1", { answer: "allow" }), /down/);
+});
+
+test("answerQuestion: 204 は status だけを返し、body をそのまま送る", async () => {
+  const { api, requests } = setup(() => new Response(null, { status: 204 }));
+  const body: QuestionAnswer = {
+    answer: "reply",
+    answers: [{ labels: ["a"] }, { text: "文" }],
+  };
+  assert.deepEqual(await api.answerQuestion("q1", body), { status: 204 });
+  assert.deepEqual(requests, [{ url: "/questions/q1/answer", body }]);
+});
+
+test("answerQuestion: 失敗の応答から detail を取り出す", async () => {
+  const { api } = setup(() =>
+    Response.json(
+      { type: "t", title: "bad", status: 400, detail: "why" },
+      { status: 400 },
+    ),
+  );
+  assert.deepEqual(await api.answerQuestion("q1", { answer: "decline" }), {
+    status: 400,
+    detail: "why",
+  });
+});
+
+test("answerQuestion: detail が無ければ title を使い、JSON でなければ status だけ", async () => {
+  const titled = setup(() =>
+    Response.json({ type: "t", title: "gone", status: 404 }, { status: 404 }),
+  );
+  assert.deepEqual(
+    await titled.api.answerQuestion("q1", { answer: "decline", comment: "c" }),
+    { status: 404, detail: "gone" },
+  );
+  const plain = setup(() => new Response("oops", { status: 500 }));
+  assert.deepEqual(
+    await plain.api.answerQuestion("q1", { answer: "decline" }),
+    { status: 500 },
+  );
 });

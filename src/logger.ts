@@ -13,7 +13,7 @@
 // JS には、OTLP の JSON を stdout へ出す公式の exporter がまだ無い (open-telemetry/opentelemetry-js#7228 が追加を提案している)。
 // 出たら、それに置き換える。出力の形は logger.test.ts で検査している。
 //
-// 規約: 発言の本文のように機微になりうる項目 (todaimori.message.text・todaimori.conversation.system_prompt・承認の入力 todaimori.approval.input・拒否の理由 todaimori.approval.comment) は、logger.debug にだけ渡す。
+// 規約: 発言の本文のように機微になりうる項目 (todaimori.message.text・todaimori.conversation.system_prompt・承認の入力 todaimori.approval.input・拒否の理由 todaimori.approval.comment・質問の答え todaimori.question.answers・断る理由 todaimori.question.comment) は、logger.debug にだけ渡す。
 // ほかの水準には、本文そのものではなく長さ (todaimori.message.text_length 等) を渡す。
 // 例外として、server の failure の detail は人が読む文で、原因を追うために error に載せる。
 // ロガーは属性の名前を見ないので、この規約は呼び出し側が守る。
@@ -55,6 +55,14 @@ export type LogAttributes = {
   "todaimori.approval.tool_name"?: string;
   "todaimori.approval.answer"?: string;
   "todaimori.question.id"?: string;
+  // 問いの個数。
+  "todaimori.question.item_count"?: number;
+  // 答えの種別。reply・decline。
+  "todaimori.question.answer"?: string;
+  // 答えの中身の JSON 文字列。DEBUG に限る。
+  "todaimori.question.answers"?: string;
+  // 断った理由。DEBUG に限る。
+  "todaimori.question.comment"?: string;
   "todaimori.conversation.route"?: string;
   // 解決した trigger。all・mention。
   "todaimori.conversation.trigger"?: "all" | "mention";
