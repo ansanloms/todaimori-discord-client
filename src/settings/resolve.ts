@@ -38,7 +38,7 @@ export type ResolvedConversation = {
 };
 
 // 場所に対応する個別ファイルを引く。thread は親の channel の thread 用ファイルだけを見る。
-function findOwn(
+export function findOwn(
   conversations: Settings["conversations"],
   place: Place,
 ): ConversationSettings | undefined {

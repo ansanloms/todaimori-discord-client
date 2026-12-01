@@ -35,6 +35,9 @@ async function run(outcome: ReloadOutcome): Promise<string> {
     stopConversation: async () => 204,
     resetConversation: async () => ({ kind: "done", existed: true }),
     reload: async () => outcome,
+    conversationStatus: () => {
+      throw new Error("未使用である。");
+    },
     listSchedulers: async () => ({ status: 200, items: [] }),
     triggerScheduler: async () => 204,
   });

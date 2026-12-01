@@ -25,6 +25,7 @@ import { createEventState } from "./server/state.ts";
 import { loadSettings } from "./settings/load.ts";
 import type { Settings } from "./settings/load.ts";
 import { usesTriggerAll } from "./settings/resolve.ts";
+import { conversationStatus } from "./status.ts";
 
 async function run(config: Config) {
   const logger = createLogger({ level: config.logLevel });
@@ -153,6 +154,18 @@ async function run(config: Config) {
       }
       return outcome;
     },
+    conversationStatus: (place) =>
+      conversationStatus(
+        {
+          idPrefix: config.idPrefix,
+          configDir: config.configDir,
+          conversations: settings.conversations,
+          state,
+          restartRequired:
+            usesTriggerAll(settings.conversations) && !messageContent,
+        },
+        place,
+      ),
     listSchedulers: () => listAllSchedulers(schedulerApi),
     triggerScheduler: async (id) => (await schedulerApi.trigger(id)).status,
   });
