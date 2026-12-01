@@ -5,6 +5,8 @@ import { createApi } from "./server/api.ts";
 import { createBot, loginAndWaitReady, onceReady } from "./discord/bot.ts";
 import { createApprovals } from "./discord/approvals.ts";
 import { parseCustomId } from "./discord/customId.ts";
+import { formatNotice } from "./discord/notice.ts";
+import type { Notice } from "./discord/notice.ts";
 import { createPendingTable } from "./discord/pending.ts";
 import { discordPlaces } from "./discord/place.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
@@ -114,12 +116,27 @@ async function run(config: Config) {
   );
   // 発言と定期実行の送信は、同じ会話への入力が並行に走らないよう 1 本の待ち行列に通す。
   const sender = createSender({ api, logger });
+  // 失敗の通知。その会話の channel へ、poster の直列キューに載せて投稿する。poster は後で作るので遅延参照する。
+  // 投稿先が channel でない会話 (foreign・scheduler・invalid) には通知しない。投稿の失敗は poster がログに残す。
+  const notifyFailure = (conversationId: string, notice: Notice): void => {
+    const route = routeConversation(config.idPrefix, conversationId);
+    if (route.kind !== "channel") {
+      return;
+    }
+    void poster.run(
+      conversationId,
+      route.channelId,
+      (channel) => channel.send(formatNotice(notice)),
+      "失敗の通知の投稿に失敗した。",
+    );
+  };
   const bridge = createInputBridge({
     api,
     idPrefix: config.idPrefix,
     conversations: () => settings.conversations,
     logger,
     sender,
+    notify: (id, notice) => notifyFailure(id, notice),
   });
   // slash command の処理。
   const slash = todaimori.handler({
@@ -258,6 +275,7 @@ async function run(config: Config) {
     sender,
     lookupPlace: discordPlaces(client),
     queue: createSerialQueue(),
+    notify: (id, notice) => notifyFailure(id, notice),
     isSchedulerConversation: (id) =>
       routeConversation(config.idPrefix, id).kind === "scheduler",
     logger,

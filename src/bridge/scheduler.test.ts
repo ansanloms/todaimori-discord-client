@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { ServerEvent } from "../server/events.ts";
 import { createSchedulerBridge } from "./scheduler.ts";
 import { createSender } from "./send.ts";
+import type { Notice } from "../discord/notice.ts";
 import type { PlaceLookup } from "../discord/place.ts";
 import type { SerialQueue } from "../discord/queue.ts";
 import { createApi } from "../server/api.ts";
@@ -108,10 +109,12 @@ function setup(
     lookup?: (channelId: string) => Promise<PlaceLookup>;
     removeFile?: (path: string) => Promise<void>;
     general?: Settings["schedulers"]["general"];
+    conversations?: () => Settings["conversations"];
   } = {},
 ) {
   const calls: Call[] = [];
   const removed: string[] = [];
+  const notices: { id: string; notice: Notice }[] = [];
   const { logger, logs } = collectingLogger("DEBUG");
   // 応答を止めている要求。release が先頭から解く。
   const gates: Record<Method, Array<() => void>> = {
@@ -169,9 +172,12 @@ function setup(
       options.general === undefined
         ? schedulers(options.defs ?? [])
         : schedulers(options.defs ?? [], options.general),
-    conversations: () => conversations,
+    conversations: options.conversations ?? (() => conversations),
     isBusy: options.busy ?? (() => false),
     sender,
+    notify: (id, notice) => {
+      notices.push({ id, notice });
+    },
     queue: createTestQueue(),
     isSchedulerConversation: (id) => id.startsWith("d:sched:"),
     lookupPlace:
@@ -206,7 +212,7 @@ function setup(
       quiet = inflight === 0 ? quiet + 1 : 0;
     }
   };
-  return { calls, bridge, logs, removed, arrived, release, settled };
+  return { calls, bridge, logs, removed, notices, arrived, release, settled };
 }
 
 const status =
@@ -544,6 +550,84 @@ test("既存の会話へは thread の親で設定を解決し、DELETE せず�
   assert.deepEqual(calls[1]?.body, { text: "朝の入力" });
 });
 
+test("既存の会話への注入で PUT が失敗したら、原因を付けて通知する", async () => {
+  const { bridge, notices } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    replies: {
+      PUT: [
+        () =>
+          Response.json(
+            { type: "t", title: "t", status: 400, detail: "不正" },
+            { status: 400 },
+          ),
+      ],
+    },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(notices, [
+    {
+      id: "d:chan-1",
+      notice: {
+        kind: "scheduler-failure",
+        name: "a",
+        stage: "send",
+        cause: "server が 400 を返した。不正",
+      },
+    },
+  ]);
+});
+
+test("既存の会話への注入で POST が失敗したら通知する", async () => {
+  const { bridge, notices } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    replies: { POST: [status(500)] },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0]?.notice.kind, "scheduler-failure");
+});
+
+test("既存の会話への注入が成功したら通知しない", async () => {
+  const { bridge, notices } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(notices, []);
+});
+
+test("一時的な会話の失敗は通知しない", async () => {
+  const { bridge, notices } = setup({
+    defs: [definition({ name: "a" })],
+    replies: { POST: [status(500)] },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(notices, []);
+});
+
+test("送り先の channel を取得できなければ通知しない", async () => {
+  const { bridge, notices } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    lookup: async () => ({ kind: "missing" }),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(notices, []);
+});
+
 test("既存の会話への注入は missing なら送らず error を出す", async () => {
   const { calls, bridge, logs } = setup({
     defs: [definition({ name: "a", conversation: "chan-1" })],
@@ -706,4 +790,72 @@ test("once のファイルが既に無ければ error を出さない", async ()
   await wait();
 
   assert.ok(!logs().some((log) => log.severityText === "ERROR"));
+});
+
+test("既存の会話への注入で送信より前の処理が例外で落ちたら、処理の失敗の見出しで通知する", async () => {
+  const { calls, bridge, notices } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    conversations: () => {
+      throw new Error("設定を読めない");
+    },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(calls.length, 0);
+  assert.deepEqual(notices, [
+    {
+      id: "d:chan-1",
+      notice: {
+        kind: "scheduler-failure",
+        name: "a",
+        stage: "process",
+        cause: "設定を読めない",
+      },
+    },
+  ]);
+});
+
+test("既存の会話への注入で送信の失敗は、入力を送れなかった見出しのまま通知する", async () => {
+  const { bridge, notices } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    replies: { POST: [status(500)] },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(
+    notices.map((n) => [n.notice.kind, "stage" in n.notice && n.notice.stage]),
+    [["scheduler-failure", "send"]],
+  );
+});
+
+test("既存の会話への注入は、送り先が投稿できない種類なら通知しない", async () => {
+  const { bridge, notices } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    lookup: async () => ({ kind: "unsendable" }),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(notices, []);
+});
+
+test("既存の会話への注入は、対象外のギルドなら通知しない", async () => {
+  const { bridge, notices } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    lookup: async () => ({
+      kind: "ok",
+      guildId: "guild-2",
+      place: { kind: "channel", channelId: "chan-1" },
+    }),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(notices, []);
 });

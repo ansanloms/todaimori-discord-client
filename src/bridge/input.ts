@@ -1,7 +1,11 @@
 import { prepareFiles } from "./files.ts";
 import type { DroppedAttachment } from "./files.ts";
-import { type ConversationConfig, conversationConfig } from "./send.ts";
-import type { Sender } from "./send.ts";
+import {
+  type ConversationConfig,
+  conversationConfig,
+  errorReason,
+} from "./send.ts";
+import type { Notify, Sender } from "./send.ts";
 import type {
   IncomingAttachment,
   IncomingMessage,
@@ -26,7 +30,14 @@ export type InputBridgeOptions = {
   fetch?: typeof fetch;
   // 会話の PUT と入力の POST を担い、その直列キューを持つ。呼び出し側が作って渡す。定期実行と同じ sender を渡せば、キューを共有する。
   sender: Sender;
+  // 失敗を channel へ通知する。省くと通知しない。
+  notify?: Notify;
 };
+
+// 送れなかったときの通知の見出し。
+const SEND_FAILURE_HEADING = "server へ送れなかった。";
+// 送信より前、または送信の外で落ちたときの通知の見出し。
+const PROCESS_FAILURE_HEADING = "発言の処理に失敗した。";
 
 // 本文が空で添付だけの発言に補う本文。server は空の text を受け付けない。
 const ATTACHMENT_ONLY_TEXT = "(本文なし。添付ファイルだけの発言。)";
@@ -70,6 +81,18 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
   const sender = options.sender;
   const { enqueue, putConversation } = sender;
 
+  // 通知の失敗で送信の流れを止めない。
+  const notify = (id: string, notice: Parameters<Notify>[1]): void => {
+    try {
+      options.notify?.(id, notice);
+    } catch (error) {
+      logger.warn("失敗の通知に失敗した。", {
+        "todaimori.conversation.id": id,
+        err: error,
+      });
+    }
+  };
+
   // 実行を止める要求。reset の前の停止と stop が共有する。
   const postStop = (id: string) =>
     api.conversations[":id"].stop.$post(
@@ -85,48 +108,71 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
     messageId: string,
     decision: Pick<ResolvedConversation, "trigger" | "source">,
   ): Promise<void> => {
-    // 添付の取得と縮小もキューの中で行う。重い発言を、後の発言が追い越さないようにする。
-    const { files, dropped } = await prepareFiles(attachments, {
-      fetch: fetchFn,
-      timeoutMs: requestTimeoutMs,
-    });
-    for (const d of dropped) {
-      logger.warn("添付を送れなかった。", {
+    try {
+      // 添付の取得と縮小もキューの中で行う。重い発言を、後の発言が追い越さないようにする。
+      const { files, dropped } = await prepareFiles(attachments, {
+        fetch: fetchFn,
+        timeoutMs: requestTimeoutMs,
+      });
+      for (const d of dropped) {
+        logger.warn("添付を送れなかった。", {
+          "todaimori.conversation.id": id,
+          "todaimori.discord.message.id": messageId,
+          "todaimori.discord.attachment.content_type": d.contentType,
+          "todaimori.discord.attachment.size": d.size,
+          "todaimori.discord.attachment.drop_reason": d.reason,
+        });
+      }
+      if (dropped.length > 0) {
+        notify(id, { kind: "dropped", files: dropped });
+      }
+      const text = composeText(rawText, dropped);
+
+      // 本文と system_prompt は debug でだけ載せる。
+      logger.debug("入力を送る。", {
         "todaimori.conversation.id": id,
         "todaimori.discord.message.id": messageId,
-        "todaimori.discord.attachment.content_type": d.contentType,
-        "todaimori.discord.attachment.size": d.size,
-        "todaimori.discord.attachment.drop_reason": d.reason,
+        "todaimori.conversation.trigger": decision.trigger,
+        "todaimori.conversation.settings_source": decision.source,
+        "todaimori.message.text": text,
+        "todaimori.conversation.system_prompt": config.systemPrompt,
+      });
+      logger.info("入力を送る。", {
+        "todaimori.conversation.id": id,
+        "todaimori.discord.message.id": messageId,
+        "todaimori.conversation.trigger": decision.trigger,
+        "todaimori.conversation.settings_source": decision.source,
+        "todaimori.message.text_length": text.length,
+        "todaimori.discord.attachment.sent_count": files.length,
+        "todaimori.discord.attachment.dropped_count": dropped.length,
+      });
+
+      const result = await sender.deliver({
+        id,
+        config,
+        text,
+        files,
+        context: { "todaimori.discord.message.id": messageId },
+      });
+      if (!result.ok) {
+        notify(id, {
+          kind: "failure",
+          heading: SEND_FAILURE_HEADING,
+          cause: result.reason,
+        });
+      }
+    } catch (error) {
+      logger.error("発言の処理に失敗した。", {
+        "todaimori.conversation.id": id,
+        "todaimori.discord.message.id": messageId,
+        err: error,
+      });
+      notify(id, {
+        kind: "failure",
+        heading: PROCESS_FAILURE_HEADING,
+        cause: errorReason(error),
       });
     }
-    const text = composeText(rawText, dropped);
-
-    // 本文と system_prompt は debug でだけ載せる。
-    logger.debug("入力を送る。", {
-      "todaimori.conversation.id": id,
-      "todaimori.discord.message.id": messageId,
-      "todaimori.conversation.trigger": decision.trigger,
-      "todaimori.conversation.settings_source": decision.source,
-      "todaimori.message.text": text,
-      "todaimori.conversation.system_prompt": config.systemPrompt,
-    });
-    logger.info("入力を送る。", {
-      "todaimori.conversation.id": id,
-      "todaimori.discord.message.id": messageId,
-      "todaimori.conversation.trigger": decision.trigger,
-      "todaimori.conversation.settings_source": decision.source,
-      "todaimori.message.text_length": text.length,
-      "todaimori.discord.attachment.sent_count": files.length,
-      "todaimori.discord.attachment.dropped_count": dropped.length,
-    });
-
-    await sender.deliver({
-      id,
-      config,
-      text,
-      files,
-      context: { "todaimori.discord.message.id": messageId },
-    });
   };
 
   const send = async (message: IncomingMessage): Promise<void> => {

@@ -15,7 +15,7 @@
 //
 // 規約: 発言の本文のように機微になりうる項目 (todaimori.message.text・todaimori.conversation.system_prompt・承認の入力 todaimori.approval.input・拒否の理由 todaimori.approval.comment・質問の答え todaimori.question.answers・断る理由 todaimori.question.comment) は、logger.debug にだけ渡す。
 // ほかの水準には、本文そのものではなく長さ (todaimori.message.text_length 等) を渡す。
-// 例外として、server の failure の detail は人が読む文で、原因を追うために error に載せる。
+// 例外として、Discord の通知に出す原因の文は、原因を追うために error にも載せる。通知に出すのは、server の failure の detail (人が読む文)、PUT・POST の失敗応答から読んだ文 (statusReason)、例外の文 (errorReason。cause の code か文を括弧で添える)。
 // ロガーは属性の名前を見ないので、この規約は呼び出し側が守る。
 // bot token と環境変数の値そのものは、どの水準にも載せない。
 

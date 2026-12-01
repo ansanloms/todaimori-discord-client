@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createInputBridge } from "./input.ts";
 import { createSender } from "./send.ts";
+import type { Notice } from "../discord/notice.ts";
 import type { IncomingMessage } from "../discord/messages.ts";
 import { createApi } from "../server/api.ts";
 import type { Settings } from "../settings/load.ts";
@@ -44,6 +45,7 @@ function setup(
   const rawBodies: string[] = [];
   const signals: (AbortSignal | undefined)[] = [];
   const { logger, lines, logs } = collectingLogger("DEBUG");
+  const notices: { id: string; notice: Notice }[] = [];
   const fetchFn = (async (
     input: string | URL | Request,
     init?: RequestInit,
@@ -78,11 +80,23 @@ function setup(
     requestTimeoutMs,
     fetch: attachmentFetch,
     sender,
+    notify: (id, notice) => {
+      notices.push({ id, notice });
+    },
   });
   const setConversations = (next: Settings["conversations"]) => {
     current = next;
   };
-  return { calls, rawBodies, signals, bridge, lines, logs, setConversations };
+  return {
+    calls,
+    rawBodies,
+    signals,
+    bridge,
+    lines,
+    logs,
+    notices,
+    setConversations,
+  };
 }
 
 const message = (values: Partial<IncomingMessage> = {}): IncomingMessage => ({
@@ -344,6 +358,143 @@ test("失敗の本文が JSON でなくても落ちず、error に出す", async
   const errors = logs().filter((l) => l.severityText === "ERROR");
   assert.equal(errors.length, 1);
   assert.equal(errors[0]?.attributes["http.response.status_code"], 503);
+});
+
+test("PUT が失敗したら、見出しと原因を付けて 1 回通知する", async () => {
+  const { bridge, notices } = setup({
+    PUT: [
+      async () =>
+        Response.json(
+          { type: "t", title: "t", status: 400, detail: "不正" },
+          { status: 400 },
+        ),
+    ],
+  });
+
+  await bridge.send(message());
+
+  assert.deepEqual(notices, [
+    {
+      id: "d:chan-1",
+      notice: {
+        kind: "failure",
+        heading: "server へ送れなかった。",
+        cause: "server が 400 を返した。不正",
+      },
+    },
+  ]);
+});
+
+test("失敗の本文が JSON でなければ、原因は status だけになる", async () => {
+  const { bridge, notices } = setup({
+    POST: [async () => new Response("<html>", { status: 503 })],
+  });
+
+  await bridge.send(message());
+
+  assert.equal(notices.length, 1);
+  assert.deepEqual(
+    notices[0]?.notice.kind === "failure" && notices[0].notice.cause,
+    "server が 503 を返した。",
+  );
+});
+
+test("打ち切りなら、例外の文を原因にして通知する", async () => {
+  const { bridge, notices } = setup({ PUT: [hang] }, conversations, 20);
+
+  await bridge.send(message());
+
+  assert.equal(notices.length, 1);
+  const notice = notices[0]?.notice;
+  assert.equal(notice?.kind, "failure");
+  assert.ok(notice?.kind === "failure" && (notice.cause ?? "") !== "");
+});
+
+test("送信が成功したら通知しない", async () => {
+  const { bridge, notices } = setup();
+
+  await bridge.send(message());
+
+  assert.deepEqual(notices, []);
+});
+
+test("落とした添付の一部があれば、落とした分だけの添付の通知が 1 回出る", async () => {
+  const { bridge, notices } = setup({}, conversations, undefined, pdfFetch);
+
+  await bridge.send(
+    message({
+      attachments: [
+        pdfAttachment("a.pdf"),
+        {
+          name: "m.mp4",
+          contentType: "video/mp4",
+          size: 1,
+          url: "https://x/m",
+        },
+      ],
+    }),
+  );
+
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0]?.id, "d:chan-1");
+  assert.deepEqual(notices[0]?.notice, {
+    kind: "dropped",
+    files: [
+      {
+        name: "m.mp4",
+        contentType: "video/mp4",
+        size: 1,
+        reason: "対応していない種別",
+      },
+    ],
+  });
+});
+
+test("全部の添付が落ちても添付の通知が出て、送信の成功では失敗の通知は出ない", async () => {
+  const { bridge, notices } = setup();
+
+  await bridge.send(
+    message({
+      text: "",
+      attachments: [
+        {
+          name: "m.mp4",
+          contentType: "video/mp4",
+          size: 1,
+          url: "https://x/m",
+        },
+      ],
+    }),
+  );
+
+  assert.deepEqual(
+    notices.map((n) => n.notice.kind),
+    ["dropped"],
+  );
+});
+
+test("添付が全部落ち、送信も失敗したら、添付の通知と失敗の通知が別に出る", async () => {
+  const { bridge, notices } = setup({
+    POST: [async () => new Response(null, { status: 500 })],
+  });
+
+  await bridge.send(
+    message({
+      attachments: [
+        {
+          name: "m.mp4",
+          contentType: "video/mp4",
+          size: 1,
+          url: "https://x/m",
+        },
+      ],
+    }),
+  );
+
+  assert.deepEqual(
+    notices.map((n) => n.notice.kind),
+    ["dropped", "failure"],
+  );
 });
 
 test("2 件を続けて渡しても、1 件目の POST の後に 2 件目の PUT が出る", async () => {
@@ -892,4 +1043,30 @@ test("stop: 先の発言の POST を止めている間に呼んでも、発言�
   );
   release();
   await sent;
+});
+
+test("送信より前の処理が例外で落ちたら、処理の失敗の見出しで 1 回通知する", async () => {
+  const { calls, bridge, notices } = setup();
+  const broken = {
+    name: "a.pdf",
+    size: 1,
+    url: "https://x/a",
+    get contentType(): string {
+      throw new Error("添付を読めない");
+    },
+  } as unknown as IncomingMessage["attachments"][number];
+
+  await bridge.send(message({ attachments: [broken] }));
+
+  assert.equal(calls.length, 0);
+  assert.deepEqual(notices, [
+    {
+      id: "d:chan-1",
+      notice: {
+        kind: "failure",
+        heading: "発言の処理に失敗した。",
+        cause: "添付を読めない",
+      },
+    },
+  ]);
 });

@@ -1,3 +1,4 @@
+import type { Notice } from "../discord/notice.ts";
 import type { Logger, LogAttributes } from "../logger.ts";
 import type { Api } from "../server/api.ts";
 import { DEFAULT_REQUEST_TIMEOUT_MS, readDetail } from "../server/http.ts";
@@ -34,13 +35,16 @@ export type SendRequest = {
   context: LogAttributes;
 };
 
+// 送信の結果。失敗には原因の文を持たせる。
+export type SendResult = { ok: true } | { ok: false; reason: string };
+
 export type Sender = {
-  // 直列キューに通して送る。server が入力を受理 (202) したら true を返す。失敗はログに残して false を返し、reject しない。
-  send(request: SendRequest): Promise<boolean>;
+  // 直列キューに通して送る。server が入力を受理 (202) したら ok を返す。失敗はログに残して ok: false を返し、reject しない。
+  send(request: SendRequest): Promise<SendResult>;
   // 任意の処理を同じ直列キューに通す。task が reject してもキューは止まらない。
   enqueue<T>(task: () => Promise<T>): Promise<T>;
   // キューに通さずに送る。enqueue の task の中から呼ぶ。send の結果と同じ。
-  deliver(request: SendRequest): Promise<boolean>;
+  deliver(request: SendRequest): Promise<SendResult>;
   // 会話の作成 (PUT)。同じ内容なら何も変えない。キューには通さない。
   putConversation(
     id: string,
@@ -48,12 +52,57 @@ export type Sender = {
   ): ReturnType<Api["conversations"][":id"]["$put"]>;
 };
 
+// 失敗を会話の channel へ通知する。同期で返し、例外は投げない。投稿先が無い会話 ID には何もしない。
+export type Notify = (conversationId: string, notice: Notice) => void;
+
 export type SenderOptions = {
   api: Api;
   logger: Logger;
   // server への要求 1 回ごとの打ち切り時間 (ミリ秒)。
   requestTimeoutMs?: number;
 };
+
+// 期待した status でなかった失敗の原因の文。
+function statusReason(status: number, detail: string | undefined): string {
+  return detail === undefined || detail === ""
+    ? `server が ${status} を返した。`
+    : `server が ${status} を返した。${detail}`;
+}
+
+// 例外の cause (1 段だけ) から添える情報を取り出す。code (文字列) があれば code、無ければ cause の文。取り出しで投げない。
+function causeInfo(error: unknown): string | undefined {
+  try {
+    if (!(error instanceof Error)) {
+      return undefined;
+    }
+    const cause: unknown = error.cause;
+    if (cause === undefined || cause === null) {
+      return undefined;
+    }
+    if (typeof cause === "object" && "code" in cause) {
+      const { code } = cause;
+      if (typeof code === "string" && code !== "") {
+        return code;
+      }
+    }
+    if (cause instanceof Error) {
+      return cause.message === "" ? undefined : cause.message;
+    }
+    if (typeof cause === "string" && cause !== "") {
+      return cause;
+    }
+  } catch {
+    // getter が投げる等。cause 無しとして扱う。
+  }
+  return undefined;
+}
+
+// 通信の失敗・打ち切りの原因の文。cause に本当の理由があれば、括弧で添える。
+export function errorReason(error: unknown): string {
+  const base = error instanceof Error ? error.message : String(error);
+  const info = causeInfo(error);
+  return info === undefined ? base : `${base} (${info})`;
+}
 
 // 会話の作成 (PUT) と入力の送信 (POST) を 1 本の直列キューに通す送り手を作る。
 export function createSender(options: SenderOptions): Sender {
@@ -84,18 +133,22 @@ export function createSender(options: SenderOptions): Sender {
       { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
     );
 
-  const deliver = async (request: SendRequest): Promise<boolean> => {
+  const deliver = async (request: SendRequest): Promise<SendResult> => {
     const { id, config, text, files = [], context } = request;
     try {
       const put = await putConversation(id, config);
       if (put.status !== 200 && put.status !== 201) {
+        const detail = await readDetail(put);
         logger.error("会話の作成に失敗した。", {
           "todaimori.conversation.id": id,
           ...context,
           "http.response.status_code": put.status,
-          "todaimori.failure.detail": await readDetail(put),
+          "todaimori.failure.detail": detail,
         });
-        return false;
+        return {
+          ok: false,
+          reason: statusReason(put.status, detail),
+        };
       }
 
       const post = await api.conversations[":id"].inputs.$post(
@@ -106,22 +159,26 @@ export function createSender(options: SenderOptions): Sender {
         { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
       );
       if (post.status !== 202) {
+        const detail = await readDetail(post);
         logger.error("入力の送信に失敗した。", {
           "todaimori.conversation.id": id,
           ...context,
           "http.response.status_code": post.status,
-          "todaimori.failure.detail": await readDetail(post),
+          "todaimori.failure.detail": detail,
         });
-        return false;
+        return {
+          ok: false,
+          reason: statusReason(post.status, detail),
+        };
       }
-      return true;
+      return { ok: true };
     } catch (error) {
       logger.error("server への送信に失敗した。", {
         "todaimori.conversation.id": id,
         ...context,
         err: error,
       });
-      return false;
+      return { ok: false, reason: errorReason(error) };
     }
   };
 
