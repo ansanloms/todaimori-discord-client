@@ -226,6 +226,127 @@ test("createPoster: failure の detail が null でも、見出しだけを送�
   );
 });
 
+test("createPoster: failure の detail が object なら、ログには JSON の文字列を載せ、見出しだけを送る", async () => {
+  const { poster, sent, logs } = setup();
+  poster.onEvent(
+    failure("discord:100", { code: "x", msg: "y" } as unknown as string),
+  );
+  await poster.drain();
+  assert.deepEqual(
+    sent.map((s) => s.content),
+    ["応答の生成に失敗した。"],
+  );
+  const error = logs().find(
+    (l) =>
+      l.severityText === "ERROR" &&
+      l.body === "server が応答の生成の失敗を伝えた。",
+  );
+  assert.equal(
+    error?.attributes["todaimori.failure.detail"],
+    '{"code":"x","msg":"y"}',
+  );
+});
+
+test("createPoster: failure の status が文字列なら、ログに載せず、ほかの属性は載せる", async () => {
+  const { poster, logs } = setup();
+  poster.onEvent({
+    type: "failure",
+    conversation: { id: "discord:100" },
+    failure: { type: "about:blank", title: "boom", status: "500", detail: "x" },
+  } as unknown as ServerEvent);
+  await poster.drain();
+  const error = logs().find(
+    (l) =>
+      l.severityText === "ERROR" &&
+      l.body === "server が応答の生成の失敗を伝えた。",
+  );
+  assert.ok(error);
+  assert.equal("todaimori.failure.status" in error.attributes, false);
+  assert.equal(error.attributes["todaimori.failure.title"], "boom");
+  assert.equal(error.attributes["todaimori.failure.detail"], "x");
+});
+
+test("createPoster: failure が無いイベントでも、見出しだけを送り、ERROR を残す", async () => {
+  const { poster, sent, logs } = setup();
+  poster.onEvent({
+    type: "failure",
+    conversation: { id: "discord:100" },
+  } as unknown as ServerEvent);
+  await poster.drain();
+  assert.deepEqual(
+    sent.map((s) => s.content),
+    ["応答の生成に失敗した。"],
+  );
+  assert.ok(
+    logs().some(
+      (l) =>
+        l.severityText === "ERROR" &&
+        l.body === "server が応答の生成の失敗を伝えた。",
+    ),
+  );
+  assert.equal(
+    logs().some((l) => l.body === "イベントの処理に失敗した。"),
+    false,
+  );
+});
+
+test("createPoster: failure が null のイベントでも、見出しだけを送る", async () => {
+  const { poster, sent } = setup();
+  poster.onEvent({
+    type: "failure",
+    conversation: { id: "discord:100" },
+    failure: null,
+  } as unknown as ServerEvent);
+  await poster.drain();
+  assert.deepEqual(
+    sent.map((s) => s.content),
+    ["応答の生成に失敗した。"],
+  );
+});
+
+test("createPoster: conversation が無い failure は送らず、detail を ERROR に残す", async () => {
+  const { poster, resolved, sent, logs } = setup();
+  poster.onEvent({
+    type: "failure",
+    failure: { detail: "x" },
+  } as unknown as ServerEvent);
+  await poster.drain();
+  assert.deepEqual(resolved, []);
+  assert.deepEqual(sent, []);
+  const error = logs().find(
+    (l) => l.body === "server が応答の生成の失敗を伝えた。",
+  );
+  assert.equal(error?.severityText, "ERROR");
+  assert.equal(error?.attributes["todaimori.failure.detail"], "x");
+  assert.equal("todaimori.conversation.id" in (error?.attributes ?? {}), false);
+  assert.equal(
+    logs().some((l) => l.body === "イベントの処理に失敗した。"),
+    false,
+  );
+});
+
+test("createPoster: conversation.id が数値の failure は送らず、detail を ERROR に残す", async () => {
+  const { poster, resolved, sent, logs } = setup();
+  poster.onEvent({
+    type: "failure",
+    conversation: { id: 100 },
+    failure: { detail: "x" },
+  } as unknown as ServerEvent);
+  await poster.drain();
+  assert.deepEqual(resolved, []);
+  assert.deepEqual(sent, []);
+  const error = logs().find(
+    (l) => l.body === "server が応答の生成の失敗を伝えた。",
+  );
+  assert.equal(error?.severityText, "ERROR");
+  assert.equal(error?.attributes["todaimori.failure.detail"], "x");
+  assert.equal("todaimori.conversation.id" in (error?.attributes ?? {}), false);
+  assert.equal(
+    logs().some((l) => l.body === "イベントの処理に失敗した。"),
+    false,
+  );
+});
+
 test("createPoster: scheduler の failure は送らず detail をログに残す", async () => {
   const { poster, resolved, logs } = setup();
   poster.onEvent(failure("discord:sched:daily", "why"));
