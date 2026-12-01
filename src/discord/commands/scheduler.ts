@@ -7,7 +7,9 @@ export const scheduler = new Commands<Env>()
   .command("list", "この client の定期実行を一覧する。", async (c) => {
     const { status, items } = await c.env.listSchedulers();
     if (status !== 200) {
-      c.env.logger.error("定期実行の一覧の取得に失敗した。", { status });
+      c.env.logger.error("定期実行の一覧の取得に失敗した。", {
+        "http.response.status_code": status,
+      });
       return c.text(`定期実行の一覧を取得できなかった (status ${status})。`);
     }
     // 別の client の定義 (接頭辞が違う) は出さない。
@@ -44,8 +46,8 @@ export const scheduler = new Commands<Env>()
         return c.text("名前が不正である (status 400)。");
       }
       c.env.logger.error("定期実行の発火に失敗した。", {
-        status,
-        schedulerId: id,
+        "http.response.status_code": status,
+        "todaimori.scheduler.id": id,
       });
       return c.text(`発火に失敗した (status ${status})。`);
     },

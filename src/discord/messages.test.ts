@@ -2,25 +2,10 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { createMessageEntry } from "./messages.ts";
 import type { IncomingMessage } from "./messages.ts";
-import { createLogger } from "../logger.ts";
+import { collectingLogger } from "../testing/logs.ts";
 
 const allowed = { guildId: "guild-1", userId: "user-1" };
 const BOT_ID = "bot-1";
-
-function setupLogger() {
-  const lines: string[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      lines.push(line);
-    },
-  });
-  const byLevel = (level: string) =>
-    lines
-      .map((line) => JSON.parse(line) as Record<string, unknown>)
-      .filter((entry) => entry.level === level);
-  return { logger, byLevel };
-}
 
 type FakeOptions = {
   system?: boolean;
@@ -71,7 +56,7 @@ function fakeMessage(options: FakeOptions = {}) {
 }
 
 async function run(options: FakeOptions) {
-  const { logger, byLevel } = setupLogger();
+  const { logger, byLevel } = collectingLogger();
   const handle = mock.fn(async (_message: IncomingMessage) => {});
   await createMessageEntry({ allowed, logger, handle })(fakeMessage(options));
   return { handle, byLevel };
@@ -106,8 +91,11 @@ test("bot・別ギルド・別ユーザー・DM は handle に渡さず、debug 
     const { handle, byLevel } = await run(options);
 
     assert.equal(handle.mock.callCount(), 0, reason);
-    assert.equal(byLevel("warn").length, 0, reason);
-    assert.equal(byLevel("debug")[0]?.reason, reason);
+    assert.equal(byLevel("WARN").length, 0, reason);
+    assert.equal(
+      byLevel("DEBUG")[0]?.attributes["todaimori.authorization.denial_reason"],
+      reason,
+    );
   }
 });
 
@@ -197,12 +185,12 @@ test("bot のロールが引けなくても落ちず、ユーザーへの mentio
 });
 
 test("handle の例外は error に出して握る", async () => {
-  const { logger, byLevel } = setupLogger();
+  const { logger, byLevel } = collectingLogger();
   const handle = async () => {
     throw new Error("boom");
   };
 
   await createMessageEntry({ allowed, logger, handle })(fakeMessage());
 
-  assert.equal(byLevel("error").length, 1);
+  assert.equal(byLevel("ERROR").length, 1);
 });

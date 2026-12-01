@@ -82,23 +82,23 @@ export function createPoster(options: PosterOptions): Poster {
       const channel = await options.resolveChannel(channelId);
       if (channel.kind === "missing") {
         logger.warn("投稿先の channel が見つからない。", {
-          conversationId,
-          channelId,
+          "todaimori.conversation.id": conversationId,
+          "todaimori.discord.channel.id": channelId,
         });
         return false;
       }
       if (channel.kind === "unsendable") {
         logger.warn("投稿先の channel にメッセージを送れない。", {
-          conversationId,
-          channelId,
+          "todaimori.conversation.id": conversationId,
+          "todaimori.discord.channel.id": channelId,
         });
         return false;
       }
       if (channel.guildId !== options.guildId) {
         logger.warn("投稿先の channel が対象外のギルドにある。", {
-          conversationId,
-          channelId,
-          guildId: channel.guildId,
+          "todaimori.conversation.id": conversationId,
+          "todaimori.discord.channel.id": channelId,
+          "todaimori.discord.guild.id": channel.guildId,
         });
         return false;
       }
@@ -106,8 +106,8 @@ export function createPoster(options: PosterOptions): Poster {
       return true;
     } catch (error) {
       logger.error(failureMessage, {
-        conversationId,
-        channelId,
+        "todaimori.conversation.id": conversationId,
+        "todaimori.discord.channel.id": channelId,
         err: error,
       });
       return false;
@@ -127,18 +127,18 @@ export function createPoster(options: PosterOptions): Poster {
         for (const [index, piece] of pieces.entries()) {
           if (drainTimedOut) {
             logger.warn("送信待ちの上限を過ぎたため残りの断片を送らない。", {
-              conversationId,
-              channelId,
-              skipped: pieces.length - index,
+              "todaimori.conversation.id": conversationId,
+              "todaimori.discord.channel.id": channelId,
+              "todaimori.discord.post.skipped_count": pieces.length - index,
             });
             return;
           }
           await channel.send(piece);
         }
         logger.debug("投稿した。", {
-          conversationId,
-          channelId,
-          pieces: pieces.length,
+          "todaimori.conversation.id": conversationId,
+          "todaimori.discord.channel.id": channelId,
+          "todaimori.discord.post.piece_count": pieces.length,
         });
       },
       "投稿に失敗した。",
@@ -159,7 +159,7 @@ export function createPoster(options: PosterOptions): Poster {
       });
       if (!accepted) {
         logger.warn("終了処理に入っているため投稿を受け付けない。", {
-          conversationId,
+          "todaimori.conversation.id": conversationId,
         });
         resolve(false);
       }
@@ -175,7 +175,7 @@ export function createPoster(options: PosterOptions): Poster {
     );
     if (!accepted) {
       logger.warn("終了処理に入っているため投稿を受け付けない。", {
-        conversationId,
+        "todaimori.conversation.id": conversationId,
       });
     }
   };
@@ -185,25 +185,29 @@ export function createPoster(options: PosterOptions): Poster {
     const route = routeConversation(options.idPrefix, conversationId);
     if (route.kind === "foreign" || route.kind === "scheduler") {
       logger.debug("対象外の会話の応答を捨てた。", {
-        conversationId,
-        route: route.kind,
+        "todaimori.conversation.id": conversationId,
+        "todaimori.conversation.route": route.kind,
       });
       return;
     }
     if (route.kind === "invalid") {
-      logger.warn("会話 ID から投稿先を決められない。", { conversationId });
+      logger.warn("会話 ID から投稿先を決められない。", {
+        "todaimori.conversation.id": conversationId,
+      });
       return;
     }
     const text = event.message.text;
     const pieces = splitMessage(text);
     logger.debug("応答を受け取った。", {
-      conversationId,
-      text,
-      textLength: text.length,
-      pieces: pieces.length,
+      "todaimori.conversation.id": conversationId,
+      "todaimori.message.text": text,
+      "todaimori.message.text_length": text.length,
+      "todaimori.discord.post.piece_count": pieces.length,
     });
     if (pieces.length === 0) {
-      logger.debug("空白だけの応答なので投稿しない。", { conversationId });
+      logger.debug("空白だけの応答なので投稿しない。", {
+        "todaimori.conversation.id": conversationId,
+      });
       return;
     }
     enqueue(conversationId, route.channelId, pieces);
@@ -213,16 +217,18 @@ export function createPoster(options: PosterOptions): Poster {
     const conversationId = event.conversation.id;
     const route = routeConversation(options.idPrefix, conversationId);
     if (route.kind === "foreign") {
-      logger.debug("対象外の会話の失敗を捨てた。", { conversationId });
+      logger.debug("対象外の会話の失敗を捨てた。", {
+        "todaimori.conversation.id": conversationId,
+      });
       return;
     }
     // detail は Discord へ出さず、ログにだけ残す。投稿先を決められなくても残す。
     logger.error("server が応答の生成の失敗を伝えた。", {
-      conversationId,
-      failureType: event.failure.type,
-      title: event.failure.title,
-      status: event.failure.status,
-      detail: event.failure.detail,
+      "todaimori.conversation.id": conversationId,
+      "todaimori.failure.type": event.failure.type,
+      "todaimori.failure.title": event.failure.title,
+      "todaimori.failure.status": event.failure.status,
+      "todaimori.failure.detail": event.failure.detail,
     });
     if (route.kind === "invalid" || route.kind === "scheduler") {
       return;
@@ -248,7 +254,7 @@ export function createPoster(options: PosterOptions): Poster {
       if (result.timedOut) {
         drainTimedOut = true;
         logger.warn("送信待ちを流し切る前に上限へ達した。", {
-          pending: result.pending,
+          "todaimori.discord.post.pending_count": result.pending,
         });
       }
     } catch (error) {

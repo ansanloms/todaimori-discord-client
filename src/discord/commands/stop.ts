@@ -15,8 +15,8 @@ export const stop = new Commands<Env>().command(
       return c.text("この場所の会話はまだ無い。");
     }
     c.env.logger.error("会話の停止に失敗した。", {
-      status,
-      conversationId: id,
+      "http.response.status_code": status,
+      "todaimori.conversation.id": id,
     });
     return c.text(`停止に失敗した (status ${status})。`);
   },

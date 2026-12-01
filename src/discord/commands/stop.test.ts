@@ -3,22 +3,7 @@ import { mock, test } from "node:test";
 import { InteractionType } from "discord.js";
 import { slashCommand } from "../slash.ts";
 import { stop } from "./stop.ts";
-import { createLogger } from "../../logger.ts";
-
-function setupLogger() {
-  const lines: string[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      lines.push(line);
-    },
-  });
-  const byLevel = (level: string) =>
-    lines
-      .map((line) => JSON.parse(line) as Record<string, unknown>)
-      .filter((entry) => entry.level === level);
-  return { logger, byLevel };
-}
+import { collectingLogger } from "../../testing/logs.ts";
 
 function fakeInteraction(channelId = "channel-1") {
   const deferReply = mock.fn(async (_options: unknown) => {});
@@ -39,7 +24,7 @@ function fakeInteraction(channelId = "channel-1") {
 }
 
 function setup(stopConversation: (id: string) => Promise<number>) {
-  const { logger, byLevel } = setupLogger();
+  const { logger, byLevel } = collectingLogger();
   const handle = slashCommand(
     "todaimori",
     "todaimori を操作する。",
@@ -75,7 +60,7 @@ test("status 204 は止めた旨を返す", async () => {
   assert.deepEqual(editReply.mock.calls[0].arguments[0], {
     content: "実行を止めた。",
   });
-  assert.equal(byLevel("error").length, 0);
+  assert.equal(byLevel("ERROR").length, 0);
 });
 
 test("status 404 は会話が無い旨を返す", async () => {
@@ -87,7 +72,7 @@ test("status 404 は会話が無い旨を返す", async () => {
   assert.deepEqual(editReply.mock.calls[0].arguments[0], {
     content: "この場所の会話はまだ無い。",
   });
-  assert.equal(byLevel("error").length, 0);
+  assert.equal(byLevel("ERROR").length, 0);
 });
 
 test("status 500 は失敗の旨を返し、error を 1 行出す", async () => {
@@ -99,5 +84,5 @@ test("status 500 は失敗の旨を返し、error を 1 行出す", async () => 
   assert.deepEqual(editReply.mock.calls[0].arguments[0], {
     content: "停止に失敗した (status 500)。",
   });
-  assert.equal(byLevel("error").length, 1);
+  assert.equal(byLevel("ERROR").length, 1);
 });

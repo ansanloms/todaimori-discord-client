@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { ServerEvent } from "@ansanloms/todaimori-server";
-import { createLogger } from "../logger.ts";
+import { collectingLogger } from "../testing/logs.ts";
 import type { ChannelLookup } from "./post.ts";
 import { createTyping } from "./typing.ts";
 
@@ -10,8 +10,6 @@ const componentStubs = {
   post: async () => "m",
   edit: async () => {},
 };
-
-type Log = Record<string, unknown>;
 
 async function flush() {
   for (let i = 0; i < 20; i++) {
@@ -51,13 +49,7 @@ function setup(
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const sent: string[] = [];
   const resolved: string[] = [];
-  const logs: Log[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      logs.push(JSON.parse(line) as Log);
-    },
-  });
+  const { logger, logs } = collectingLogger();
   const typing = createTyping({
     idPrefix: "discord",
     guildId: "g1",
@@ -160,12 +152,12 @@ test("createTyping: 送信が失敗したら止まり、warn が出る。同じ�
   });
   typing.onEvent(running("discord:100"));
   await flush();
-  assert.equal(logs.filter((l) => l.level === "warn").length, 1);
+  assert.equal(logs().filter((l) => l.severityText === "WARN").length, 1);
   await tick(INTERVAL * 3);
   typing.onEvent(running("discord:100"));
   await flush();
   assert.equal(sent.length, 0);
-  assert.equal(logs.filter((l) => l.level === "warn").length, 1);
+  assert.equal(logs().filter((l) => l.severityText === "WARN").length, 1);
 
   fail = false;
   typing.onEvent(idle("discord:100"));
@@ -183,7 +175,7 @@ for (const [name, waiting] of [
     const { typing, sent, logs, tick } = setup(t, undefined, async () => {
       throw new Error("boom");
     });
-    const warns = () => logs.filter((l) => l.level === "warn").length;
+    const warns = () => logs().filter((l) => l.severityText === "WARN").length;
     typing.onEvent(running("discord:100"));
     await flush();
     assert.equal(warns(), 1);
@@ -203,7 +195,7 @@ test("createTyping: 上限で止まり、info が出る", async (t) => {
   await flush();
   await tick(MAX);
   const count = sent.length;
-  assert.ok(logs.some((l) => l.level === "info"));
+  assert.ok(logs().some((l) => l.severityText === "INFO"));
   await tick(INTERVAL * 5);
   assert.equal(sent.length, count);
   typing.stopAll();

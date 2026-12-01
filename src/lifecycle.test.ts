@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createLifecycle } from "./lifecycle.ts";
-import { createLogger } from "./logger.ts";
+import { collectingLogger } from "./testing/logs.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -33,13 +33,7 @@ function setup(
 ) {
   const calls: string[] = [];
   // 出力された行を記録する。
-  const logs: Record<string, unknown>[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      logs.push(JSON.parse(line) as Record<string, unknown>);
-    },
-  });
+  const { logger, logs } = collectingLogger();
   const loginDeferred = deferred();
   const lifecycle = createLifecycle({
     login: () => {
@@ -263,7 +257,7 @@ test("login が上限より先に決着したら、タイマーは残らず警�
   await flush();
   assert.deepEqual(calls, ["login", "destroy"]);
   assert.equal(
-    logs.some((line) => line.level === "warn"),
+    logs().some((log) => log.severityText === "WARN"),
     false,
   );
 });
@@ -271,13 +265,7 @@ test("login が上限より先に決着したら、タイマーは残らず警�
 test("close と destroy が両方失敗したら、close の例外で reject し、destroy の例外を error ログに残す", async () => {
   const closeError = new Error("close failed");
   const destroyError = new Error("destroy failed");
-  const logs: Record<string, unknown>[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      logs.push(JSON.parse(line) as Record<string, unknown>);
-    },
-  });
+  const { logger, logs } = collectingLogger();
   const lifecycle = createLifecycle({
     login: async () => {},
     subscribe: () => ({
@@ -295,8 +283,8 @@ test("close と destroy が両方失敗したら、close の例外で reject し
     assert.equal(error, closeError);
     return true;
   });
-  const errors = logs.filter((log) => log.level === "error");
+  const errors = logs().filter((log) => log.severityText === "ERROR");
   assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.msg, "終了処理の後続の手順が失敗した。");
+  assert.equal(errors[0]?.body, "終了処理の後続の手順が失敗した。");
   assert.match(JSON.stringify(errors[0]), /destroy failed/);
 });

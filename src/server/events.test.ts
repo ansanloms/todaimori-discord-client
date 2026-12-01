@@ -3,6 +3,7 @@ import { mock, test } from "node:test";
 import type { ServerEvent } from "@ansanloms/todaimori-server";
 import { parseServerEvent, subscribeEvents } from "./events.ts";
 import { createLogger } from "../logger.ts";
+import { collectingLogger } from "../testing/logs.ts";
 
 const encoder = new TextEncoder();
 
@@ -45,13 +46,7 @@ function createHarness(steps: Step[]) {
   const calls: { url: string; signal: AbortSignal | null | undefined }[] = [];
   const opened: number[] = [];
   const events: ServerEvent[] = [];
-  const logs: Record<string, unknown>[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      logs.push(JSON.parse(line) as Record<string, unknown>);
-    },
-  });
+  const { logger, logs } = collectingLogger();
   const fetchFn = (async (
     input: string | URL | Request,
     init?: RequestInit,
@@ -97,7 +92,7 @@ const rejects: Step = async () => {
   throw new TypeError("fetch failed");
 };
 
-const silent = createLogger({ level: "error", write: () => {} });
+const silent = createLogger({ level: "ERROR", write: () => {} });
 
 test("parseServerEvent: 有効なイベントを返す", () => {
   const event = parseServerEvent(
@@ -109,20 +104,14 @@ test("parseServerEvent: 有効なイベントを返す", () => {
 });
 
 test("parseServerEvent: 読めない値は undefined を返し、warn を出す", () => {
-  const lines: Record<string, unknown>[] = [];
-  const logger = createLogger({
-    level: "warn",
-    write: (line) => {
-      lines.push(JSON.parse(line) as Record<string, unknown>);
-    },
-  });
+  const { logger, logs } = collectingLogger("WARN");
   const inputs = ["{", '{"id":"x"}', "null", "1", "[]", '"text"', '{"type":1}'];
   for (const data of inputs) {
     assert.equal(parseServerEvent(data, logger), undefined, data);
   }
 
-  assert.equal(lines.length, inputs.length);
-  assert.ok(lines.every((line) => line.level === "warn"));
+  assert.equal(logs().length, inputs.length);
+  assert.ok(logs().every((log) => log.severityText === "WARN"));
 });
 
 test("parseServerEvent: 未知の種別とプロトタイプ上のキーは undefined を返す", () => {

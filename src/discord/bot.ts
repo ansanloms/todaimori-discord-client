@@ -19,21 +19,28 @@ export function createBot(logger: Logger, options: BotOptions): Client {
   const client = new Client({ intents });
 
   client.once(Events.ClientReady, (readyClient) => {
-    logger.info("ログインした。", { userTag: readyClient.user.tag });
+    logger.info("ログインした。", {
+      "todaimori.discord.user.tag": readyClient.user.tag,
+    });
   });
   client.on(Events.Error, (error) => {
     logger.error("client でエラーが起きた。", { err: error });
   });
   client.on(Events.Warn, (message) => {
-    logger.warn("discord.js が警告を出した。", { detail: message });
+    logger.warn("discord.js が警告を出した。", {
+      "todaimori.warning.message": message,
+    });
   });
   client.on(Events.ShardError, (error, shardId) => {
-    logger.error("shard でエラーが起きた。", { shardId, err: error });
+    logger.error("shard でエラーが起きた。", {
+      "todaimori.discord.shard.id": shardId,
+      err: error,
+    });
   });
   client.on(Events.ShardDisconnect, (closeEvent, shardId) => {
     logger.error("shard が切断された。", {
-      shardId,
-      closeCode: closeEvent.code,
+      "todaimori.discord.shard.id": shardId,
+      "todaimori.discord.gateway.close_code": closeEvent.code,
     });
   });
   client.on(Events.InteractionCreate, (interaction) => {
