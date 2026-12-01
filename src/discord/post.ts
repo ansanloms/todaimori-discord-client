@@ -68,6 +68,62 @@ type Failure = Extract<ServerEvent, { type: "failure" }>;
 
 const FAILURE_TEXT = "応答の生成に失敗した。";
 
+const stringOrUndefined = (value: unknown) =>
+  typeof value === "string" ? value : undefined;
+
+// ログの属性に載せる値。文字列はそのまま。undefined と null は載せない。それ以外は JSON の文字列にする。
+// JSON にできない値 (関数・循環参照等) は String() にし、それも投げたら載せない。長さの上限はロガーが掛ける。
+function loggable(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    try {
+      return String(value);
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+// server のイベントは実行時に型を検査していない。欠けた形でも失敗の記録と通知が落ちないよう、読めるものだけを取り出す。
+// failure は通知に使う値 (型が合うものだけ)。logged はログの属性に載せる値で、型が合わない値も文字列にして残す。
+function readFailureEvent(event: unknown): {
+  conversationId: string | undefined;
+  failure: {
+    detail: string | undefined;
+  };
+  logged: {
+    type: string | undefined;
+    title: string | undefined;
+    status: number | undefined;
+    detail: string | undefined;
+  };
+} {
+  const { conversation, failure } = (event ?? {}) as {
+    conversation?: { id?: unknown } | null;
+    failure?: Record<string, unknown> | null;
+  };
+  const body = typeof failure === "object" && failure !== null ? failure : {};
+  return {
+    conversationId: stringOrUndefined(conversation?.id),
+    failure: {
+      detail: stringOrUndefined(body.detail),
+    },
+    logged: {
+      type: loggable(body.type),
+      title: loggable(body.title),
+      status: typeof body.status === "number" ? body.status : undefined,
+      detail: loggable(body.detail),
+    },
+  };
+}
+
 export function createPoster(options: PosterOptions): Poster {
   const { logger } = options;
   const queue = createSerialQueue();
@@ -216,7 +272,18 @@ export function createPoster(options: PosterOptions): Poster {
   };
 
   const onFailure = (event: Failure) => {
-    const conversationId = event.conversation.id;
+    const { conversationId, failure, logged } = readFailureEvent(event);
+    const failureAttributes = {
+      "todaimori.failure.type": logged.type,
+      "todaimori.failure.title": logged.title,
+      "todaimori.failure.status": logged.status,
+      "todaimori.failure.detail": logged.detail,
+    };
+    // 投稿先を決められないので通知はしない。ログには失敗の中身を残す。
+    if (conversationId === undefined) {
+      logger.error("server が応答の生成の失敗を伝えた。", failureAttributes);
+      return;
+    }
     const route = routeConversation(options.idPrefix, conversationId);
     if (route.kind === "foreign") {
       logger.debug("対象外の会話の失敗を捨てた。", {
@@ -227,10 +294,7 @@ export function createPoster(options: PosterOptions): Poster {
     // 投稿先を決められなくても、ログには残す。
     logger.error("server が応答の生成の失敗を伝えた。", {
       "todaimori.conversation.id": conversationId,
-      "todaimori.failure.type": event.failure.type,
-      "todaimori.failure.title": event.failure.title,
-      "todaimori.failure.status": event.failure.status,
-      "todaimori.failure.detail": event.failure.detail,
+      ...failureAttributes,
     });
     if (route.kind === "invalid" || route.kind === "scheduler") {
       return;
@@ -238,7 +302,7 @@ export function createPoster(options: PosterOptions): Poster {
     enqueue(conversationId, route.channelId, [
       formatFailure({
         heading: FAILURE_TEXT,
-        cause: event.failure.detail,
+        cause: failure.detail,
       }),
     ]);
   };
