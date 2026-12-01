@@ -1,0 +1,670 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ServerEvent } from "@ansanloms/todaimori-server";
+import { createSchedulerBridge } from "./scheduler.ts";
+import { createSender } from "./send.ts";
+import type { PlaceLookup } from "../discord/place.ts";
+import { createApi } from "../server/api.ts";
+import type { SchedulerDefinition, Settings } from "../settings/load.ts";
+import { collectingLogger } from "../testing/logs.ts";
+
+type Call = { method: string; path: string; body: unknown };
+type Method = "PUT" | "POST" | "DELETE";
+
+const conversations: Settings["conversations"] = {
+  general: {
+    path: "/general.md",
+    model: "conv-model",
+    effort: "conv-effort",
+    trigger: "all",
+    body: "会話の指示",
+  },
+  channels: new Map(),
+  threads: new Map([
+    [
+      "chan-parent",
+      {
+        path: "/t.md",
+        model: "thread-model",
+        trigger: "mention" as const,
+        body: "",
+      },
+    ],
+  ]),
+};
+
+const definition = (
+  values: Partial<SchedulerDefinition> & { name: string },
+): SchedulerDefinition => ({
+  path: `/schedulers/${values.name}.md`,
+  schedule: "0 9 * * *",
+  once: false,
+  body: "入力",
+  ...values,
+});
+
+const schedulers = (
+  definitions: SchedulerDefinition[],
+  general: Settings["schedulers"]["general"] = {
+    path: "/schedulers/general.md",
+    model: "sched-model",
+    effort: "sched-effort",
+    body: "定期実行の指示",
+  },
+): Settings["schedulers"] => ({
+  general,
+  definitions: new Map(definitions.map((d) => [d.name, d])),
+});
+
+const triggered = (
+  id: string,
+  trigger: "manual" | "schedule" = "schedule",
+  input = "朝の入力",
+  once = false,
+) =>
+  ({
+    type: "scheduler.triggered",
+    scheduler: { id, input, schedule: "0 9 * * *", once },
+    trigger,
+  }) as unknown as ServerEvent;
+
+const idle = (id: string) =>
+  ({
+    type: "conversation.idle",
+    conversation: { id, config: { model: "m", effort: "e" } },
+  }) as unknown as ServerEvent;
+
+const wait = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+type Reply = () => Response;
+
+function setup(
+  options: {
+    defs?: SchedulerDefinition[];
+    replies?: Partial<Record<Method, Reply[]>>;
+    // この method の要求は、release を呼ぶまで応答を止める。
+    hold?: Method[];
+    busy?: (id: string) => boolean;
+    lookup?: (channelId: string) => Promise<PlaceLookup>;
+    removeFile?: (path: string) => Promise<void>;
+    general?: Settings["schedulers"]["general"];
+  } = {},
+) {
+  const calls: Call[] = [];
+  const removed: string[] = [];
+  const { logger, logs } = collectingLogger("DEBUG");
+  // 応答を止めている要求。release が先頭から解く。
+  const gates: Record<Method, Array<() => void>> = {
+    PUT: [],
+    POST: [],
+    DELETE: [],
+  };
+  const arrivals: Record<Method, Array<() => void>> = {
+    PUT: [],
+    POST: [],
+    DELETE: [],
+  };
+  let inflight = 0;
+
+  const fetchFn = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    inflight += 1;
+    try {
+      const request = new Request(input, init);
+      const method = request.method as Method;
+      const text = await request.text();
+      calls.push({
+        method,
+        path: new URL(request.url).pathname,
+        body: text === "" ? undefined : JSON.parse(text),
+      });
+      if (options.hold?.includes(method)) {
+        await new Promise<void>((resolve) => {
+          gates[method].push(resolve);
+          for (const notify of arrivals[method].splice(0)) {
+            notify();
+          }
+        });
+      }
+      const reply = options.replies?.[method]?.shift();
+      if (reply) {
+        return reply();
+      }
+      return new Response(null, {
+        status: method === "PUT" ? 201 : method === "POST" ? 202 : 204,
+      });
+    } finally {
+      inflight -= 1;
+    }
+  }) as typeof fetch;
+  const api = createApi("http://server.test", { fetch: fetchFn });
+  const sender = createSender({ api, logger });
+  const bridge = createSchedulerBridge({
+    api,
+    idPrefix: "d",
+    guildId: "guild-1",
+    schedulers: () =>
+      options.general === undefined
+        ? schedulers(options.defs ?? [])
+        : schedulers(options.defs ?? [], options.general),
+    conversations: () => conversations,
+    isBusy: options.busy ?? (() => false),
+    sender,
+    lookupPlace:
+      options.lookup ??
+      (async () => ({
+        kind: "ok",
+        guildId: "guild-1",
+        place: { kind: "channel", channelId: "chan-1" },
+      })),
+    removeFile:
+      options.removeFile ??
+      (async (path) => {
+        removed.push(path);
+      }),
+    logger,
+  });
+  // 止めた要求が来るまで待つ。
+  const arrived = async (method: Method): Promise<void> => {
+    if (gates[method].length > 0) {
+      return;
+    }
+    await new Promise<void>((resolve) => arrivals[method].push(resolve));
+  };
+  // 止めた要求のうち、いちばん古いものを解く。
+  const release = (method: Method): void => {
+    gates[method].shift()?.();
+  };
+  // 飛んでいる要求が無くなり、処理が落ち着くまで待つ。
+  const settled = async (): Promise<void> => {
+    for (let quiet = 0; quiet < 3;) {
+      await new Promise((resolve) => setImmediate(resolve));
+      quiet = inflight === 0 ? quiet + 1 : 0;
+    }
+  };
+  return { calls, bridge, logs, removed, arrived, release, settled };
+}
+
+const status =
+  (code: number): Reply =>
+  () =>
+    new Response(null, { status: code });
+
+const summary = (calls: Call[]) =>
+  calls.map((call) => `${call.method} ${call.path}`);
+
+test("ほかの接頭辞の発火は無視する", async () => {
+  const { calls, bridge } = setup({ defs: [definition({ name: "a" })] });
+
+  bridge.onEvent(triggered("x:a"));
+  await wait();
+
+  assert.equal(calls.length, 0);
+});
+
+test("定義に無い名前は無視して warn を出す", async () => {
+  const { calls, bridge, logs } = setup();
+
+  bridge.onEvent(triggered("d:missing"));
+  await wait();
+
+  assert.equal(calls.length, 0);
+  assert.ok(logs().some((log) => log.severityText === "WARN"));
+});
+
+test("一時的な会話は DELETE、PUT、POST の順で送る", async () => {
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "morning", model: "own-model" })],
+  });
+
+  bridge.onEvent(triggered("d:morning"));
+  await wait();
+
+  assert.deepEqual(summary(calls), [
+    "DELETE /conversations/d:sched:morning",
+    "PUT /conversations/d:sched:morning",
+    "POST /conversations/d:sched:morning/inputs",
+  ]);
+  assert.deepEqual(calls[1]?.body, {
+    config: {
+      model: "own-model",
+      effort: "sched-effort",
+      systemPrompt: "定期実行の指示",
+    },
+  });
+  assert.deepEqual(calls[2]?.body, { text: "朝の入力" });
+});
+
+test("trigger が manual でも同じ流れで送る", async () => {
+  const { calls, bridge } = setup({ defs: [definition({ name: "a" })] });
+
+  bridge.onEvent(triggered("d:a", "manual"));
+  await wait();
+
+  assert.equal(calls.length, 3);
+});
+
+test("DELETE が 404 でも続行する", async () => {
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "a" })],
+    replies: { DELETE: [status(404)] },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(
+    summary(calls).map((c) => c.split(" ")[0]),
+    ["DELETE", "PUT", "POST"],
+  );
+});
+
+test("DELETE が 500 なら PUT せず、次の発火は飛ばさない", async () => {
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "a" })],
+    replies: { DELETE: [status(500)] },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  assert.deepEqual(summary(calls), ["DELETE /conversations/d:sched:a"]);
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  assert.equal(calls.length, 4);
+});
+
+test("conversation.idle の前に来た 2 件目は飛ばす", async () => {
+  const { calls, bridge, logs } = setup({
+    defs: [definition({ name: "a" })],
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(calls.length, 3);
+  assert.ok(logs().some((log) => log.severityText === "WARN"));
+});
+
+test("isBusy が true なら 1 件目でも飛ばす", async () => {
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "a" })],
+    busy: () => true,
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(calls.length, 0);
+});
+
+test("conversation.idle で DELETE し、その後の発火は飛ばさない", async () => {
+  const { calls, bridge } = setup({ defs: [definition({ name: "a" })] });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  bridge.onEvent(idle("d:sched:a"));
+  await wait();
+  assert.equal(summary(calls).at(-1), "DELETE /conversations/d:sched:a");
+  assert.equal(calls.length, 4);
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  assert.equal(calls.length, 7);
+});
+
+test("ほかの接頭辞や sched でない会話の idle では DELETE しない", async () => {
+  const { calls, bridge } = setup();
+
+  bridge.onEvent(idle("x:sched:a"));
+  bridge.onEvent(idle("d:123"));
+  await wait();
+
+  assert.equal(calls.length, 0);
+});
+
+test("onOpen の後は idle を受けていなくても飛ばさない", async () => {
+  const { calls, bridge } = setup({ defs: [definition({ name: "a" })] });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  bridge.onOpen();
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(calls.length, 6);
+});
+
+test("POST が失敗したら次の発火は飛ばさない", async () => {
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "a" })],
+    replies: { POST: [status(500)] },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  // 1 回目は失敗して後始末の DELETE が足される。2 回目は成功する。
+  assert.deepEqual(summary(calls), [
+    "DELETE /conversations/d:sched:a",
+    "PUT /conversations/d:sched:a",
+    "POST /conversations/d:sched:a/inputs",
+    "DELETE /conversations/d:sched:a",
+    "DELETE /conversations/d:sched:a",
+    "PUT /conversations/d:sched:a",
+    "POST /conversations/d:sched:a/inputs",
+  ]);
+});
+
+test("POST が返る前に onOpen が来ても、次の発火は飛ばす", async () => {
+  const { calls, bridge, logs, arrived, release, settled } = setup({
+    defs: [definition({ name: "a" })],
+    hold: ["POST"],
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await arrived("POST");
+  bridge.onOpen();
+  bridge.onEvent(triggered("d:a"));
+  release("POST");
+  await settled();
+
+  assert.deepEqual(summary(calls), [
+    "DELETE /conversations/d:sched:a",
+    "PUT /conversations/d:sched:a",
+    "POST /conversations/d:sched:a/inputs",
+  ]);
+  assert.ok(logs().some((log) => log.severityText === "WARN"));
+});
+
+test("POST が返る前に onOpen が来た実行も、受理の後の idle で DELETE し、その後の発火は飛ばさない", async () => {
+  const { calls, bridge, arrived, release, settled } = setup({
+    defs: [definition({ name: "a" })],
+    hold: ["POST"],
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await arrived("POST");
+  bridge.onOpen();
+  release("POST");
+  await settled();
+  bridge.onEvent(idle("d:sched:a"));
+  await settled();
+  assert.equal(calls.length, 4);
+  assert.equal(summary(calls).at(-1), "DELETE /conversations/d:sched:a");
+
+  bridge.onEvent(triggered("d:a"));
+  await arrived("POST");
+  release("POST");
+  await settled();
+  assert.equal(calls.length, 7);
+});
+
+test("idle が POST の完了より先に届いたら、印を作り直さず、次の発火は飛ばさない", async () => {
+  const { calls, bridge, arrived, release, settled } = setup({
+    defs: [definition({ name: "a" })],
+    hold: ["POST"],
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await arrived("POST");
+  bridge.onEvent(idle("d:sched:a"));
+  release("POST");
+  await settled();
+  assert.equal(calls.length, 4);
+
+  bridge.onEvent(triggered("d:a"));
+  await arrived("POST");
+  release("POST");
+  await settled();
+  assert.equal(calls.length, 7);
+});
+
+test("POST が失敗したら会話を DELETE する", async () => {
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "a" })],
+    replies: { POST: [status(500)] },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(summary(calls), [
+    "DELETE /conversations/d:sched:a",
+    "PUT /conversations/d:sched:a",
+    "POST /conversations/d:sched:a/inputs",
+    "DELETE /conversations/d:sched:a",
+  ]);
+});
+
+test("PUT が失敗しても会話を DELETE する", async () => {
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "a" })],
+    replies: { PUT: [status(500)] },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(summary(calls), [
+    "DELETE /conversations/d:sched:a",
+    "PUT /conversations/d:sched:a",
+    "DELETE /conversations/d:sched:a",
+  ]);
+});
+
+test("失敗の後の DELETE が 500 でも、次の発火は飛ばさない", async () => {
+  const { calls, bridge, logs } = setup({
+    defs: [definition({ name: "a" })],
+    replies: {
+      POST: [status(500)],
+      DELETE: [status(204), status(500)],
+    },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  assert.equal(calls.length, 4);
+  assert.ok(logs().some((log) => log.severityText === "ERROR"));
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  assert.equal(calls.length, 7);
+});
+
+test("既存の会話へは thread の親で設定を解決し、DELETE せずに送る", async () => {
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "a", conversation: "thread-1" })],
+    lookup: async () => ({
+      kind: "ok",
+      guildId: "guild-1",
+      place: { kind: "thread", threadId: "thread-1", parentId: "chan-parent" },
+    }),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(summary(calls), [
+    "PUT /conversations/d:thread-1",
+    "POST /conversations/d:thread-1/inputs",
+  ]);
+  assert.deepEqual(calls[0]?.body, {
+    config: {
+      model: "thread-model",
+      effort: "conv-effort",
+      systemPrompt: "会話の指示",
+    },
+  });
+  assert.deepEqual(calls[1]?.body, { text: "朝の入力" });
+});
+
+test("既存の会話への注入は missing なら送らず error を出す", async () => {
+  const { calls, bridge, logs } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    lookup: async () => ({ kind: "missing" }),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(calls.length, 0);
+  assert.ok(logs().some((log) => log.severityText === "ERROR"));
+});
+
+test("既存の会話への注入は別ギルドなら送らず error を出す", async () => {
+  const { calls, bridge, logs } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    lookup: async () => ({
+      kind: "ok",
+      guildId: "guild-2",
+      place: { kind: "channel", channelId: "chan-1" },
+    }),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(calls.length, 0);
+  assert.ok(logs().some((log) => log.severityText === "ERROR"));
+});
+
+test("既存の会話への注入は lookup が例外なら送らず、名前と会話 ID を載せた error を出す", async () => {
+  const { calls, bridge, logs } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    lookup: async () => {
+      throw new Error("fetch failed");
+    },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(calls.length, 0);
+  const errors = logs().filter((log) => log.severityText === "ERROR");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0]?.attributes["todaimori.scheduler.id"], "d:a");
+  assert.equal(errors[0]?.attributes["todaimori.conversation.id"], "d:chan-1");
+  assert.equal(
+    errors[0]?.attributes["todaimori.scheduler.trigger"],
+    "schedule",
+  );
+});
+
+test("既存の会話への注入は送信できない channel なら送らず、名前と会話 ID を載せた error を出す", async () => {
+  const { calls, bridge, logs } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    lookup: async () => ({ kind: "unsendable" }),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(calls.length, 0);
+  const errors = logs().filter((log) => log.severityText === "ERROR");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0]?.attributes["todaimori.scheduler.id"], "d:a");
+  assert.equal(errors[0]?.attributes["todaimori.conversation.id"], "d:chan-1");
+});
+
+test("once は schedule の発火で定義のファイルを消す", async () => {
+  const { bridge, removed } = setup({
+    defs: [definition({ name: "a", once: true })],
+  });
+
+  bridge.onEvent(triggered("d:a", "schedule", "朝の入力", true));
+  await wait();
+
+  assert.deepEqual(removed, ["/schedulers/a.md"]);
+});
+
+test("once はイベントだけ true なら消さず、双方の値を載せた warn を出す", async () => {
+  const { bridge, removed, logs } = setup({
+    defs: [definition({ name: "a", once: false })],
+  });
+
+  bridge.onEvent(triggered("d:a", "schedule", "朝の入力", true));
+  await wait();
+
+  assert.deepEqual(removed, []);
+  const warns = logs().filter((log) => log.severityText === "WARN");
+  assert.equal(warns.length, 1);
+  assert.equal(warns[0]?.attributes["todaimori.scheduler.id"], "d:a");
+  assert.equal(warns[0]?.attributes["todaimori.scheduler.once"], "true");
+  assert.equal(warns[0]?.attributes["todaimori.scheduler.local_once"], "false");
+});
+
+test("once は手元だけ true なら消さず、双方の値を載せた warn を出す", async () => {
+  const { bridge, removed, logs } = setup({
+    defs: [definition({ name: "a", once: true })],
+  });
+
+  bridge.onEvent(triggered("d:a", "schedule", "朝の入力", false));
+  await wait();
+
+  assert.deepEqual(removed, []);
+  const warns = logs().filter((log) => log.severityText === "WARN");
+  assert.equal(warns.length, 1);
+  assert.equal(warns[0]?.attributes["todaimori.scheduler.id"], "d:a");
+  assert.equal(warns[0]?.attributes["todaimori.scheduler.once"], "false");
+  assert.equal(warns[0]?.attributes["todaimori.scheduler.local_once"], "true");
+});
+
+test("once は manual の発火では消さない", async () => {
+  const { bridge, removed } = setup({
+    defs: [definition({ name: "a", once: true })],
+  });
+
+  bridge.onEvent(triggered("d:a", "manual", "朝の入力", true));
+  await wait();
+
+  assert.deepEqual(removed, []);
+});
+
+test("once は飛ばした発火でも消す", async () => {
+  const { calls, bridge, removed } = setup({
+    defs: [definition({ name: "a", once: true })],
+    busy: () => true,
+  });
+
+  bridge.onEvent(triggered("d:a", "schedule", "朝の入力", true));
+  await wait();
+
+  assert.equal(calls.length, 0);
+  assert.deepEqual(removed, ["/schedulers/a.md"]);
+});
+
+test("once のファイルを消せなくても入力は送る", async () => {
+  const { calls, bridge, logs } = setup({
+    defs: [definition({ name: "a", once: true })],
+    removeFile: async () => {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    },
+  });
+
+  bridge.onEvent(triggered("d:a", "schedule", "朝の入力", true));
+  await wait();
+
+  assert.equal(calls.length, 3);
+  assert.ok(logs().some((log) => log.severityText === "ERROR"));
+});
+
+test("once のファイルが既に無ければ error を出さない", async () => {
+  const { bridge, logs } = setup({
+    defs: [definition({ name: "a", once: true })],
+    removeFile: async () => {
+      throw Object.assign(new Error("gone"), { code: "ENOENT" });
+    },
+  });
+
+  bridge.onEvent(triggered("d:a", "schedule", "朝の入力", true));
+  await wait();
+
+  assert.ok(!logs().some((log) => log.severityText === "ERROR"));
+});

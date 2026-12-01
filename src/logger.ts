@@ -95,6 +95,11 @@ export type LogAttributes = {
   "todaimori.settings.thread_count"?: number;
   "todaimori.settings.scheduler_count"?: number;
   "todaimori.scheduler.id"?: string;
+  "todaimori.scheduler.trigger"?: string;
+  // 真偽は "true" か "false" の文字列で渡す。
+  "todaimori.scheduler.once"?: string;
+  "todaimori.scheduler.local_once"?: string;
+  "file.path"?: string;
   "todaimori.scheduler.sync.registered_count"?: number;
   "todaimori.scheduler.sync.removed_count"?: number;
   "todaimori.scheduler.sync.error_count"?: number;
