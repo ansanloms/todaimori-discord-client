@@ -1,5 +1,6 @@
 import path from "node:path";
 import { LOG_LEVELS, type LogLevel } from "./logger.ts";
+import { DISCORD_ID_PATTERN } from "./settings/discordId.ts";
 
 export type Config = {
   discordToken: string;
@@ -20,7 +21,6 @@ const ID_PREFIX_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 // 会話 ID は "<prefix>:<ID>" で、server の上限は 128 文字である。
 // Discord の ID は 64 bit の整数で、10 進で最大 20 桁になる。128 - 1 (":") - 20 = 107。
 const MAX_ID_PREFIX_LENGTH = 107;
-const DISCORD_ID_PATTERN = /^\d+$/;
 
 function isLogLevel(value: string): value is LogLevel {
   return (LOG_LEVELS as readonly string[]).includes(value);

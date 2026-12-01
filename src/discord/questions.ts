@@ -37,7 +37,7 @@ import {
   textModal,
 } from "./questionView.ts";
 import type { QuestionOutcome } from "./questionView.ts";
-import { routeConversation } from "./route.ts";
+import { channelIdOrSkip } from "./route.ts";
 
 export type QuestionsOptions = {
   idPrefix: string;
@@ -71,18 +71,11 @@ export function createQuestions(options: QuestionsOptions): Questions {
 
   const onRequested = (question: Question, duplicate: boolean) => {
     const conversationId = question.conversation.id;
-    const route = routeConversation(idPrefix, conversationId);
-    if (route.kind === "foreign" || route.kind === "scheduler") {
-      logger.debug("対象外の会話の質問を捨てた。", {
-        "todaimori.conversation.id": conversationId,
-        "todaimori.conversation.route": route.kind,
-      });
-      return;
-    }
-    if (route.kind === "invalid") {
-      logger.warn("会話 ID から質問の投稿先を決められない。", {
-        "todaimori.conversation.id": conversationId,
-      });
+    const channelId = channelIdOrSkip(logger, idPrefix, conversationId, {
+      dropped: "対象外の会話の質問を捨てた。",
+      invalid: "会話 ID から質問の投稿先を決められない。",
+    });
+    if (channelId === undefined) {
       return;
     }
     if (duplicate) {
@@ -103,10 +96,10 @@ export function createQuestions(options: QuestionsOptions): Questions {
       question,
       draft,
       conversationId,
-      channelId: route.channelId,
+      channelId,
     });
     poster
-      .run(conversationId, route.channelId, async (channel) => {
+      .run(conversationId, channelId, async (channel) => {
         const messageId = await channel.post({
           content: questionContent(question, draft),
           components: questionComponents(key, question, draft),

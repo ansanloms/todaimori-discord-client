@@ -26,7 +26,7 @@ import {
 } from "./pendingPost.ts";
 import type { InvalidOutcome } from "./pendingPost.ts";
 import type { Poster } from "./post.ts";
-import { routeConversation } from "./route.ts";
+import { channelIdOrSkip } from "./route.ts";
 
 export type ApprovalsOptions = {
   idPrefix: string;
@@ -63,18 +63,11 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
     duplicate: boolean,
   ) => {
     const conversationId = approval.conversation.id;
-    const route = routeConversation(idPrefix, conversationId);
-    if (route.kind === "foreign" || route.kind === "scheduler") {
-      logger.debug("対象外の会話の承認を捨てた。", {
-        "todaimori.conversation.id": conversationId,
-        "todaimori.conversation.route": route.kind,
-      });
-      return;
-    }
-    if (route.kind === "invalid") {
-      logger.warn("会話 ID から承認の投稿先を決められない。", {
-        "todaimori.conversation.id": conversationId,
-      });
+    const channelId = channelIdOrSkip(logger, idPrefix, conversationId, {
+      dropped: "対象外の会話の承認を捨てた。",
+      invalid: "会話 ID から承認の投稿先を決められない。",
+    });
+    if (channelId === undefined) {
       return;
     }
     if (duplicate) {
@@ -95,10 +88,10 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
       kind: "approval",
       approval,
       conversationId,
-      channelId: route.channelId,
+      channelId,
     });
     poster
-      .run(conversationId, route.channelId, async (channel) => {
+      .run(conversationId, channelId, async (channel) => {
         const messageId = await channel.post({
           content: approvalContent(approval),
           components: approvalComponents(key, approval),

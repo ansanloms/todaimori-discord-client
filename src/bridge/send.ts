@@ -1,5 +1,7 @@
 import type { Logger, LogAttributes } from "../logger.ts";
 import type { Api } from "../server/api.ts";
+import { DEFAULT_REQUEST_TIMEOUT_MS } from "../server/http.ts";
+import type { ResolvedConversation } from "../settings/resolve.ts";
 import type { PreparedFile } from "./files.ts";
 
 export type ConversationConfig = {
@@ -7,6 +9,20 @@ export type ConversationConfig = {
   effort: string;
   systemPrompt?: string;
 };
+
+// PUT の config を作る。trigger は server に送らない。systemPrompt が無ければキーごと省く。
+export function conversationConfig(
+  resolved: Pick<ResolvedConversation, "model" | "effort" | "systemPrompt">,
+): ConversationConfig {
+  const config: ConversationConfig = {
+    model: resolved.model,
+    effort: resolved.effort,
+  };
+  if (resolved.systemPrompt !== undefined) {
+    config.systemPrompt = resolved.systemPrompt;
+  }
+  return config;
+}
 
 export type SendRequest = {
   id: string; // 会話 ID
@@ -38,9 +54,6 @@ export type SenderOptions = {
   // server への要求 1 回ごとの打ち切り時間 (ミリ秒)。
   requestTimeoutMs?: number;
 };
-
-// server が応答しないとき、直列キューが undici の既定 (300 秒) まで止まらないようにする打ち切り時間。
-const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 // 失敗した応答から server の detail を取り出す。本文が JSON でなくても落ちない。
 export async function readDetail(response: {

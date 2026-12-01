@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createInputBridge } from "./input.ts";
+import { createSender } from "./send.ts";
 import type { IncomingMessage } from "../discord/messages.ts";
 import { createApi } from "../server/api.ts";
 import type { Settings } from "../settings/load.ts";
@@ -68,6 +69,7 @@ function setup(
       : new Response(null, { status });
   }) as typeof fetch;
   const api = createApi("http://server.test", { fetch: fetchFn });
+  const sender = createSender({ api, logger, requestTimeoutMs });
   const bridge = createInputBridge({
     api,
     idPrefix: "d",
@@ -75,6 +77,7 @@ function setup(
     logger,
     requestTimeoutMs,
     fetch: attachmentFetch,
+    sender,
   });
   const setConversations = (next: Settings["conversations"]) => {
     current = next;

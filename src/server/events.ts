@@ -59,33 +59,25 @@ export function parseServerEvent(
   return value as ServerEvent;
 }
 
-// handler が Promise を返しても完了は待たない。待つと、Discord が遅いときに受信が詰まり、
-// 無通信の判定にも響く。イベントの順序の保証は handler 側に残る。
-// reject は捕まえてロガーに出す (捕まえないと unhandledRejection でプロセスが落ちる)。
-// そのため close() も handler の処理の完了を待たない。終了時に待ちたい処理は、呼び出し側で管理する。
+// handler は同期で呼び、完了を待たない。待つと、Discord が遅いときに受信が詰まり、
+// 無通信の判定にも響く。同期 throw は捕まえてロガーに出す。
+// 非同期の処理は handler 側で完結させる (reject を残すと unhandledRejection でプロセスが落ちる)。
+// close() も handler の処理の完了を待たない。終了時に待ちたい処理は、呼び出し側で管理する。
 export type EventsHandler = {
-  onOpen?(): void | Promise<void>;
+  onOpen?(): void;
   // 接続が終わるたびに呼ぶ。切断・エラー・無通信・status 異常のいずれでも呼び、
   // onOpen に至らなかった接続でも呼ぶ。close() で止めた場合は呼ばない。
-  onClose?(): void | Promise<void>;
-  onEvent(event: ServerEvent): void | Promise<void>;
+  onClose?(): void;
+  onEvent(event: ServerEvent): void;
 };
 
 function invokeHandler(
   logger: Logger,
   handler: string,
-  call: () => void | Promise<void>,
+  call: () => void,
 ): void {
   try {
-    const result = call();
-    if (result !== undefined && typeof result.then === "function") {
-      result.then(undefined, (error: unknown) => {
-        logger.error("イベントの handler が reject した。", {
-          "todaimori.event.handler": handler,
-          err: error,
-        });
-      });
-    }
+    call();
   } catch (error) {
     logger.error("イベントの handler が例外を投げた。", {
       "todaimori.event.handler": handler,
@@ -276,11 +268,7 @@ export function subscribeEvents(
     }
   };
 
-  const loop = run().catch((error: unknown) => {
-    logger.error("イベントの購読ループが想定外の例外で止まった。", {
-      err: error,
-    });
-  });
+  const loop = run();
 
   return {
     close() {
