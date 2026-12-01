@@ -136,6 +136,79 @@ export function createRewriter<Result>(
   };
 }
 
+// 期限を過ぎても終了のイベントが届かない投稿を、期限切れとみなすまでの猶予。
+// server の SEEN_GRACE_MS と同じ値にする。server と client の時計のずれと、期限の直後に届くイベントを見込むため。
+// src/discord/ は src/server/ を値では import できないので、ここに置く。
+export const ORPHAN_GRACE_MS = 60_000;
+
+export type OrphanSettlers = {
+  // 期限 + ORPHAN_GRACE_MS を過ぎた項目を「結果を受け取れなかった」で閉じる。期限が日時として読めない項目は触らない。
+  // 一度閉じに出した項目は、対応表から消えるまで出し直さない。
+  expire(now: number): void;
+  // 全項目を「停止」で閉じる。
+  stop(): void;
+};
+
+// 答えを待たなくなった投稿を閉じる口。書き換えは rewriter の経路 (会話ごとの待ち行列) に乗る。
+export function createOrphanSettlers<
+  K extends PendingEntry["kind"],
+  Result,
+>(options: {
+  table: PendingTable;
+  rewriter: Pick<Rewriter<Result>, "settle">;
+  kind: K;
+  expiresAt(entry: Extract<PendingEntry, { kind: K }>): string;
+  // 閉じるときに、ログへ載せる識別の値。
+  logFields(entry: Extract<PendingEntry, { kind: K }>): LogAttributes;
+  // 「承認」「質問」。ログの文に入れる。
+  label: string;
+  logger: Logger;
+  lost: Result;
+  stopped: Result;
+}): OrphanSettlers {
+  const { table, rewriter, kind, expiresAt, logger, label } = options;
+  // expire が settle に出した鍵。書き換えが終わらない項目を、見回りのたびに積み直さないため。
+  const submitted = new Set<string>();
+  const entries = () =>
+    table
+      .list()
+      .filter(
+        (entry): entry is Extract<PendingEntry, { kind: K }> =>
+          entry.kind === kind,
+      );
+  return {
+    expire(now) {
+      // 対応表に無くなった鍵は捨てる。Set を増やし続けない。
+      const live = new Set(table.list().map((entry) => entry.key));
+      for (const key of submitted) {
+        if (!live.has(key)) {
+          submitted.delete(key);
+        }
+      }
+      for (const entry of entries()) {
+        if (submitted.has(entry.key)) {
+          continue;
+        }
+        const deadline = Date.parse(expiresAt(entry));
+        if (!Number.isNaN(deadline) && deadline + ORPHAN_GRACE_MS < now) {
+          submitted.add(entry.key);
+          // 判定は client の時計による。client の時計が進んでいると、server がまだ待っている投稿も閉じる。
+          logger.warn(
+            `期限 + 猶予を過ぎても終了のイベントが届かない${label}の投稿を閉じる。`,
+            options.logFields(entry),
+          );
+          rewriter.settle(entry.key, options.lost);
+        }
+      }
+    },
+    stop() {
+      for (const entry of entries()) {
+        rewriter.settle(entry.key, options.stopped);
+      }
+    },
+  };
+}
+
 // 鍵が対応表に無い、または別の投稿の鍵。部品を外して無効にし、新しい投稿が別にありうることを伝える。
 export async function handleStale(
   interaction: ComponentInteraction,

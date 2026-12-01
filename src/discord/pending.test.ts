@@ -135,3 +135,28 @@ test("setDraft は質問の入力中の答えを置き換える", () => {
   table.setDraft(key, []);
   assert.equal(table.get(key), undefined);
 });
+
+test("list は全項目を返し、削除した項目は含まない", () => {
+  const table = createPendingTable();
+  assert.deepEqual(table.list(), []);
+  const a = table.add(base("a1"));
+  const q = table.add({
+    kind: "question",
+    question: question("q1"),
+    draft: [],
+    conversationId: "discord:100",
+    channelId: "100",
+  });
+  assert.deepEqual(
+    table
+      .list()
+      .map((entry) => entry.key)
+      .sort(),
+    [a, q].sort(),
+  );
+  table.delete(a);
+  assert.deepEqual(
+    table.list().map((entry) => entry.key),
+    [q],
+  );
+});

@@ -251,6 +251,14 @@ test("approvalResultContent: outcome ごとの表示", () => {
     approvalResultContent(a, { kind: "invalid" }),
     `${head}\nこの投稿は無効になった。`,
   );
+  assert.equal(
+    approvalResultContent(a, { kind: "stopped" }),
+    `${head}\nclient を止めた。待ちが残っていれば、起動し直したときに新しい投稿が出る。`,
+  );
+  assert.equal(
+    approvalResultContent(a, { kind: "lost" }),
+    `${head}\n期限を過ぎた。結果は受け取れなかった。`,
+  );
 });
 
 test("approvalResultContent: 長い理由は 2000 以下に切る", () => {

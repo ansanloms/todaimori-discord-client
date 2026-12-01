@@ -33,6 +33,9 @@ import type { Settings } from "./settings/load.ts";
 import { usesTriggerAll } from "./settings/resolve.ts";
 import { conversationStatus } from "./status.ts";
 
+// 期限を過ぎた承認・質問の投稿を見回る間隔。
+const ORPHAN_SWEEP_MS = 30_000;
+
 async function run(config: Config) {
   const logger = createLogger({ level: config.logLevel });
 
@@ -237,6 +240,13 @@ async function run(config: Config) {
     answers: answerApi,
     logger,
   });
+  // 期限を過ぎても終了のイベントが届かない投稿を閉じる見回り。server の再起動と、SSE の切断中の解決がこれに当たる。
+  const orphanTimer = setInterval(() => {
+    const now = Date.now();
+    approvals.expire(now);
+    questions.expire(now);
+  }, ORPHAN_SWEEP_MS);
+  orphanTimer.unref();
   const state = createEventState();
   const schedulerBridge = createSchedulerBridge({
     api,
@@ -314,7 +324,11 @@ async function run(config: Config) {
         },
       }),
     drain: () => {
+      clearInterval(orphanTimer);
       typing.stopAll();
+      // poster.drain() は待ち行列を閉じるので、待ちの投稿の書き換えは閉じる前に積む。
+      approvals.stop();
+      questions.stop();
       return poster.drain();
     },
     destroy: () => client.destroy(),

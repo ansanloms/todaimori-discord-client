@@ -13,6 +13,7 @@ import { interactionTypeName } from "./interactions.ts";
 import type { PendingEntry, PendingTable } from "./pending.ts";
 import {
   RETRY_NOTICE,
+  createOrphanSettlers,
   createRewriter,
   ephemeral,
   reportAnswer,
@@ -52,6 +53,10 @@ export type Questions = {
   onEvent(event: ServerEvent, state: { duplicate: boolean }): void;
   // select・ボタン・modal の submit を扱う。応答の失敗は呼び出し側 (入口) が受ける。
   handle(interaction: Interaction): Promise<void>;
+  // 期限 + 猶予を過ぎても終了のイベントが届かない投稿を「期限を過ぎた。結果は受け取れなかった。」に書き換える。
+  expire(now: number): void;
+  // 待ちの投稿をすべて「client を止めた」旨に書き換える。poster を閉じる前に呼ぶ。
+  stop(): void;
 };
 
 type QuestionEntry = Extract<PendingEntry, { kind: "question" }>;
@@ -360,5 +365,21 @@ export function createQuestions(options: QuestionsOptions): Questions {
     }
   };
 
-  return { onEvent, handle };
+  const { expire, stop } = createOrphanSettlers({
+    table,
+    rewriter,
+    kind: "question",
+    expiresAt: (entry) => entry.question.expiresAt,
+    logFields: (entry) => ({
+      "todaimori.conversation.id": entry.conversationId,
+      "todaimori.question.id": entry.question.id,
+      "todaimori.question.expires_at": entry.question.expiresAt,
+    }),
+    label: "質問",
+    logger,
+    lost: { kind: "lost" },
+    stopped: { kind: "stopped" },
+  });
+
+  return { onEvent, handle, expire, stop };
 }
