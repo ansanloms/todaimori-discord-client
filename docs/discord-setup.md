@@ -42,9 +42,15 @@ bot に要る権限は次の 3 つである。
 - アーカイブされたスレッドの中の投稿は編集できない。
 - 非公開スレッドの発言は、bot がスレッドのメンバーであるか、`MANAGE_THREADS` を持つ場合にだけ届く。
 
-この記述から、アーカイブされたスレッドでは承認と質問の投稿の書き換えが失敗するはずである。実機では確かめていない。
+この記述のとおり、アーカイブされたスレッドでは承認と質問の投稿の書き換えが失敗する。2026-12-02 に REST API を直接呼んで、次のことを確かめた。
 
-入力中の表示 (Trigger Typing Indicator) と、ボタンや select を付けた投稿に追加の権限が要るかは、公式ドキュメントに記述が無い。上の 3 つを持つ bot で、どちらも動くことを 2026-12-01 に確かめた。ただし、その bot は `@everyone` 経由でほかの権限も持っていたので、3 つだけで足りることの確認にはなっていない。
+- アーカイブされたスレッドの中の投稿の編集は、HTTP 400 (code 50083、Thread is archived) で失敗する。`MANAGE_THREADS` を持つ bot でも同じである。
+- 入力中の表示は成功するが、アーカイブは解除されない。
+- 投稿するとアーカイブが解除され、その後の編集は成功する。
+
+この client は書き換えに失敗すると、ERROR のログを出すだけでやり直さない。
+
+入力中の表示 (Trigger Typing Indicator) と、ボタンや select を付けた投稿に追加の権限が要るかは、公式ドキュメントに記述が無い。追加の権限が要らないことを 2026-12-02 に確かめた。確かめたチャンネルでは、`@everyone` の権限をすべて拒否し、bot に上の 3 つだけを許可した。入力中の表示・ボタンや select を付けた投稿・その書き換えは、チャンネルでもその下のスレッドでも成功した。確認は REST API を直接呼んで行い、この client は通していない。
 
 slash command とボタンなどの操作への応答は、interaction のトークンを使う webhook 経由で行う。チャンネルの権限は使わない。slash command を使う人の側には `USE_APPLICATION_COMMANDS` が要る。
 
@@ -67,7 +73,9 @@ slash command とボタンなどの操作への応答は、interaction のトー
 - bot が mention された発言
 - メッセージのコンテキストメニューコマンドの対象
 
-mention された発言に、bot のロールへの mention が含まれるかは、公式ドキュメントに記述が無い。確かめてもいない。
+mention された発言に、bot のロールへの mention は含まれない。公式ドキュメントに記述は無く、2026-12-02 に確かめた。`MESSAGE_CONTENT` を指定しない bot には、その bot のロールへの mention だけを含む発言が、`mention_roles` にロールが入り、`content` は空の状態で届いた。同じ条件で、bot 自身への mention を含む発言は `content` が入って届いた。
+
+このため `trigger: mention` だけの設定では、この client はロールへの mention で呼ばれた発言を mention されたと判定するが、本文は空で受け取る。
 
 利用者が 10,000 未満のアプリは、Developer Portal で有効にするだけで Message Content Intent を使える。検証済みのアプリは承認も要る (100 以上のサーバに入るアプリは検証が必須)。この client は 1 つのギルドで使う作りなので、Portal のスイッチだけで足りる。
 
@@ -76,8 +84,8 @@ mention された発言に、bot のロールへの mention が含まれるか�
 ## そのほかの設定
 
 - bot のロール: mention の判定では、bot 自身への mention に加えて、bot のロール (Discord が bot ごとに作る managed role) への mention も見る。bot のロールが無いサーバでは、ロールへの mention を判定しない。
-  - 2026-12-01 に確かめたところ、権限を 0 にして招待した bot にはロールが無く、権限を付けて招待した別の bot にはロールがあった。ロールが作られる条件は、公式ドキュメントに記述が無い。
-  - ロールへの mention を使いたいなら、この観測に従って、権限を付けて招待する。
+  - 2026-12-01 に確かめたところ、権限を 0 にして招待した bot にはロールが無く、権限を付けて招待した別の bot にはロールがあった。ロールが作られる条件は、公式ドキュメントに記述が無い。条件そのものは確かめていない。理由: 確かめるには bot を招待し直す必要があり、ロールへの mention を使う予定が無い。
+  - ロールへの mention を使いたいなら、この観測に従って、権限を付けて招待する。ただし `MESSAGE_CONTENT` を指定しないと、ロールへの mention で呼ばれた発言の本文は空で届く (「Gateway の intent」を参照)。
 - Public Bot: Developer Portal の Bot のページの Public Bot が有効だと、アプリの所有者以外も bot を自分のサーバへ招待できる。この client は `DISCORD_GUILD_ID` のギルドの発言と操作しか受け付けないので、ほかのサーバに招待されても応答しない。それでも、個人で使うなら無効にしておく。
 - Requires OAuth2 Code Grant: 有効にすると、bot の招待に OAuth2 のコード付与の完了が要る。無効のままにする。
 
@@ -92,7 +100,7 @@ mention された発言に、bot のロールへの mention が含まれるか�
 | 発言の受信 (`trigger: all`)     | `bot`                                      | `VIEW_CHANNEL` (注)                               | `GUILD_MESSAGES`・`MESSAGE_CONTENT`   | Message Content Intent を有効にする                     |
 | 応答・失敗の通知の投稿          | `bot`                                      | `VIEW_CHANNEL`・`SEND_MESSAGES`                   | —                                     | —                                                       |
 | スレッドでの投稿                | `bot`                                      | `VIEW_CHANNEL`・`SEND_MESSAGES_IN_THREADS`        | `GUILDS`                              | —                                                       |
-| 入力中の表示                    | `bot`                                      | 投稿と同じ (追加の権限は確かめていない)           | —                                     | —                                                       |
+| 入力中の表示                    | `bot`                                      | 投稿と同じ                                        | —                                     | —                                                       |
 | 承認・質問の投稿と書き換え      | `bot`                                      | 投稿と同じ                                        | —                                     | —                                                       |
 | slash command・ボタンなどの操作 | `applications.commands` (`bot` に含まれる) | bot には不要。使う人に `USE_APPLICATION_COMMANDS` | —                                     | —                                                       |
 | 添付の受信                      | `bot`                                      | —                                                 | `trigger: all` なら `MESSAGE_CONTENT` | `trigger: all` なら Message Content Intent を有効にする |
