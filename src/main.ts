@@ -1,7 +1,12 @@
+import { createApi } from "./api.ts";
 import { createBot } from "./bot.ts";
 import { loadConfig } from "./config.ts";
 
 const config = loadConfig(process.env);
+const api = createApi(config.serverUrl);
+// path の prefix まで含めて出す。userinfo と query は秘密を含みうるので出さない。
+const eventsUrl = api.events.$url();
+console.log(`イベントの購読先: ${eventsUrl.origin}${eventsUrl.pathname}`);
 const client = createBot();
 
 // どちらのシグナルでも接続を閉じて終了する。二重に走らないよう、最初の 1 回だけ処理する。

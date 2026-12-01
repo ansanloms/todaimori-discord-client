@@ -11,9 +11,11 @@
     "start": "node --env-file-if-exists=.env src/main.ts"
   },
   "dependencies": {
-    "discord.js": "14.28.1"
+    "discord.js": "14.28.1",
+    "hono": "4.13.21"
   },
   "devDependencies": {
+    "@ansanloms/todaimori-server": "github:ansanloms/todaimori-server#main",
     "@types/node": "26.6.6",
     "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
