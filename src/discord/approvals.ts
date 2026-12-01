@@ -3,7 +3,7 @@ import type {
   Interaction,
   ModalSubmitInteraction,
 } from "discord.js";
-import type { ServerEvent } from "@ansanloms/todaimori-server";
+import type { ServerEvent } from "../server/events.ts";
 import type { Logger } from "../logger.ts";
 import type { AnswerApi, ApprovalAnswer } from "../server/answers.ts";
 import {

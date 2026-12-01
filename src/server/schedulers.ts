@@ -1,5 +1,6 @@
 import type { Api } from "./api.ts";
 import type { SchedulerDefinition } from "../settings/load.ts";
+import { schedulerId } from "../settings/resolve.ts";
 
 export type SchedulerBody = { input: string; schedule: string; once: boolean };
 
@@ -29,11 +30,6 @@ export type SyncResult = {
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 const LIST_LIMIT = 100;
-
-// server の scheduler の ID。会話の ID (<prefix>:<channelId>) と同じ接頭辞の形に揃える。
-export function schedulerId(idPrefix: string, name: string): string {
-  return `${idPrefix}:${name}`;
-}
 
 // 失敗した応答から detail (無ければ title) を取り出す。本文が JSON でなくても落ちない。
 async function readDetail(response: {

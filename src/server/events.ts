@@ -2,6 +2,9 @@ import type { ServerEvent } from "@ansanloms/todaimori-server";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import type { Logger } from "../logger.ts";
 
+// 他のディレクトリが server の型を使うときは、ここを経由する。
+export type { ServerEvent } from "@ansanloms/todaimori-server";
+
 // サーバが種別を足すと、ここが欠けて tsc が落ちる。足し忘れに気付くために Record で持つ。
 const knownTypes: Record<ServerEvent["type"], true> = {
   "conversation.running": true,

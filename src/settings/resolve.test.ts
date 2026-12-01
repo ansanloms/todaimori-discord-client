@@ -5,6 +5,7 @@ import {
   conversationId,
   placeOf,
   resolveConversation,
+  schedulerId,
   usesTriggerAll,
 } from "./resolve.ts";
 
@@ -235,4 +236,8 @@ test("conversationId: channel は channelId、thread は threadId を使う", ()
     conversationId("d", { kind: "thread", threadId: "t1", parentId: "p1" }),
     "d:t1",
   );
+});
+
+test("schedulerId: 接頭辞と名前を : でつなぐ", () => {
+  assert.equal(schedulerId("d", "daily"), "d:daily");
 });
