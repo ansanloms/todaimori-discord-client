@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createLifecycle } from "./lifecycle.ts";
+import { createLogger } from "./logger.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -25,6 +26,14 @@ function nextMacrotask() {
 
 function setup(loginGraceMs?: number) {
   const calls: string[] = [];
+  // 出力された行を記録する。
+  const logs: Record<string, unknown>[] = [];
+  const logger = createLogger({
+    level: "debug",
+    write: (line) => {
+      logs.push(JSON.parse(line) as Record<string, unknown>);
+    },
+  });
   const loginDeferred = deferred();
   const lifecycle = createLifecycle({
     login: () => {
@@ -42,9 +51,10 @@ function setup(loginGraceMs?: number) {
     destroy: async () => {
       calls.push("destroy");
     },
+    logger,
     loginGraceMs,
   });
-  return { calls, loginDeferred, lifecycle };
+  return { calls, logs, loginDeferred, lifecycle };
 }
 
 test("通常は login、subscribe の順に呼び、shutdown で close と destroy を呼ぶ", async () => {
@@ -124,7 +134,6 @@ test("start の前の shutdown は destroy だけを呼び、その後の start 
 
 test("login が上限まで決着しなければ、上限を過ぎてから destroy を呼び、shutdown が解決する", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.mock.method(console, "warn", () => {});
   const { calls, lifecycle } = setup(1000);
   void lifecycle.start();
   const stopped = lifecycle.shutdown();
@@ -140,7 +149,6 @@ test("login が上限まで決着しなければ、上限を過ぎてから dest
 
 test("上限を過ぎた後に login が resolve しても、subscribe は呼ばれない", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.mock.method(console, "warn", () => {});
   const { calls, loginDeferred, lifecycle } = setup(1000);
   const started = lifecycle.start();
   const stopped = lifecycle.shutdown();
@@ -155,7 +163,6 @@ test("上限を過ぎた後に login が resolve しても、subscribe は呼ば
 
 test("上限を過ぎた後に login が reject しても、unhandledRejection は起きない", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.mock.method(console, "warn", () => {});
   const unhandled = t.mock.fn();
   process.on("unhandledRejection", unhandled);
   try {
@@ -178,8 +185,7 @@ test("上限を過ぎた後に login が reject しても、unhandledRejection �
 
 test("login が上限より先に決着したら、タイマーは残らず警告も出ない", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const warn = t.mock.method(console, "warn", () => {});
-  const { calls, loginDeferred, lifecycle } = setup(1000);
+  const { calls, logs, loginDeferred, lifecycle } = setup(1000);
   const started = lifecycle.start();
   const stopped = lifecycle.shutdown();
   await flush();
@@ -191,5 +197,8 @@ test("login が上限より先に決着したら、タイマーは残らず警�
   t.mock.timers.tick(10_000);
   await flush();
   assert.deepEqual(calls, ["login", "destroy"]);
-  assert.equal(warn.mock.callCount(), 0);
+  assert.equal(
+    logs.some((line) => line.level === "warn"),
+    false,
+  );
 });

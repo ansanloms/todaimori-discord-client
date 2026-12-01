@@ -1,7 +1,10 @@
+import type { Logger } from "./logger.ts";
+
 export type LifecycleOptions = {
   login(): Promise<void>;
   subscribe(): { close(): Promise<void> };
   destroy(): Promise<void>;
+  logger: Logger;
   // shutdown() が login の決着を待つ上限 (ミリ秒)。
   loginGraceMs?: number;
 };
@@ -61,7 +64,7 @@ export function createLifecycle(options: LifecycleOptions): Lifecycle {
         ]);
         clearTimeout(timer);
         if (timedOut) {
-          console.warn("login が決着しないまま終了処理を進める。");
+          options.logger.warn("login が決着しないまま終了処理を進める。");
         }
       }
       // 購読がまだ無い場合 (login の前後) は client の破棄だけを待つ。

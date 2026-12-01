@@ -7,7 +7,8 @@
   "rules": {
     "curly": "error",
     "typescript/no-explicit-any": "error",
-    "prefer-const": "error"
+    "prefer-const": "error",
+    "no-console": "error"
   },
   "overrides": [
     {

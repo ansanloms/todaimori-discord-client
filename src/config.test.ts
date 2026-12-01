@@ -58,3 +58,33 @@ test("TODAIMORI_SERVER_URL が http(s) 以外なら変数名を含むエラー�
     /TODAIMORI_SERVER_URL/,
   );
 });
+
+test("LOG_LEVEL が未設定なら info になる", () => {
+  const config = loadConfig({ DISCORD_TOKEN: "token" });
+
+  assert.equal(config.logLevel, "info");
+});
+
+test("LOG_LEVEL が空文字なら info になる", () => {
+  const config = loadConfig({ DISCORD_TOKEN: "token", LOG_LEVEL: "" });
+
+  assert.equal(config.logLevel, "info");
+});
+
+test("LOG_LEVEL に 4 つの水準を指定すると logLevel に入る", () => {
+  for (const level of ["error", "warn", "info", "debug"] as const) {
+    const config = loadConfig({ DISCORD_TOKEN: "token", LOG_LEVEL: level });
+
+    assert.equal(config.logLevel, level);
+  }
+});
+
+test("LOG_LEVEL が不正なら変数名を含み、値を含まないエラーを投げる", () => {
+  assert.throws(
+    () => loadConfig({ DISCORD_TOKEN: "token", LOG_LEVEL: "bogus" }),
+    (error: unknown) =>
+      error instanceof Error &&
+      /LOG_LEVEL/.test(error.message) &&
+      !error.message.includes("bogus"),
+  );
+});
