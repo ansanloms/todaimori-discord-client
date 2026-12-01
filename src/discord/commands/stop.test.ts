@@ -90,3 +90,17 @@ test("status 500 は失敗の旨を返し、error を 1 行出す", async () => 
   });
   assert.equal(byLevel("ERROR").length, 1);
 });
+
+test("stopConversation が reject したら、失敗の旨を返し、error を 1 行出す", async () => {
+  const { handle, byLevel } = setup(async () => {
+    throw new Error("timeout");
+  });
+  const { interaction, editReply } = fakeInteraction();
+
+  await handle(interaction);
+
+  assert.deepEqual(editReply.mock.calls[0].arguments[0], {
+    content: "処理に失敗した。",
+  });
+  assert.equal(byLevel("ERROR").length, 1);
+});

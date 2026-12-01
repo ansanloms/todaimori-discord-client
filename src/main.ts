@@ -120,12 +120,7 @@ async function run(config: Config) {
   const slash = todaimori.handler({
     logger,
     idPrefix: config.idPrefix,
-    stopConversation: async (id) => {
-      const res = await api.conversations[":id"].stop.$post({
-        param: { id },
-      });
-      return res.status;
-    },
+    stopConversation: (id) => bridge.stop(id),
     resetConversation: (place) => bridge.reset(place),
     reload: async () => {
       const outcome = await reloader.reload();

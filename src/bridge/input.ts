@@ -69,9 +69,11 @@ export type InputBridge = {
   send(message: IncomingMessage): Promise<void>;
   // reject しない。
   reset(place: Place): Promise<ResetOutcome>;
+  // 実行を止める。status を返す。通信の失敗・打ち切りは reject する。直列キューを通さない。
+  stop(id: string): Promise<number>;
 };
 
-// 発言を会話への入力として server へ送る。会話の作り直し (reset) も同じ直列キューに通す。
+// 発言を会話への入力として server へ送る。会話の作り直し (reset) も同じ直列キューに通す。stop は通さない。
 export function createInputBridge(options: InputBridgeOptions): InputBridge {
   const { api, idPrefix, conversations, logger } = options;
   const requestTimeoutMs =
@@ -83,6 +85,13 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
   const sender =
     options.sender ?? createSender({ api, logger, requestTimeoutMs });
   const { enqueue, putConversation } = sender;
+
+  // 実行を止める要求。reset の前の停止と stop が共有する。
+  const postStop = (id: string) =>
+    api.conversations[":id"].stop.$post(
+      { param: { id } },
+      { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
+    );
 
   const deliver = async (
     id: string,
@@ -189,15 +198,12 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
       // 実行を止めると server が conversation.idle を流し、入力中の表示と状態が片付く。
       // stop の結果は reset の成否に数えず、失敗しても DELETE へ進む。
       try {
-        const stop = await api.conversations[":id"].stop.$post(
-          { param: { id } },
-          { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
-        );
-        if (stop.status !== 204 && stop.status !== 404) {
+        const stopped = await postStop(id);
+        if (stopped.status !== 204 && stopped.status !== 404) {
           logger.warn("reset の前の停止に失敗した。", {
             "todaimori.conversation.id": id,
-            "http.response.status_code": stop.status,
-            "todaimori.failure.detail": await readDetail(stop),
+            "http.response.status_code": stopped.status,
+            "todaimori.failure.detail": await readDetail(stopped),
           });
         }
       } catch (error) {
@@ -254,5 +260,9 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
     });
   };
 
-  return { send, reset };
+  // 実行を止める。直列キューを通さず、送信を追い越して届く。
+  const stop = async (id: string): Promise<number> =>
+    (await postStop(id)).status;
+
+  return { send, reset, stop };
 }

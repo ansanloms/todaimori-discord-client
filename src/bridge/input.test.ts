@@ -798,3 +798,77 @@ test("添付の取得に時間が掛かる発言を、後の発言が追い越�
     ["1", "2"],
   );
 });
+
+test("stop: POST /conversations/{id}/stop を 1 回打ち、204 を返す", async () => {
+  const { calls, bridge } = setup();
+
+  const status = await bridge.stop("d:chan-1");
+
+  assert.equal(status, 204);
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.path}`),
+    ["POST /conversations/d:chan-1/stop"],
+  );
+});
+
+test("stop: 404 と 500 の status をそのまま返し、reject しない", async () => {
+  const { bridge } = setup({
+    STOP: [
+      async () => new Response(null, { status: 404 }),
+      async () => new Response(null, { status: 500 }),
+    ],
+  });
+
+  assert.equal(await bridge.stop("d:chan-1"), 404);
+  assert.equal(await bridge.stop("d:chan-1"), 500);
+});
+
+test("stop: 要求に AbortSignal が渡る", async () => {
+  const { signals, bridge } = setup();
+
+  await bridge.stop("d:chan-1");
+
+  assert.equal(signals.length, 1);
+  assert.ok(signals[0] instanceof AbortSignal);
+});
+
+test("stop: server が応答しなければ、打ち切り時間の後に reject する", async () => {
+  const { bridge } = setup({ STOP: [hang] }, conversations, 20);
+
+  await assert.rejects(bridge.stop("d:chan-1"));
+});
+
+test("stop: 先の発言の POST を止めている間に呼んでも、発言の完了を待たずに解決する", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { calls, bridge } = setup({
+    POST: [
+      async () => {
+        await gate;
+        return new Response(null, { status: 202 });
+      },
+    ],
+  });
+
+  const sent = bridge.send(message());
+  await tick();
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ["PUT", "POST"],
+  );
+  const status = await bridge.stop("d:chan-1");
+
+  assert.equal(status, 204);
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.path}`),
+    [
+      "PUT /conversations/d:chan-1",
+      "POST /conversations/d:chan-1/inputs",
+      "POST /conversations/d:chan-1/stop",
+    ],
+  );
+  release();
+  await sent;
+});
