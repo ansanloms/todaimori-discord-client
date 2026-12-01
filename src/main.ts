@@ -1,13 +1,13 @@
+import { Events } from "discord.js";
 import { createInputBridge } from "./bridge/input.ts";
 import { createApi } from "./server/api.ts";
 import { createBot, loginAndWaitReady } from "./discord/bot.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { subscribeEvents } from "./server/events.ts";
-import {
-  createInteractionEntry,
-  interactionTypeName,
-} from "./discord/interactions.ts";
+import { createInteractionEntry } from "./discord/interactions.ts";
+import { todaimori } from "./discord/commands/index.ts";
+import { registerCommands } from "./discord/slash.ts";
 import { createMessageEntry } from "./discord/messages.ts";
 import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
@@ -40,15 +40,20 @@ async function run(config: Config) {
   logger.info("イベントの購読先を決めた。", {
     url: `${eventsUrl.origin}${eventsUrl.pathname}`,
   });
-  // 個別の処理はまだ無い。#17・#18 がここを差し替える。
+  // slash command の処理を差し込む。#18 は handle の振り分けを広げる。
   const onInteraction = createInteractionEntry({
     allowed: { guildId: config.guildId, userId: config.userId },
     logger,
-    handle: async (interaction) => {
-      logger.warn("対応する処理が無い interaction を受け取った。", {
-        interactionType: interactionTypeName(interaction.type),
-      });
-    },
+    handle: todaimori.handler({
+      logger,
+      idPrefix: config.idPrefix,
+      stopConversation: async (id) => {
+        const res = await api.conversations[":id"].stop.$post({
+          param: { id },
+        });
+        return res.status;
+      },
+    }),
   });
   const onMessage = createMessageEntry({
     allowed: { guildId: config.guildId, userId: config.userId },
@@ -64,6 +69,17 @@ async function run(config: Config) {
     onInteraction,
     onMessage,
     messageContent: usesTriggerAll(settings.conversations),
+  });
+  // 登録の失敗では起動を止めない。command が古いまま動くだけで、再起動すれば直せる。
+  client.once(Events.ClientReady, (readyClient) => {
+    registerCommands(readyClient, config.guildId, [todaimori.definition]).then(
+      () => {
+        logger.info("slash command を登録した。");
+      },
+      (error: unknown) => {
+        logger.error("slash command の登録に失敗した。", { err: error });
+      },
+    );
   });
   const poster = createPoster({
     idPrefix: config.idPrefix,
