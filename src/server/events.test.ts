@@ -695,3 +695,49 @@ test("subscribeEvents: onOpen が reject する Promise を返しても、イベ
     assert.equal(h.events.length, 1);
   });
 });
+
+test("subscribeEvents: 切断のたびに onClose が呼ばれ、onOpen に至らない接続でも呼ばれる", async () => {
+  await withEnv(async () => {
+    const first = sse();
+    const h = createHarness([open(first), rejects, open(sse())]);
+    const closed: number[] = [];
+    const sub = subscribeEvents({
+      ...h.options,
+      handler: {
+        ...h.options.handler,
+        onClose: () => {
+          closed.push(h.calls.length);
+        },
+      },
+    });
+    await flush();
+    assert.deepEqual(closed, []);
+    first.end();
+    await flush();
+    assert.deepEqual(closed, [1]);
+    await tick(100);
+    assert.deepEqual(h.opened, [1]);
+    assert.deepEqual(closed, [1, 2]);
+    await sub.close();
+  });
+});
+
+test("subscribeEvents: close() で止めたときは onClose を呼ばない", async () => {
+  await withEnv(async () => {
+    const h = createHarness([open(sse())]);
+    let closed = 0;
+    const sub = subscribeEvents({
+      ...h.options,
+      handler: {
+        ...h.options.handler,
+        onClose: () => {
+          closed += 1;
+        },
+      },
+    });
+    await flush();
+    await sub.close();
+    await tick(10_000);
+    assert.equal(closed, 0);
+  });
+});

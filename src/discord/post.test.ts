@@ -54,6 +54,7 @@ function setup(
         return {
           kind: "ok",
           guildId: "g1",
+          sendTyping: async () => {},
           send: async (content) => {
             await sendImpl?.(content);
             sent.push({ channelId, content });
@@ -104,6 +105,7 @@ test("createPoster: 別ギルドの channel には送らず warn を出す", asy
   const { poster, logs } = setup(async () => ({
     kind: "ok",
     guildId: "other",
+    sendTyping: async () => {},
     send: async (content) => {
       sent.push(content);
     },
@@ -119,6 +121,7 @@ test("createPoster: DM (guildId が null) の channel には送らない", async
   const { poster } = setup(async () => ({
     kind: "ok",
     guildId: null,
+    sendTyping: async () => {},
     send: async (content) => {
       sent.push(content);
     },
@@ -147,6 +150,7 @@ test("createPoster: 送信が失敗したら残りの断片を捨て、次の Me
     return {
       kind: "ok",
       guildId: "g1",
+      sendTyping: async () => {},
       send: async (content) => {
         attempts.push(content);
         if (attempts.length === 1) {
@@ -273,6 +277,7 @@ test("createPoster: drain の上限を過ぎたら、送信中の応答の残り
     resolveChannel: async () => ({
       kind: "ok",
       guildId: "g1",
+      sendTyping: async () => {},
       send: async (content) => {
         if (sent.length === 0) {
           sent.push(content);
