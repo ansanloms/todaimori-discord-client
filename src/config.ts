@@ -17,6 +17,9 @@ const DEFAULT_LOG_LEVEL: LogLevel = "info";
 
 // 接頭辞に ":" と "." を許さない。照合を "<prefix>:" で行えば、前方一致する接頭辞同士でも取り違えない。
 const ID_PREFIX_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+// 会話 ID は "<prefix>:<ID>" で、server の上限は 128 文字である。
+// Discord の ID は 64 bit の整数で、10 進で最大 20 桁になる。128 - 1 (":") - 20 = 107。
+const MAX_ID_PREFIX_LENGTH = 107;
 const DISCORD_ID_PATTERN = /^\d+$/;
 
 function isLogLevel(value: string): value is LogLevel {
@@ -52,6 +55,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (!ID_PREFIX_PATTERN.test(idPrefix)) {
     throw new Error(
       "環境変数 TODAIMORI_ID_PREFIX は英数字で始まり、英数字・_・- だけからなる必要がある。",
+    );
+  }
+
+  if (idPrefix.length > MAX_ID_PREFIX_LENGTH) {
+    throw new Error(
+      `環境変数 TODAIMORI_ID_PREFIX は ${MAX_ID_PREFIX_LENGTH} 文字以内である必要がある。`,
     );
   }
 
