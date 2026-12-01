@@ -6,23 +6,25 @@ import {
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
-  TimestampStyles,
-  time,
 } from "discord.js";
 import type { MessageActionRowComponentBuilder } from "discord.js";
 import type { Approval } from "../server/state.ts";
 import { buildCustomId } from "./customId.ts";
-import { escapeCodeFence, truncate } from "./text.ts";
+import {
+  CONTENT_LIMIT,
+  INVALID_NOTICE,
+  deadlineLine,
+  escapeCodeFence,
+  inline,
+  truncate,
+} from "./text.ts";
 
-// メッセージの content の上限。
-const CONTENT_LIMIT = 2000;
 const TOOL_NAME_LIMIT = 100;
 const DESCRIPTION_LIMIT = 500;
 const RULES_LIMIT = 300;
 
 const RULES_NOTICE =
   "常に許可すると次の規則を覚える。規則は server 全体に効き、取り消せない。";
-const INVALID_NOTICE = "この投稿は無効になった。";
 
 export const REASON_MODAL_TITLE = "理由を付けて拒否";
 // 理由を受ける text input の custom_id。
@@ -37,11 +39,6 @@ export type ApprovalOutcome =
     }
   // 404 を受けた、または古い投稿。
   | { kind: "invalid" };
-
-// インラインコードに入れる値。` は途中で閉じないよう置き換え、改行は空白にする。
-function inline(value: string): string {
-  return `\`${value.replace(/`/g, "'").replace(/\r?\n|\r/g, " ")}\``;
-}
 
 function heading(approval: Approval, verb: string): string {
   return `${verb}: ${inline(truncate(approval.toolName, TOOL_NAME_LIMIT))}`;
@@ -77,12 +74,9 @@ function rulesBlock(rules: string[]): string {
 export function approvalContent(approval: Approval): string {
   const parts: string[] = [heading(approval, "承認を求めている")];
 
-  const expiresAt = Date.parse(approval.expiresAt);
-  if (!Number.isNaN(expiresAt)) {
-    const seconds = Math.floor(expiresAt / 1000);
-    parts.push(
-      `期限: ${time(seconds, TimestampStyles.RelativeTime)} (${time(seconds, TimestampStyles.LongDateShortTime)})`,
-    );
+  const deadline = deadlineLine(approval.expiresAt);
+  if (deadline !== undefined) {
+    parts.push(deadline);
   }
   if (approval.description !== undefined && approval.description !== "") {
     // 切り詰めで ` の並びが割れても 3 連にならないよう、先に escape してから切る。
@@ -177,10 +171,4 @@ export function approvalResultContent(
       return truncate(`${base}\n理由: ${outcome.comment}`, CONTENT_LIMIT);
     }
   }
-}
-
-// 古い投稿の本文。元の本文の末尾に無効の注記を足す。
-export function staleContent(content: string): string {
-  const suffix = `\n\n${INVALID_NOTICE}`;
-  return truncate(content, CONTENT_LIMIT - suffix.length) + suffix;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ServerEvent } from "@ansanloms/todaimori-server";
+import type { ServerEvent } from "../server/events.ts";
 import { collectingLogger } from "../testing/logs.ts";
 import { type ChannelLookup, createPoster } from "./post.ts";
 

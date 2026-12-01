@@ -1,10 +1,14 @@
-import { Events } from "discord.js";
 import { createInputBridge } from "./bridge/input.ts";
+import { createSchedulerBridge } from "./bridge/scheduler.ts";
+import { createSender } from "./bridge/send.ts";
 import { createApi } from "./server/api.ts";
-import { createBot, loginAndWaitReady } from "./discord/bot.ts";
+import { createBot, loginAndWaitReady, onceReady } from "./discord/bot.ts";
 import { createApprovals } from "./discord/approvals.ts";
+import { parseCustomId } from "./discord/customId.ts";
 import { createPendingTable } from "./discord/pending.ts";
+import { discordPlaces } from "./discord/place.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
+import { createQuestions } from "./discord/questions.ts";
 import { createTyping } from "./discord/typing.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { subscribeEvents } from "./server/events.ts";
@@ -25,6 +29,7 @@ import { createEventState } from "./server/state.ts";
 import { loadSettings } from "./settings/load.ts";
 import type { Settings } from "./settings/load.ts";
 import { usesTriggerAll } from "./settings/resolve.ts";
+import { conversationStatus } from "./status.ts";
 
 async function run(config: Config) {
   const logger = createLogger({ level: config.logLevel });
@@ -102,11 +107,14 @@ async function run(config: Config) {
       logger.error("定期実行を server と揃えられなかった。", { err: error });
     },
   );
+  // 発言と定期実行の送信は、同じ会話への入力が並行に走らないよう 1 本の待ち行列に通す。
+  const sender = createSender({ api, logger });
   const bridge = createInputBridge({
     api,
     idPrefix: config.idPrefix,
     conversations: () => settings.conversations,
     logger,
+    sender,
   });
   // slash command の処理。
   const slash = todaimori.handler({
@@ -148,18 +156,35 @@ async function run(config: Config) {
       }
       return outcome;
     },
+    conversationStatus: (place) =>
+      conversationStatus(
+        {
+          idPrefix: config.idPrefix,
+          configDir: config.configDir,
+          conversations: settings.conversations,
+          state,
+          restartRequired:
+            usesTriggerAll(settings.conversations) && !messageContent,
+        },
+        place,
+      ),
     listSchedulers: () => listAllSchedulers(schedulerApi),
     triggerScheduler: async (id) => (await schedulerApi.trigger(id)).status,
   });
-  // ボタンと modal の submit は承認の処理へ、それ以外は slash command へ渡す。
-  // approvals は poster と client の後に作るので、遅延参照する。
+  // 部品と modal の submit は custom_id の種別で承認か質問の処理へ、それ以外は slash command へ渡す。
+  // approvals と questions は poster と client の後に作るので、遅延参照する。
   const onInteraction = createInteractionEntry({
     allowed: { guildId: config.guildId, userId: config.userId },
     logger,
-    handle: (interaction) =>
-      interaction.isMessageComponent() || interaction.isModalSubmit()
-        ? approvals.handle(interaction)
-        : slash(interaction),
+    handle: (interaction) => {
+      if (interaction.isMessageComponent() || interaction.isModalSubmit()) {
+        // 解釈できない custom_id は承認の処理が warn を出して捨てる。
+        return parseCustomId(interaction.customId)?.kind === "qs"
+          ? questions.handle(interaction)
+          : approvals.handle(interaction);
+      }
+      return slash(interaction);
+    },
   });
   const onMessage = createMessageEntry({
     allowed: { guildId: config.guildId, userId: config.userId },
@@ -172,7 +197,7 @@ async function run(config: Config) {
     messageContent,
   });
   // 登録の失敗では起動を止めない。command が古いまま動くだけで、再起動すれば直せる。
-  client.once(Events.ClientReady, (readyClient) => {
+  onceReady(client, (readyClient) => {
     registerCommands(readyClient, config.guildId, [todaimori.definition]).then(
       () => {
         logger.info("slash command を登録した。");
@@ -194,14 +219,34 @@ async function run(config: Config) {
     resolveChannel: discordChannels(client),
     logger,
   });
+  const pendingTable = createPendingTable();
+  const answerApi = createAnswerApi(api);
   const approvals = createApprovals({
     idPrefix: config.idPrefix,
     poster,
-    table: createPendingTable(),
-    answers: createAnswerApi(api),
+    table: pendingTable,
+    answers: answerApi,
+    logger,
+  });
+  const questions = createQuestions({
+    idPrefix: config.idPrefix,
+    poster,
+    table: pendingTable,
+    answers: answerApi,
     logger,
   });
   const state = createEventState();
+  const schedulerBridge = createSchedulerBridge({
+    api,
+    idPrefix: config.idPrefix,
+    guildId: config.guildId,
+    schedulers: () => settings.schedulers,
+    conversations: () => settings.conversations,
+    isBusy: (id) => state.isBusy(id),
+    sender,
+    lookupPlace: discordPlaces(client),
+    logger,
+  });
 
   const lifecycle = createLifecycle({
     // token はコンストラクタの自動読み取りに頼らず、引数で明示して渡す。
@@ -214,6 +259,7 @@ async function run(config: Config) {
           onOpen: () => {
             // 待っている状態は接続ごとに捨てる。server が接続の直後に流し直す。
             state.reset();
+            schedulerBridge.onOpen();
             logger.info("イベントを購読した。");
           },
           onClose: () => typing.stopAll(),
@@ -254,8 +300,11 @@ async function run(config: Config) {
                 "todaimori.event.type": event.type,
               });
             }
+            // 状態に idle を当ててから bridge に渡す。
+            schedulerBridge.onEvent(event);
             poster.onEvent(event);
             approvals.onEvent(event, { duplicate });
+            questions.onEvent(event, { duplicate });
           },
         },
       }),

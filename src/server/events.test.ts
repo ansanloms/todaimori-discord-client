@@ -114,6 +114,40 @@ test("parseServerEvent: 読めない値は undefined を返し、warn を出す"
   assert.ok(logs().every((log) => log.severityText === "WARN"));
 });
 
+test("parseServerEvent: WARN の行に入力の断片を出さず、長さだけを載せる", () => {
+  const { logger, lines, logs } = collectingLogger("WARN");
+
+  assert.equal(parseServerEvent("SECRET-REPLY-BODY", logger), undefined);
+
+  assert.equal(logs().length, 1);
+  const [log] = logs();
+  assert.equal(log?.severityText, "WARN");
+  assert.equal(log?.attributes["todaimori.event.data_length"], 17);
+  assert.ok(
+    Object.keys(log?.attributes ?? {}).every(
+      (key) => !key.startsWith("exception."),
+    ),
+  );
+  assert.ok(lines.every((line) => !line.includes("SECRET")));
+});
+
+test("parseServerEvent: 例外は DEBUG の行にだけ載る", () => {
+  const { logger, byLevel } = collectingLogger("DEBUG");
+
+  assert.equal(parseServerEvent("SECRET-REPLY-BODY", logger), undefined);
+
+  const debugLogs = byLevel("DEBUG");
+  assert.equal(debugLogs.length, 1);
+  assert.ok(debugLogs[0]?.attributes["exception.message"]);
+  const warnLogs = byLevel("WARN");
+  assert.equal(warnLogs.length, 1);
+  assert.ok(
+    Object.keys(warnLogs[0]?.attributes ?? {}).every(
+      (key) => !key.startsWith("exception."),
+    ),
+  );
+});
+
 test("parseServerEvent: 未知の種別とプロトタイプ上のキーは undefined を返す", () => {
   for (const type of ["unknown.type", "toString", "constructor", "__proto__"]) {
     assert.equal(

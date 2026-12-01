@@ -57,6 +57,14 @@ export function createBot(logger: Logger, options: BotOptions): Client {
   return client;
 }
 
+// ClientReady を 1 回だけ受ける。listener は ready になった client を受け取る。
+export function onceReady(
+  client: Client,
+  listener: (readyClient: Client<true>) => void,
+): void {
+  client.once(Events.ClientReady, listener);
+}
+
 // login して、ClientReady が出るまで待つ。
 // client.login() は gateway の READY で解決し、guild の cache が埋まる (ClientReady) より前に返る。
 // その前に購読を始めると、応答の投稿先の channel を引けず捨ててしまうので、ClientReady まで待つ。

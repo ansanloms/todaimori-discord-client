@@ -28,6 +28,11 @@ export function conversationId(idPrefix: string, place: Place): string {
   }`;
 }
 
+// server の scheduler の ID。会話の ID (<prefix>:<channelId>) と同じ接頭辞の形に揃える。
+export function schedulerId(idPrefix: string, name: string): string {
+  return `${idPrefix}:${name}`;
+}
+
 export type ResolvedConversation = {
   model: string;
   effort: string;
@@ -38,7 +43,7 @@ export type ResolvedConversation = {
 };
 
 // 場所に対応する個別ファイルを引く。thread は親の channel の thread 用ファイルだけを見る。
-function findOwn(
+export function findOwn(
   conversations: Settings["conversations"],
   place: Place,
 ): ConversationSettings | undefined {

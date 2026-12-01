@@ -69,11 +69,44 @@ server から `approval.requested` を受け取ったら、会話 ID に対応�
 - 投稿の書き換えは、server の `approval.resolved`・`approval.rejected` で行う。結果 (許可・拒否・期限切れ・打ち切り) を本文に書き、ボタンを外す。別の client が先に答えた場合も、この経路で片付く。
 - 答えを送れなかったときはボタンを残す。自動では送り直さない。押し直す。
 - 投稿の対応表はメモリだけに持つ。再起動すると空になり、再起動の前の投稿は残る。その投稿のボタンを押すと、ボタンを外して「この投稿は無効になった。」と書き換える。server に待っている承認があれば、新しい投稿が別に出ている。
-- 質問 (`question.requested`) は未対応である。#40 で扱う。
+
+### 質問
+
+server から `question.requested` を受け取ったら、会話 ID に対応する channel または thread へ、select とボタン付きの投稿を 1 件出す。投稿先の決め方と、投稿できない場合の扱いは承認と同じである。`<接頭辞>:sched:` で始まる定期実行の会話の質問は出さない。期限切れに任せる。
+
+投稿は上から、見出し、期限、問いごとの `header`・本文・今の答え (未回答・選んだ選択肢・入れた文) の順に並ぶ。本文は 2000 文字に収め、長い本文は問いごとに切り詰める。問いごとに select が 1 つ付き、末尾にボタンが並ぶ。
+
+| 部品     | 意味                                                                                                 |
+| -------- | ---------------------------------------------------------------------------------------------------- |
+| select   | その問いの選択肢を選ぶ。選ぶだけでは server へ送らず、投稿の「今の答え」を書き換える。               |
+| 送信     | 今の答えを server へ送る。答えていない問いがあれば、その問いを挙げて断り、送らない。                 |
+| 自由入力 | 問いごとの入力欄を開く。選択肢に無い答えを書ける。空白だけの入力は入れなかったものとして扱う。       |
+| 断る     | 理由を入力する欄を開く。送ると質問を断る。理由は任意で、空白だけなら付けずに送る。未回答でも断れる。 |
+
+- 選択と自由入力の関係は問いの種類で決まる。単一選択の問いは、後に行った操作を優先する (選ぶと入力した文が消え、文を入れると選択が消える。空の入力では選択を消さない)。複数選択の問いは、選択と文を併用できる。
+- 複数選択の select は、選んだ選択肢を 0 個に戻せる設定で出す。
+- 解決したら、投稿を結果の表示に書き換えてボタンを外す。答えた場合は問いごとの答え、断った場合は理由、期限切れ・打ち切りはその旨を書く。別の client が先に答えた場合も、`question.resolved`・`question.rejected` で同じに片付く。
+- 答えの送信の結果は、押した利用者にだけ見える形で知らせる。成功したときは何も出さない。答えを送れなかったときは部品を残し、自動では送り直さない。送り直すには押し直す。
+- server が 404 を返したら (既に答えが出た、期限が切れた、打ち切られた)、投稿を「この投稿は無効になった。」に書き換えて部品を外す。後から解決のイベントが届けば、結果の表示で上書きする。
+- 投稿の対応表と入力中の答えはメモリだけに持つ。再起動すると空になり、再起動の前の投稿は残る。その投稿の部品を操作すると、部品を外して「この投稿は無効になった。」と書き換える。server に待っている質問があれば、新しい投稿が別に出ている。
 
 ### 失敗の通知
 
 server から `failure` を受け取ったら、投稿先に固定の文 (`応答の生成に失敗した。`) を送る。`detail` は server が出す人が読む文で、原因を追うために error の水準に載せる。Discord には出さない。
+
+### 定期実行
+
+server から受け取った `scheduler.triggered` のうち、`scheduler.id` が `<接頭辞>:` で始まるものだけを扱う。ほかの接頭辞の発火と、定義に無い名前の発火は無視する。`manual` の発火も `schedule` と同じに扱う。
+
+- 定義に `conversation` が無ければ、一時的な会話 `<接頭辞>:sched:<名前>` を作り直して入力を送る。会話が残っていれば先に消し、`schedulers/general.md` と定義の `model`・`effort` で会話を作る。一時的な会話の応答は Discord に出ない。実行が終わったら会話を消す。入力の送信に失敗したときも会話を消す。
+  - client が切断している間、または終了した後に実行が終わると、一時的な会話は server に残る。同じ定義の次の発火で消える。`once` の定義では次の発火が無いので、残り続ける。
+- 定義に `conversation` があれば、その channel (thread を含む) の会話 `<接頭辞>:<channel ID>` へ入力を足す。設定は `conversations/` の側で決め、`schedulers/general.md` と定義の `model`・`effort` は使わない。入力の本文は Discord に投稿しない。送り先が category 等の送信できない channel なら、入力を送らず error のログを残す。
+- 一時的な会話の実行が終わらないうちに同じ定義が発火したら、その発火は飛ばし、warn のログを残す。
+  - 一時的な会話で承認や質問が求められると、答える場所が無いので、期限切れを待つ。その間の発火は飛ばす。期限の長さは server の設定で決まる。
+  - ほかの client が一時的な会話を消すと、繋ぎ直すまで発火を飛ばす。
+- `once` の定義は、`schedule` の発火で、イベントの `once` と手元の定義の `once` が両方 true なら md を消す。送信に失敗しても、発火を飛ばしても消す。`manual` では消さない。2 つの `once` が食い違うときは、server に定義が残りうるので消さず、warn のログを残す。設定ディレクトリに書き込み権限が要る。消せなければ error のログを出し、次の読み直しで登録し直される。
+  - `once` の md を消す処理と `/todaimori reload` が重なると、reload が定義を server へ登録し直し、後の時刻にもう一度発火しうる。
+- 切断中の発火は失われる。再接続しても取り戻さない。
 
 ### 終了
 
@@ -90,8 +123,9 @@ SIGINT・SIGTERM を受けたら、購読を閉じ、送信待ちの応答を最
 - `stop`: その場所の会話の実行を止める。thread の中で打った場合は、その thread の会話を止める。会話がまだ無ければ、その旨を返す。
 - `reset`: その場所の会話を消して作り直し、文脈を空にする。確認は挟まず、打ったらすぐに消す。実行中なら止めてから消し、待っている入力も捨てる。thread の中で打った場合は、その thread の会話を、親 channel の thread 用の設定で作り直す。
 - `reload`: 設定ディレクトリを読み直し、定期実行を server と揃え直す。読み込みに失敗した場合は、読み直す前の設定のまま動く。読み直しの最中に重ねて打つと、その旨を返す。結果として、会話の設定の件数、定期実行の登録・削除の件数、注意と警告を返す。`trigger: all` の設定が新しく入っても、発言の本文を受け取る設定は起動時に決まるので、反映には再起動が要る。
+- `status`: その場所の会話の状態 (待機中・実行中・答え待ち)、待っている承認と質問の件数、解決した `model`・`effort`・`trigger`、読んだ設定のファイルを返す。状態はこの client がイベントから組み立てた手元の見え方で、server へは問い合わせない。追加の指示の本文は出さず、ファイルのパスだけを出す。`trigger: all` の設定があるのに発言の本文を受け取る設定が入っていない場合は、再起動が要る旨も出す。
 - `scheduler list`: この client の接頭辞の定期実行を、名前・`schedule`・繰り返しか 1 回限りかで一覧する。ほかの接頭辞の定義と、`input` は出さない。
-- `scheduler trigger <name>`: 定期実行を今すぐ 1 回発火する。`name` には接頭辞を除いた名前を渡す。名前に使える文字は、英数字で始まり、英数字と `_`・`:`・`-` だけである。`once` の定義も、手での発火では消えない。発火の後の処理は #10 で扱うので、今は server が 204 を返しても Discord には何も起きない。
+- `scheduler trigger <name>`: 定期実行を今すぐ 1 回発火する。`name` には接頭辞を除いた名前を渡す。名前に使える文字は、英数字で始まり、英数字と `_`・`:`・`-` だけである。`once` の定義も、手での発火では消えない。発火を受けた client は、上の定期実行の節のとおりに入力を送る。
 
 ## ログ
 
@@ -126,3 +160,32 @@ node src/main.ts | tee app.jsonl | jq -r -f otlp.jq
 - イベントの購読先を出す `url.full` の属性には、userinfo と query を含めない。path までを出す。
 - 発言の本文、AI の応答の本文、追加の指示 (`todaimori.conversation.system_prompt`)、定期実行の `input`、承認の `input`、拒否の理由 (承認の `comment`)、質問の答え。`DEBUG` でだけ載せ、ほかの水準では長さ (文字数) だけを載せる。
 - 例外が持つ要求の body・header・URL。`err` として渡した例外から `exception.*` と `todaimori.exception.*` に開くが、`todaimori.exception.properties` に載せるのは、許可した名前 (`code`・`status`・`errno`・`syscall`・`method`) の string か有限の数値の property だけである。Error でない値 (`cause`・`err` 等) は、中身を開かず文字列にする。`exception.message` と `exception.stacktrace` は機微な値を含みうるので、例外のメッセージに本文を入れない。
+
+## src の構成と import の規則
+
+`src/` は外部依存の境界でディレクトリを分ける。
+
+- `discord/`: discord.js を使う処理。bot の接続、slash command、投稿、承認の表示。
+- `server/`: `@ansanloms/todaimori-server` と server の API を使う処理。
+- `bridge/`: Discord の発言を server への入力に変える処理。
+- `settings/`: 設定ファイルの読み込みと解決。
+- `testing/`: テストの補助。
+- `main.ts`: 各ディレクトリを配線する。
+
+ディレクトリ間の import は次の規則に従う。
+
+1. `discord.js` を import してよいのは `src/discord/` だけ。
+2. `@ansanloms/todaimori-server` を import してよいのは `src/server/` だけ。他のディレクトリが server の型を使うときは、`src/server/` が export する型を経由する。
+3. `src/server/` は `src/discord/` と `src/bridge/` を import しない。
+4. `src/discord/` は `src/server/` と `src/bridge/` を `import type` でだけ import してよい。
+5. `src/bridge/` は `src/discord/` を `import type` でだけ import してよい。`src/bridge/` は `src/server/` を制限なく import してよい。
+6. `src/main.ts` は全ディレクトリを配線する。規則 1・2 は `src/main.ts` にも掛かる。
+7. `src/settings/` は `src/discord/`・`src/server/`・`src/bridge/` を import しない。
+
+テスト (`*.test.ts`) にも同じ規則が掛かる。
+
+`src/discord/` と `src/bridge/` では、型だけの import を `import type { X } from` の形で書く。`import { type X } from` の形は実行時に import 文が残り、規則 4・5 をすり抜けるので、import 元を問わず認めない。
+
+規則は `.oxlintrc.json` の `no-restricted-imports` と `typescript/no-import-type-side-effects` が検査する。`npm run lint` で確かめられる。
+
+`.oxlintrc.json` の `overrides` は、同じルールの設定を置き換える (ルートの設定とは合成しない)。禁止する import を足すときは、ルートの `rules` に加えて、該当する `overrides` にも書く。`no-restricted-imports` を持つ `overrides` は `src/discord/**`・`src/server/**`・`src/bridge/**`・`src/settings/**` の 4 つである。

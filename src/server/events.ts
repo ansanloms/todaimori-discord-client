@@ -2,6 +2,9 @@ import type { ServerEvent } from "@ansanloms/todaimori-server";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import type { Logger } from "../logger.ts";
 
+// 他のディレクトリが server の型を使うときは、ここを経由する。
+export type { ServerEvent } from "@ansanloms/todaimori-server";
+
 // サーバが種別を足すと、ここが欠けて tsc が落ちる。足し忘れに気付くために Record で持つ。
 const knownTypes: Record<ServerEvent["type"], true> = {
   "conversation.running": true,
@@ -27,7 +30,14 @@ export function parseServerEvent(
   try {
     value = JSON.parse(data);
   } catch (error) {
-    logger.warn("イベントの JSON を読めなかったので捨てる。", { err: error });
+    // JSON.parse の例外の文は入力の先頭の断片を含みうるので、WARN には長さだけを載せる。
+    logger.warn("イベントの JSON を読めなかったので捨てる。", {
+      "todaimori.event.data_length": data.length,
+    });
+    logger.debug("イベントの JSON を読めなかった理由。", {
+      err: error,
+      "todaimori.event.data_length": data.length,
+    });
     return undefined;
   }
   if (

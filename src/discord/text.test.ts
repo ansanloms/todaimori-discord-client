@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { escapeCodeFence, truncate } from "./text.ts";
+import { deadlineLine, escapeCodeFence, inline, truncate } from "./text.ts";
 
 test("truncate: 上限ちょうどは切らない", () => {
   assert.equal(truncate("abc", 3), "abc");
@@ -26,4 +26,17 @@ test("escapeCodeFence: 長い連続でも ` が 3 つ並ばない", () => {
   for (let n = 3; n <= 12; n++) {
     assert.ok(!escapeCodeFence("`".repeat(n)).includes("```"), String(n));
   }
+});
+
+test("inline: ` と改行を置き換えてインラインコードにする", () => {
+  assert.equal(inline("a`b\nc"), "`a'b c`");
+});
+
+test("deadlineLine: 読める期限は相対と絶対の時刻を出し、読めなければ undefined", () => {
+  const seconds = Date.parse("2030-01-01T00:10:00Z") / 1000;
+  assert.equal(
+    deadlineLine("2030-01-01T00:10:00Z"),
+    `期限: <t:${seconds}:R> (<t:${seconds}:f>)`,
+  );
+  assert.equal(deadlineLine("not a date"), undefined);
 });

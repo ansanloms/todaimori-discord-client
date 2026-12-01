@@ -1,10 +1,9 @@
-import { MessageFlags } from "discord.js";
 import type {
   ButtonInteraction,
   Interaction,
   ModalSubmitInteraction,
 } from "discord.js";
-import type { ServerEvent } from "@ansanloms/todaimori-server";
+import type { ServerEvent } from "../server/events.ts";
 import type { Logger } from "../logger.ts";
 import type { AnswerApi, ApprovalAnswer } from "../server/answers.ts";
 import {
@@ -13,12 +12,19 @@ import {
   approvalContent,
   approvalResultContent,
   reasonModal,
-  staleContent,
 } from "./approvalView.ts";
 import type { ApprovalOutcome } from "./approvalView.ts";
 import { parseCustomId } from "./customId.ts";
 import { interactionTypeName } from "./interactions.ts";
 import type { PendingEntry, PendingTable } from "./pending.ts";
+import {
+  createRewriter,
+  RETRY_NOTICE,
+  ephemeral,
+  reportAnswer,
+  usableEntry,
+} from "./pendingPost.ts";
+import type { InvalidOutcome } from "./pendingPost.ts";
 import type { Poster } from "./post.ts";
 import { routeConversation } from "./route.ts";
 
@@ -26,7 +32,7 @@ export type ApprovalsOptions = {
   idPrefix: string;
   poster: Pick<Poster, "run">;
   table: PendingTable;
-  answers: AnswerApi;
+  answers: Pick<AnswerApi, "answerApproval">;
   logger: Logger;
 };
 
@@ -37,63 +43,20 @@ export type Approvals = {
   handle(interaction: Interaction): Promise<void>;
 };
 
-const STALE_NOTICE = "この投稿は無効になった。新しい投稿が別にありうる。";
-const NOT_FOUND_NOTICE = "既に答えが出たか、期限が切れたか、打ち切られた。";
-const REJECTED_NOTICE = "送れなかった。";
-const RETRY_NOTICE = "送れなかった。もう一度押す。";
 const BLANK_REASON_NOTICE = "理由が空白だけなので送らない。";
 
 export function createApprovals(options: ApprovalsOptions): Approvals {
   const { idPrefix, poster, table, answers, logger } = options;
 
-  // 解決のイベントを受けた項目の鍵。同期で印を付け、遅れて走る「無効」の書き換えが結果の表示を上書きしないようにする。
-  const settled = new Set<string>();
-
-  // 投稿を書き換える。結果の表示なら成否に関わらず項目を消す。
-  // 「無効」(404) は項目を残す。後から解決のイベントが届けば結果の表示で上書きするため。
-  // 待ち行列の順で走るので、投稿の完了より先に解決が届いても投稿の後になる。
-  const rewrite = (key: string, outcome: ApprovalOutcome) => {
-    const entry = table.get(key);
-    if (entry === undefined) {
-      return;
-    }
-    const invalid = outcome.kind === "invalid";
-    if (invalid && settled.has(key)) {
-      return;
-    }
-    if (!invalid) {
-      settled.add(key);
-    }
-    const { conversationId, channelId } = entry;
-    poster
-      .run(conversationId, channelId, async (channel) => {
-        // 積んだ後に状態が変わりうるので、走る時点で引き直す。
-        const current = table.get(key);
-        if (current?.messageId === undefined) {
-          // 投稿に失敗している。編集する先が無い。
-          return;
-        }
-        if (invalid && settled.has(key)) {
-          // 解決のイベントを受けた後なので、結果の表示を「無効」で潰さない。
-          return;
-        }
-        await channel.edit(current.messageId, {
-          content: approvalResultContent(current.approval, outcome),
-          components: [],
-        });
-      })
-      .then(
-        () => {
-          if (!invalid) {
-            settled.delete(key);
-            table.delete(key);
-          }
-        },
-        (error: unknown) => {
-          logger.error("投稿の書き換えの後始末に失敗した。", { err: error });
-        },
-      );
-  };
+  const rewriter = createRewriter<Exclude<ApprovalOutcome, InvalidOutcome>>({
+    poster,
+    table,
+    logger,
+    render: (entry, outcome) =>
+      entry.kind === "approval"
+        ? approvalResultContent(entry.approval, outcome)
+        : undefined,
+  });
 
   const onRequested = (
     approval: Extract<ServerEvent, { type: "approval.requested" }>["approval"],
@@ -177,9 +140,9 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
           return;
         }
         if (event.type === "approval.resolved") {
-          rewrite(entry.key, { kind: "resolved" });
+          rewriter.settle(entry.key, { kind: "resolved" });
         } else {
-          rewrite(entry.key, {
+          rewriter.settle(entry.key, {
             kind: "rejected",
             reason: event.reason,
             comment: event.comment,
@@ -194,101 +157,52 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
     }
   };
 
-  const ephemeral = (content: string) => ({
-    content,
-    flags: MessageFlags.Ephemeral as const,
-  });
-
-  // 鍵が対応表に無い、または別の投稿の鍵。部品を外して無効にし、新しい投稿が別にありうることを伝える。
-  const handleStale = async (
-    interaction: ButtonInteraction | ModalSubmitInteraction,
-  ) => {
-    logger.debug("対応表に無い投稿の操作を無効として片付ける。");
-    if (interaction.isButton() || interaction.isFromMessage()) {
-      if (interaction.message.components.length === 0) {
-        // 既に結果を表示した投稿。書き換えず、答えが出ていることだけ伝える。
-        await interaction.reply(ephemeral(NOT_FOUND_NOTICE));
-        return;
-      }
-      await interaction.update({
-        content: staleContent(interaction.message.content),
-        components: [],
-      });
-      await interaction.followUp(ephemeral(STALE_NOTICE));
-      return;
-    }
-    await interaction.reply(ephemeral(STALE_NOTICE));
-  };
-
   // deferUpdate 済みの interaction から答えを送り、結果を利用者へ知らせる。
-  const send = async (
+  const send = (
     interaction: ButtonInteraction | ModalSubmitInteraction,
-    entry: PendingEntry,
+    entry: Extract<PendingEntry, { kind: "approval" }>,
     json: ApprovalAnswer,
-  ) => {
-    const context = {
-      "todaimori.conversation.id": entry.conversationId,
-      "todaimori.approval.id": entry.approval.id,
-      "todaimori.approval.answer": json.answer,
-    };
-    let result: { status: number; detail?: string };
-    try {
-      result = await answers.answerApproval(entry.approval.id, json);
-    } catch (error) {
-      logger.error("承認の答えを server へ送れなかった。", {
-        ...context,
-        err: error,
-      });
-      await interaction.followUp(ephemeral(RETRY_NOTICE));
-      return;
-    }
-    if (result.status === 204) {
-      // 投稿の書き換えは解決のイベントに任せる。
-      logger.debug("承認の答えを送った。", {
-        ...context,
-        "todaimori.approval.comment":
-          json.answer === "deny" ? json.comment : undefined,
-      });
-      return;
-    }
-    if (result.status === 404) {
-      logger.debug("承認の答えが 404 だった。", context);
-      await interaction.followUp(ephemeral(NOT_FOUND_NOTICE));
-      rewrite(entry.key, { kind: "invalid" });
-      return;
-    }
-    logger.error("server が承認の答えを受け付けなかった。", {
-      ...context,
-      "http.response.status_code": result.status,
-      "todaimori.failure.detail": result.detail,
-    });
-    if (json.answer === "deny" && json.comment !== undefined) {
-      logger.debug("受け付けられなかった答えの理由。", {
-        "todaimori.approval.id": entry.approval.id,
-        "todaimori.approval.comment": json.comment,
-      });
-    }
-    await interaction.followUp(
-      ephemeral(result.status === 400 ? REJECTED_NOTICE : RETRY_NOTICE),
+  ) =>
+    reportAnswer(
+      interaction,
+      () => answers.answerApproval(entry.approval.id, json),
+      {
+        logger,
+        label: "承認",
+        fields: {
+          "todaimori.conversation.id": entry.conversationId,
+          "todaimori.approval.id": entry.approval.id,
+          "todaimori.approval.answer": json.answer,
+        },
+        debugFields:
+          json.answer === "deny" && json.comment !== undefined
+            ? { "todaimori.approval.comment": json.comment }
+            : undefined,
+        rejectedDebugMessage: "受け付けられなかった答えの理由。",
+        onNotFound: () => rewriter.invalidate(entry.key),
+      },
     );
-  };
 
   const handleButton = async (interaction: ButtonInteraction) => {
     const parsed = parseCustomId(interaction.customId);
-    if (parsed === undefined || parsed.action === "reasonModal") {
+    if (
+      parsed === undefined ||
+      parsed.kind !== "ap" ||
+      parsed.action === "reasonModal"
+    ) {
       logger.warn("対応する処理が無い interaction を受け取った。", {
         "todaimori.discord.interaction.type": "button",
       });
       return;
     }
-    const entry = table.get(parsed.key);
-    // 再起動の前の投稿の鍵が衝突しても答えないよう、投稿の ID も照合する。
-    if (
-      entry === undefined ||
-      entry.kind !== "approval" ||
-      entry.messageId !== interaction.message.id
-    ) {
-      await handleStale(interaction);
+    const entry = await usableEntry(interaction, {
+      table,
+      rewriter,
+      key: parsed.key,
+      kind: "approval",
+      logger,
+    });
+    if (entry === undefined) {
       return;
     }
     if (parsed.action === "reason") {
@@ -308,20 +222,24 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
 
   const handleModal = async (interaction: ModalSubmitInteraction) => {
     const parsed = parseCustomId(interaction.customId);
-    if (parsed === undefined || parsed.action !== "reasonModal") {
+    if (
+      parsed === undefined ||
+      parsed.kind !== "ap" ||
+      parsed.action !== "reasonModal"
+    ) {
       logger.warn("対応する処理が無い interaction を受け取った。", {
         "todaimori.discord.interaction.type": "modal",
       });
       return;
     }
-    const entry = table.get(parsed.key);
-    if (
-      entry === undefined ||
-      entry.kind !== "approval" ||
-      (interaction.isFromMessage() &&
-        entry.messageId !== interaction.message.id)
-    ) {
-      await handleStale(interaction);
+    const entry = await usableEntry(interaction, {
+      table,
+      rewriter,
+      key: parsed.key,
+      kind: "approval",
+      logger,
+    });
+    if (entry === undefined) {
       return;
     }
     const comment = interaction.fields.getTextInputValue(REASON_INPUT_ID);
