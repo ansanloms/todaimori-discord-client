@@ -34,6 +34,8 @@ async function run(outcome: ReloadOutcome): Promise<string> {
     idPrefix: "d",
     stopConversation: async () => 204,
     reload: async () => outcome,
+    listSchedulers: async () => ({ status: 200, items: [] }),
+    triggerScheduler: async () => 204,
   });
   await handle(interaction);
   return (editReply.mock.calls[0].arguments[0] as { content: string }).content;

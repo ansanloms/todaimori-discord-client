@@ -3,6 +3,9 @@ import type { SchedulerDefinition } from "../settings/load.ts";
 
 export type SchedulerBody = { input: string; schedule: string; once: boolean };
 
+// 一覧に出す項目。input は私的になりうるので載せない。
+export type SchedulerItem = { id: string; schedule: string; once: boolean };
+
 export type SchedulerApi = {
   put(
     id: string,
@@ -11,8 +14,9 @@ export type SchedulerApi = {
   list(page: {
     limit: number;
     offset: number;
-  }): Promise<{ status: number; ids: string[] }>;
+  }): Promise<{ status: number; items: SchedulerItem[] }>;
   remove(id: string): Promise<{ status: number }>;
+  trigger(id: string): Promise<{ status: number }>;
 };
 
 export type SyncResult = {
@@ -83,10 +87,17 @@ export function createSchedulerApi(
         init(),
       );
       if (res.status !== 200) {
-        return { status: res.status, ids: [] };
+        return { status: res.status, items: [] };
       }
       const body = await res.json();
-      return { status: 200, ids: body.items.map((item) => item.id) };
+      return {
+        status: 200,
+        items: body.items.map((item) => ({
+          id: item.id,
+          schedule: item.schedule,
+          once: item.once,
+        })),
+      };
     },
     async remove(id) {
       const res = await api.schedulers[":id"].$delete(
@@ -95,7 +106,33 @@ export function createSchedulerApi(
       );
       return { status: res.status };
     },
+    async trigger(id) {
+      const res = await api.schedulers[":id"].trigger.$post(
+        { param: { id } },
+        init(),
+      );
+      return { status: res.status };
+    },
   };
+}
+
+// server の定義を全ページ辿って集める。200 以外のページが出たら、その status で打ち切る。
+// 通信の失敗と打ち切り (reject) は捕まえない。
+// 件数が limit 未満のページで終える。count が総件数かどうかは型から確定できないので頼らない。
+export async function listAllSchedulers(
+  api: SchedulerApi,
+): Promise<{ status: number; items: SchedulerItem[] }> {
+  const items: SchedulerItem[] = [];
+  for (let offset = 0; ; offset += LIST_LIMIT) {
+    const page = await api.list({ limit: LIST_LIMIT, offset });
+    if (page.status !== 200) {
+      return { status: page.status, items: [] };
+    }
+    items.push(...page.items);
+    if (page.items.length < LIST_LIMIT) {
+      return { status: 200, items };
+    }
+  }
 }
 
 // ファイルの定義を server へ登録し、ファイルに無い定義を server から消す。
@@ -124,21 +161,14 @@ export async function syncSchedulers(options: {
     );
   }
 
-  // 件数が limit 未満のページで終える。count が総件数かどうかは型から確定できないので頼らない。
-  const ids: string[] = [];
-  for (let offset = 0; ; offset += LIST_LIMIT) {
-    const page = await api.list({ limit: LIST_LIMIT, offset });
-    if (page.status !== 200) {
-      result.errors.push(
-        `定期実行の一覧を取得できなかった (status ${page.status})。削除は行わなかった。`,
-      );
-      return result;
-    }
-    ids.push(...page.ids);
-    if (page.ids.length < LIST_LIMIT) {
-      break;
-    }
+  const listed = await listAllSchedulers(api);
+  if (listed.status !== 200) {
+    result.errors.push(
+      `定期実行の一覧を取得できなかった (status ${listed.status})。削除は行わなかった。`,
+    );
+    return result;
   }
+  const ids = listed.items.map((item) => item.id);
 
   // 別の client の定義 (接頭辞が違う) には触らない。"d:" は "dev:x" に前方一致しない。
   const owned = `${idPrefix}:`;

@@ -1,4 +1,5 @@
 import { MessageFlags, SlashCommandBuilder } from "discord.js";
+import type { SlashCommandSubcommandBuilder } from "discord.js";
 import type { Client, Interaction } from "discord.js";
 import { interactionTypeName } from "./interactions.ts";
 import type { Logger } from "../logger.ts";
@@ -26,9 +27,14 @@ function fitContent(content: string): string {
   return content.slice(0, end) + TRUNCATED_NOTICE;
 }
 
+// 文字列の必須引数。name は Discord の制約 (小文字、1〜32 文字) に従う。検査は builder の setName が行う。
+export type StringOption = { name: string; description: string };
+
 export type Context<Env> = {
   env: Env;
   channelId: string;
+  // 宣言した引数の値を返す。宣言に無い名前は throw する。
+  option(name: string): string;
   text(content: string): Reply;
 };
 
@@ -40,13 +46,19 @@ export type CommandInteraction = {
   options: {
     getSubcommandGroup(required: false): string | null;
     getSubcommand(): string;
+    getString(name: string, required: true): string;
   };
   deferReply(options: { flags: MessageFlags.Ephemeral }): Promise<unknown>;
   editReply(options: { content: string }): Promise<unknown>;
 };
 
 type Entry<Env extends { logger: Logger }> =
-  | { kind: "command"; description: string; handler: Handler<Env> }
+  | {
+      kind: "command";
+      description: string;
+      options: readonly StringOption[];
+      handler: Handler<Env>;
+    }
   | { kind: "group"; description: string; sub: Commands<Env> };
 
 // サブコマンドとグループを宣言する。名前・説明・処理を 1 箇所に置き、
@@ -59,8 +71,37 @@ export class Commands<Env extends { logger: Logger }> {
     return this.#entries;
   }
 
-  command(name: string, description: string, handler: Handler<Env>): this {
-    this.#add(name, { kind: "command", description, handler });
+  command(name: string, description: string, handler: Handler<Env>): this;
+  command(
+    name: string,
+    description: string,
+    options: readonly StringOption[],
+    handler: Handler<Env>,
+  ): this;
+  command(
+    name: string,
+    description: string,
+    third: Handler<Env> | readonly StringOption[],
+    fourth?: Handler<Env>,
+  ): this {
+    if (typeof third === "function") {
+      this.#add(name, {
+        kind: "command",
+        description,
+        options: [],
+        handler: third,
+      });
+      return this;
+    }
+    if (fourth === undefined) {
+      throw new Error("引数を宣言したサブコマンドには処理が要る。");
+    }
+    this.#add(name, {
+      kind: "command",
+      description,
+      options: third,
+      handler: fourth,
+    });
     return this;
   }
 
@@ -101,14 +142,35 @@ export function slashCommand<Env extends { logger: Logger }>(
     .setName(name)
     .setDescription(description);
   // 振り分けの表。鍵は「stop」「scheduler list」の形で、ログの項目にもそのまま使う。
-  const table = new Map<string, Handler<Env>>();
+  const table = new Map<
+    string,
+    { handler: Handler<Env>; options: readonly StringOption[] }
+  >();
+
+  // サブコマンドを描く。引数は全て必須の文字列である。
+  const describe = (
+    subcommand: SlashCommandSubcommandBuilder,
+    subName: string,
+    entry: { description: string; options: readonly StringOption[] },
+  ) => {
+    subcommand.setName(subName).setDescription(entry.description);
+    for (const option of entry.options) {
+      subcommand.addStringOption((o) =>
+        o
+          .setName(option.name)
+          .setDescription(option.description)
+          .setRequired(true),
+      );
+    }
+    return subcommand;
+  };
 
   for (const [subName, entry] of app.entries) {
     if (entry.kind === "command") {
       builder.addSubcommand((subcommand) =>
-        subcommand.setName(subName).setDescription(entry.description),
+        describe(subcommand, subName, entry),
       );
-      table.set(subName, entry.handler);
+      table.set(subName, { handler: entry.handler, options: entry.options });
       continue;
     }
     // Discord は command → グループ → サブコマンドまでしか入れ子を許さない。
@@ -118,14 +180,17 @@ export function slashCommand<Env extends { logger: Logger }>(
           `グループの中にグループは掛けられない: ${subName} ${innerName}`,
         );
       }
-      table.set(`${subName} ${innerName}`, inner.handler);
+      table.set(`${subName} ${innerName}`, {
+        handler: inner.handler,
+        options: inner.options,
+      });
     }
     builder.addSubcommandGroup((group) => {
       group.setName(subName).setDescription(entry.description);
       for (const [innerName, inner] of entry.sub.entries) {
         if (inner.kind === "command") {
           group.addSubcommand((subcommand) =>
-            subcommand.setName(innerName).setDescription(inner.description),
+            describe(subcommand, innerName, inner),
           );
         }
       }
@@ -160,9 +225,24 @@ export function slashCommand<Env extends { logger: Logger }>(
 
         let content: string;
         try {
-          const reply = await run({
+          // 宣言した引数だけを読む。引数を持たないコマンドでは getString を呼ばない。
+          const values = new Map<string, string>();
+          for (const option of run.options) {
+            values.set(
+              option.name,
+              interaction.options.getString(option.name, true),
+            );
+          }
+          const reply = await run.handler({
             env,
             channelId: interaction.channelId,
+            option: (optionName) => {
+              const value = values.get(optionName);
+              if (value === undefined) {
+                throw new Error(`宣言に無い引数を読んだ: ${optionName}`);
+              }
+              return value;
+            },
             text: (text) => ({ content: text }),
           });
           content = reply.content;
