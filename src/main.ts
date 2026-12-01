@@ -4,7 +4,8 @@ import { createBot } from "./discord/bot.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { subscribeEvents } from "./server/events.ts";
 import { createInteractionEntry } from "./discord/interactions.ts";
-import { createCommandHandler, registerCommands } from "./discord/commands.ts";
+import { todaimori } from "./discord/commands/index.ts";
+import { registerCommands } from "./discord/slash.ts";
 import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
 import { loadSettings } from "./settings/load.ts";
@@ -39,7 +40,7 @@ async function run(config: Config) {
   const onInteraction = createInteractionEntry({
     allowed: { guildId: config.guildId, userId: config.userId },
     logger,
-    handle: createCommandHandler({
+    handle: todaimori.handler({
       logger,
       idPrefix: config.idPrefix,
       stopConversation: async (id) => {
@@ -53,7 +54,7 @@ async function run(config: Config) {
   const client = createBot(logger, { onInteraction });
   // 登録の失敗では起動を止めない。command が古いまま動くだけで、再起動すれば直せる。
   client.once(Events.ClientReady, (readyClient) => {
-    registerCommands(readyClient, config.guildId).then(
+    registerCommands(readyClient, config.guildId, [todaimori.definition]).then(
       () => {
         logger.info("slash command を登録した。");
       },
