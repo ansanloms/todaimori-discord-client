@@ -55,6 +55,9 @@ export function parseServerEvent(
 // そのため close() も handler の処理の完了を待たない。終了時に待ちたい処理は、呼び出し側で管理する。
 export type EventsHandler = {
   onOpen?(): void | Promise<void>;
+  // 接続が終わるたびに呼ぶ。切断・エラー・無通信・status 異常のいずれでも呼び、
+  // onOpen に至らなかった接続でも呼ぶ。close() で止めた場合は呼ばない。
+  onClose?(): void | Promise<void>;
   onEvent(event: ServerEvent): void | Promise<void>;
 };
 
@@ -253,6 +256,7 @@ export function subscribeEvents(
       if (closed) {
         return;
       }
+      invokeHandler(logger, "onClose", () => handler.onClose?.());
       logger.warn("イベントの接続が切れたので繋ぎ直す。", { retryMs, reason });
       await sleep(retryMs);
       retryMs = Math.min(retryMs * 2, maxRetryMs);

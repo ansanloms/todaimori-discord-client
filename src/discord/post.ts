@@ -6,7 +6,12 @@ import { routeConversation } from "./route.ts";
 import { splitMessage } from "./split.ts";
 
 export type ChannelLookup =
-  | { kind: "ok"; guildId: string | null; send(content: string): Promise<void> }
+  | {
+      kind: "ok";
+      guildId: string | null;
+      send(content: string): Promise<void>;
+      sendTyping(): Promise<void>;
+    }
   // fetch が null を返した。
   | { kind: "missing" }
   // メッセージを送れない種類。
@@ -207,6 +212,7 @@ export function discordChannels(
       send: async (content) => {
         await channel.send({ content, allowedMentions: { parse: [] } });
       },
+      sendTyping: () => channel.sendTyping(),
     };
   };
 }

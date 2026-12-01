@@ -3,6 +3,7 @@ import { createInputBridge } from "./bridge/input.ts";
 import { createApi } from "./server/api.ts";
 import { createBot, loginAndWaitReady } from "./discord/bot.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
+import { createTyping } from "./discord/typing.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { subscribeEvents } from "./server/events.ts";
 import { createInteractionEntry } from "./discord/interactions.ts";
@@ -166,6 +167,12 @@ async function run(config: Config) {
     resolveChannel: discordChannels(client),
     logger,
   });
+  const typing = createTyping({
+    idPrefix: config.idPrefix,
+    guildId: config.guildId,
+    resolveChannel: discordChannels(client),
+    logger,
+  });
   const state = createEventState();
 
   const lifecycle = createLifecycle({
@@ -181,6 +188,7 @@ async function run(config: Config) {
             state.reset();
             logger.info("イベントを購読した。");
           },
+          onClose: () => typing.stopAll(),
           onEvent: (event) => {
             logger.debug("イベントを受け取った。", { eventType: event.type });
             try {
@@ -204,11 +212,23 @@ async function run(config: Config) {
                 eventType: event.type,
               });
             }
+            try {
+              typing.onEvent(event);
+            } catch (error) {
+              // 入力中の表示の失敗で投稿を止めない。
+              logger.error("イベントを入力中の表示へ反映できなかった。", {
+                err: error,
+                eventType: event.type,
+              });
+            }
             poster.onEvent(event);
           },
         },
       }),
-    drain: () => poster.drain(),
+    drain: () => {
+      typing.stopAll();
+      return poster.drain();
+    },
     destroy: () => client.destroy(),
     logger,
   });
