@@ -1,39 +1,51 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import { test } from "node:test";
 import { loadConfig } from "./config.ts";
 
+// 必須の変数だけを持つ最小の環境変数。
+const BASE_ENV = {
+  DISCORD_TOKEN: "token",
+  TODAIMORI_CONFIG_DIR: "/tmp/todaimori-config",
+  DISCORD_GUILD_ID: "123456789012345678",
+  DISCORD_USER_ID: "987654321098765432",
+};
+
 test("DISCORD_TOKEN があれば discordToken に入る", () => {
-  const config = loadConfig({ DISCORD_TOKEN: "token" });
+  const config = loadConfig({ ...BASE_ENV });
 
   assert.equal(config.discordToken, "token");
 });
 
 test("DISCORD_TOKEN が未設定なら変数名を含むエラーを投げる", () => {
-  assert.throws(() => loadConfig({}), /DISCORD_TOKEN/);
+  assert.throws(
+    () => loadConfig({ ...BASE_ENV, DISCORD_TOKEN: undefined }),
+    /DISCORD_TOKEN/,
+  );
 });
 
 test("DISCORD_TOKEN が空文字なら変数名を含むエラーを投げる", () => {
-  assert.throws(() => loadConfig({ DISCORD_TOKEN: "" }), /DISCORD_TOKEN/);
+  assert.throws(
+    () => loadConfig({ ...BASE_ENV, DISCORD_TOKEN: "" }),
+    /DISCORD_TOKEN/,
+  );
 });
 
 test("TODAIMORI_SERVER_URL が未設定なら既定値になる", () => {
-  const config = loadConfig({ DISCORD_TOKEN: "token" });
+  const config = loadConfig({ ...BASE_ENV });
 
   assert.equal(config.serverUrl, "http://127.0.0.1:3000");
 });
 
 test("TODAIMORI_SERVER_URL が空文字なら既定値になる", () => {
-  const config = loadConfig({
-    DISCORD_TOKEN: "token",
-    TODAIMORI_SERVER_URL: "",
-  });
+  const config = loadConfig({ ...BASE_ENV, TODAIMORI_SERVER_URL: "" });
 
   assert.equal(config.serverUrl, "http://127.0.0.1:3000");
 });
 
 test("TODAIMORI_SERVER_URL を指定すると serverUrl に入る", () => {
   const config = loadConfig({
-    DISCORD_TOKEN: "token",
+    ...BASE_ENV,
     TODAIMORI_SERVER_URL: "https://example.com:8080",
   });
 
@@ -42,8 +54,7 @@ test("TODAIMORI_SERVER_URL を指定すると serverUrl に入る", () => {
 
 test("TODAIMORI_SERVER_URL が URL として不正なら変数名を含むエラーを投げる", () => {
   assert.throws(
-    () =>
-      loadConfig({ DISCORD_TOKEN: "token", TODAIMORI_SERVER_URL: "not a url" }),
+    () => loadConfig({ ...BASE_ENV, TODAIMORI_SERVER_URL: "not a url" }),
     /TODAIMORI_SERVER_URL/,
   );
 });
@@ -51,29 +62,124 @@ test("TODAIMORI_SERVER_URL が URL として不正なら変数名を含むエラ
 test("TODAIMORI_SERVER_URL が http(s) 以外なら変数名を含むエラーを投げる", () => {
   assert.throws(
     () =>
-      loadConfig({
-        DISCORD_TOKEN: "token",
-        TODAIMORI_SERVER_URL: "ftp://example.com",
-      }),
+      loadConfig({ ...BASE_ENV, TODAIMORI_SERVER_URL: "ftp://example.com" }),
     /TODAIMORI_SERVER_URL/,
   );
 });
 
+test("TODAIMORI_CONFIG_DIR が未設定なら変数名を含むエラーを投げる", () => {
+  assert.throws(
+    () => loadConfig({ ...BASE_ENV, TODAIMORI_CONFIG_DIR: undefined }),
+    /TODAIMORI_CONFIG_DIR/,
+  );
+});
+
+test("TODAIMORI_CONFIG_DIR が空文字なら変数名を含むエラーを投げる", () => {
+  assert.throws(
+    () => loadConfig({ ...BASE_ENV, TODAIMORI_CONFIG_DIR: "" }),
+    /TODAIMORI_CONFIG_DIR/,
+  );
+});
+
+test("TODAIMORI_CONFIG_DIR は絶対パスにして configDir に入る", () => {
+  const config = loadConfig({
+    ...BASE_ENV,
+    TODAIMORI_CONFIG_DIR: "relative/dir",
+  });
+
+  assert.equal(config.configDir, path.resolve("relative/dir"));
+});
+
+test("TODAIMORI_ID_PREFIX が未設定なら discord になる", () => {
+  const config = loadConfig({ ...BASE_ENV });
+
+  assert.equal(config.idPrefix, "discord");
+});
+
+test("TODAIMORI_ID_PREFIX が空文字なら discord になる", () => {
+  const config = loadConfig({ ...BASE_ENV, TODAIMORI_ID_PREFIX: "" });
+
+  assert.equal(config.idPrefix, "discord");
+});
+
+test("TODAIMORI_ID_PREFIX を指定すると idPrefix に入る", () => {
+  const config = loadConfig({ ...BASE_ENV, TODAIMORI_ID_PREFIX: "my_bot-2" });
+
+  assert.equal(config.idPrefix, "my_bot-2");
+});
+
+test("TODAIMORI_ID_PREFIX に使えない文字があれば変数名を含むエラーを投げる", () => {
+  for (const value of ["a:b", "a.b", "-a", "_a", "日本語", "a b"]) {
+    assert.throws(
+      () => loadConfig({ ...BASE_ENV, TODAIMORI_ID_PREFIX: value }),
+      /TODAIMORI_ID_PREFIX/,
+      value,
+    );
+  }
+});
+
+test("DISCORD_GUILD_ID が未設定・空文字なら変数名を含むエラーを投げる", () => {
+  for (const value of [undefined, ""]) {
+    assert.throws(
+      () => loadConfig({ ...BASE_ENV, DISCORD_GUILD_ID: value }),
+      /DISCORD_GUILD_ID/,
+    );
+  }
+});
+
+test("DISCORD_GUILD_ID が数字だけでなければ変数名を含むエラーを投げる", () => {
+  assert.throws(
+    () => loadConfig({ ...BASE_ENV, DISCORD_GUILD_ID: "12ab" }),
+    /DISCORD_GUILD_ID/,
+  );
+});
+
+test("DISCORD_GUILD_ID は文字列のまま guildId に入る", () => {
+  const config = loadConfig({
+    ...BASE_ENV,
+    DISCORD_GUILD_ID: "0123456789012345678901",
+  });
+
+  assert.equal(config.guildId, "0123456789012345678901");
+});
+
+test("DISCORD_USER_ID が未設定・空文字なら変数名を含むエラーを投げる", () => {
+  for (const value of [undefined, ""]) {
+    assert.throws(
+      () => loadConfig({ ...BASE_ENV, DISCORD_USER_ID: value }),
+      /DISCORD_USER_ID/,
+    );
+  }
+});
+
+test("DISCORD_USER_ID が数字だけでなければ変数名を含むエラーを投げる", () => {
+  assert.throws(
+    () => loadConfig({ ...BASE_ENV, DISCORD_USER_ID: "user" }),
+    /DISCORD_USER_ID/,
+  );
+});
+
+test("DISCORD_USER_ID は文字列のまま userId に入る", () => {
+  const config = loadConfig({ ...BASE_ENV });
+
+  assert.equal(config.userId, "987654321098765432");
+});
+
 test("LOG_LEVEL が未設定なら info になる", () => {
-  const config = loadConfig({ DISCORD_TOKEN: "token" });
+  const config = loadConfig({ ...BASE_ENV });
 
   assert.equal(config.logLevel, "info");
 });
 
 test("LOG_LEVEL が空文字なら info になる", () => {
-  const config = loadConfig({ DISCORD_TOKEN: "token", LOG_LEVEL: "" });
+  const config = loadConfig({ ...BASE_ENV, LOG_LEVEL: "" });
 
   assert.equal(config.logLevel, "info");
 });
 
 test("LOG_LEVEL に 4 つの水準を指定すると logLevel に入る", () => {
   for (const level of ["error", "warn", "info", "debug"] as const) {
-    const config = loadConfig({ DISCORD_TOKEN: "token", LOG_LEVEL: level });
+    const config = loadConfig({ ...BASE_ENV, LOG_LEVEL: level });
 
     assert.equal(config.logLevel, level);
   }
@@ -81,7 +187,7 @@ test("LOG_LEVEL に 4 つの水準を指定すると logLevel に入る", () => 
 
 test("LOG_LEVEL が不正なら変数名を含み、値を含まないエラーを投げる", () => {
   assert.throws(
-    () => loadConfig({ DISCORD_TOKEN: "token", LOG_LEVEL: "bogus" }),
+    () => loadConfig({ ...BASE_ENV, LOG_LEVEL: "bogus" }),
     (error: unknown) =>
       error instanceof Error &&
       /LOG_LEVEL/.test(error.message) &&

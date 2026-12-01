@@ -1,13 +1,23 @@
+import path from "node:path";
 import { LOG_LEVELS, type LogLevel } from "./logger.ts";
 
 export type Config = {
   discordToken: string;
   serverUrl: string;
-  logLevel: LogLevel;
+  configDir: string; // TODAIMORI_CONFIG_DIR
+  idPrefix: string; // TODAIMORI_ID_PREFIX
+  guildId: string; // DISCORD_GUILD_ID
+  userId: string; // DISCORD_USER_ID
+  logLevel: LogLevel; // LOG_LEVEL
 };
 
 const DEFAULT_SERVER_URL = "http://127.0.0.1:3000";
+const DEFAULT_ID_PREFIX = "discord";
 const DEFAULT_LOG_LEVEL: LogLevel = "info";
+
+// 接頭辞に ":" と "." を許さない。照合を "<prefix>:" で行えば、前方一致する接頭辞同士でも取り違えない。
+const ID_PREFIX_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const DISCORD_ID_PATTERN = /^\d+$/;
 
 function isLogLevel(value: string): value is LogLevel {
   return (LOG_LEVELS as readonly string[]).includes(value);
@@ -31,6 +41,40 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     );
   }
 
+  // 存在の確認はここでは行わない。設定ディレクトリの読み込みが行う。
+  const rawConfigDir = env.TODAIMORI_CONFIG_DIR;
+  if (!rawConfigDir) {
+    throw new Error("環境変数 TODAIMORI_CONFIG_DIR は必須である。");
+  }
+  const configDir = path.resolve(rawConfigDir);
+
+  const idPrefix = env.TODAIMORI_ID_PREFIX || DEFAULT_ID_PREFIX;
+  if (!ID_PREFIX_PATTERN.test(idPrefix)) {
+    throw new Error(
+      "環境変数 TODAIMORI_ID_PREFIX は英数字で始まり、英数字・_・- だけからなる必要がある。",
+    );
+  }
+
+  const guildId = env.DISCORD_GUILD_ID;
+  if (!guildId) {
+    throw new Error("環境変数 DISCORD_GUILD_ID は必須である。");
+  }
+  if (!DISCORD_ID_PATTERN.test(guildId)) {
+    throw new Error(
+      "環境変数 DISCORD_GUILD_ID は数字だけの文字列である必要がある。",
+    );
+  }
+
+  const userId = env.DISCORD_USER_ID;
+  if (!userId) {
+    throw new Error("環境変数 DISCORD_USER_ID は必須である。");
+  }
+  if (!DISCORD_ID_PATTERN.test(userId)) {
+    throw new Error(
+      "環境変数 DISCORD_USER_ID は数字だけの文字列である必要がある。",
+    );
+  }
+
   // 値そのものはメッセージに含めない。
   const logLevel = env.LOG_LEVEL || DEFAULT_LOG_LEVEL;
   if (!isLogLevel(logLevel)) {
@@ -39,5 +83,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     );
   }
 
-  return { discordToken, serverUrl, logLevel };
+  return {
+    discordToken,
+    serverUrl,
+    configDir,
+    idPrefix,
+    guildId,
+    userId,
+    logLevel,
+  };
 }

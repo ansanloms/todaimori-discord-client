@@ -4,9 +4,28 @@ import { type Config, loadConfig } from "./config.ts";
 import { subscribeEvents } from "./events.ts";
 import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
+import { loadSettings } from "./settings.ts";
 
 async function run(config: Config) {
   const logger = createLogger({ level: config.logLevel });
+
+  let settings: Awaited<ReturnType<typeof loadSettings>>;
+  try {
+    settings = await loadSettings(config.configDir, config.idPrefix);
+  } catch (error) {
+    logger.error("設定ディレクトリの読み込みに失敗した。", { err: error });
+    process.exitCode = 1;
+    return;
+  }
+  for (const warning of settings.warnings) {
+    logger.warn("設定の読み込みで警告が出た。", { detail: warning });
+  }
+  logger.info("設定を読み込んだ。", {
+    channels: settings.conversations.channels.size,
+    threads: settings.conversations.threads.size,
+    schedulers: settings.schedulers.definitions.size,
+  });
+
   const api = createApi(config.serverUrl);
   // path の prefix まで含めて出す。userinfo と query は秘密を含みうるので出さない。
   const eventsUrl = api.events.$url();
