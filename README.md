@@ -19,4 +19,4 @@ bot を Discord に用意する手順は [docs/discord-setup.md](docs/discord-se
 - [docs/discord-setup.md](docs/discord-setup.md): Discord 側の準備 (scope・権限・intent・Developer Portal の設定)
 - [docs/behavior.md](docs/behavior.md): 動作 (発言の入力、応答の投稿、承認、質問、定期実行、slash command)
 - [docs/logging.md](docs/logging.md): ログの形式、水準、載せないもの
-- [docs/development.md](docs/development.md): src の構成と import の規則
+- [docs/development.md](docs/development.md): src の構成と import の規則、E2E 試験の手順
