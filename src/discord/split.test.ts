@@ -35,25 +35,6 @@ test("splitMessage: surrogate pair の間では切らない", () => {
   assert.deepEqual(pieces, ["abc", "\u{1F600}de", "f"]);
 });
 
-test("splitMessage: コードブロックの途中で切れたら閉じて開き直す (言語名つき)", () => {
-  const text = "```ts\nline1\nline2\nline3\n```";
-  const pieces = splitMessage(text, 22);
-  assert.deepEqual(pieces, ["```ts\nline1\nline2\n```", "```ts\nline3\n```"]);
-  for (const piece of pieces) {
-    assert.ok(piece.length <= 22);
-  }
-});
-
-test("splitMessage: コードブロックの途中で切れたら閉じて開き直す (言語名なし)", () => {
-  const text = "```\nline1\nline2\nline3\n```";
-  const pieces = splitMessage(text, 16);
-  assert.deepEqual(pieces, [
-    "```\nline1\n```",
-    "```\nline2\n```",
-    "```\nline3\n```",
-  ]);
-});
-
 test("splitMessage: 空白だけの text は空配列を返す", () => {
   assert.deepEqual(splitMessage(""), []);
   assert.deepEqual(splitMessage("  \n\n \t"), []);
@@ -61,15 +42,6 @@ test("splitMessage: 空白だけの text は空配列を返す", () => {
 
 test("splitMessage: 断片の中身は trim しない", () => {
   assert.deepEqual(splitMessage("  a  ", 100), ["  a  "]);
-});
-
-test("splitMessage: 開き直しの行だけで上限を使い切る入力でも前へ進む", () => {
-  const text = `\`\`\`${"x".repeat(30)}\n${"y".repeat(100)}`;
-  const pieces = splitMessage(text, 20);
-  assert.ok(pieces.length > 0);
-  for (const piece of pieces) {
-    assert.ok(piece.length <= 22, `${piece.length}`);
-  }
 });
 
 test("splitMessage: すべての断片が上限以下になる", () => {
@@ -82,53 +54,18 @@ test("splitMessage: すべての断片が上限以下になる", () => {
   }
 });
 
-test("splitMessage: 開きの行の直後で切らず、中身が空のコードブロックの断片を出さない", () => {
-  const text = "intro text\n```py\nprint(1)\nprint(2)\n```";
-  const limit = 14;
-  const pieces = splitMessage(text, limit);
-  const bodies: string[] = [];
-  for (const piece of pieces) {
-    assert.ok(piece.length <= limit, `${piece.length}`);
-    const content = piece
-      .split("\n")
-      .filter((line) => !line.trimStart().startsWith("```"))
-      .join("\n");
-    assert.notEqual(content.trim(), "", piece);
-    bodies.push(content);
-  }
-  const strip = (value: string) => value.replace(/\s+/g, "");
-  const original = text
-    .split("\n")
-    .filter((line) => !line.trimStart().startsWith("```"))
-    .join("\n");
-  assert.equal(strip(bodies.join("")), strip(original));
-});
-
-test("splitMessage: 3 連のバッククォートで始まる 1 行だけの応答は失われない", () => {
-  assert.deepEqual(splitMessage("```ls -la```"), ["```ls -la```"]);
-});
-
-test("splitMessage: 空のコードブロックだけの応答はそのまま返す", () => {
-  assert.deepEqual(splitMessage("```\n```"), ["```\n```"]);
-});
-
-test("splitMessage: 行頭が 3 連のバッククォートの行だけの本文でも中身が失われない", () => {
-  const lines = ["```a```", "```b```", "```c```"];
-  const pieces = splitMessage(lines.join("\n"), 12);
-  const joined = pieces.join("\n");
-  for (const line of lines) {
-    assert.ok(joined.includes(line), `${line}: ${JSON.stringify(pieces)}`);
-  }
-  for (const piece of pieces) {
-    assert.ok(piece.length <= 12, `${piece.length}`);
+test("splitMessage: 全断片を繋ぐと元の本文に一致する", () => {
+  const text = "文章です。\n".repeat(50) + "\n" + "終わり。\n".repeat(30);
+  for (const limit of [7, 50, 333, 2000]) {
+    assert.equal(splitMessage(text, limit).join(""), text);
   }
 });
 
-test("splitMessage: 開きの行と閉じの行だけの断片を出さない", () => {
-  const pieces = splitMessage("intro text\n```py\nprint(1)\nprint(2)\n```", 14);
-  assert.ok(pieces.length > 0);
-  for (const piece of pieces) {
-    assert.notEqual(piece.trim(), "```py\n```");
-    assert.notEqual(piece.trim(), "```py```");
-  }
+test("splitMessage: コードブロックの途中で分けても fence の行を足さない", () => {
+  const text = `\`\`\`ts\n${"const a = 1;\n".repeat(20)}\`\`\`\n`;
+  const pieces = splitMessage(text, 50);
+  assert.ok(pieces.length > 1);
+  assert.equal(pieces.join(""), text);
+  const count = (value: string) => value.split("```").length - 1;
+  assert.equal(count(pieces.join("")), count(text));
 });
