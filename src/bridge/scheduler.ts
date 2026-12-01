@@ -1,8 +1,7 @@
 import { unlink } from "node:fs/promises";
-import type { ServerEvent } from "@ansanloms/todaimori-server";
+import type { ServerEvent } from "../server/events.ts";
 import type { PlaceLookup } from "../discord/place.ts";
-import { createSerialQueue } from "../discord/queue.ts";
-import { routeConversation } from "../discord/route.ts";
+import type { SerialQueue } from "../discord/queue.ts";
 import type { Logger } from "../logger.ts";
 import type { Api } from "../server/api.ts";
 import type { SchedulerDefinition, Settings } from "../settings/load.ts";
@@ -19,6 +18,10 @@ export type SchedulerBridgeOptions = {
   isBusy(conversationId: string): boolean;
   sender: Sender;
   lookupPlace(channelId: string): Promise<PlaceLookup>;
+  // 同じ一時的な会話に対する処理 (発火の流れと、idle の後の DELETE) を届いた順に 1 つずつ走らせる。
+  queue: Pick<SerialQueue, "push">;
+  // 会話 ID が定期実行の一時的な会話かを返す。
+  isSchedulerConversation(id: string): boolean;
   // 既定は node:fs/promises の unlink。
   removeFile?(path: string): Promise<void>;
   logger: Logger;
@@ -52,6 +55,8 @@ export function createSchedulerBridge(
     isBusy,
     sender,
     lookupPlace,
+    queue,
+    isSchedulerConversation,
     logger,
   } = options;
   // server が持つ定期実行の ID。
@@ -66,8 +71,6 @@ export function createSchedulerBridge(
   // - starting: 発火を受けて着手した。server はこの実行をまだ知らない。
   // - accepted: sender.send が true を返した。server が実行を知っていて、conversation.idle まで続く。
   const phases = new Map<string, "starting" | "accepted">();
-  // 同じ一時的な会話に対する処理 (発火の流れと、idle の後の DELETE) を届いた順に 1 つずつ走らせる。
-  const queue = createSerialQueue();
 
   // DELETE して成功 (204・404) なら true。それ以外と例外は error のログを出して false。
   const deleteConversation = async (id: string): Promise<boolean> => {
@@ -249,7 +252,7 @@ export function createSchedulerBridge(
   };
 
   const onIdle = (id: string): void => {
-    if (routeConversation(idPrefix, id).kind !== "scheduler") {
+    if (!isSchedulerConversation(id)) {
       return;
     }
     phases.delete(id);
