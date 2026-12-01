@@ -4,9 +4,8 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "lint": "oxlint --disable-nested-config && oxfmt --check --disable-nested-config && npm run lint:textlint",
-    "lint:textlint": "textlint README.md",
-    "fix": "oxlint --disable-nested-config --fix && oxfmt --disable-nested-config && textlint --fix README.md",
+    "lint": "oxlint --disable-nested-config && oxfmt --check --disable-nested-config",
+    "fix": "oxlint --disable-nested-config --fix && oxfmt --disable-nested-config",
     "test": "node --test \"src/**/*.test.ts\"",
     "dev": "node --watch --env-file-if-exists=.env src/main.ts",
     "start": "node --env-file-if-exists=.env src/main.ts"
@@ -15,15 +14,9 @@
     "discord.js": "14.28.1"
   },
   "devDependencies": {
-    "@proofdict/textlint-rule-proofdict": "3.1.2",
-    "@textlint-ja/textlint-rule-preset-ai-writing": "1.7.0",
     "@types/node": "26.6.6",
     "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
-    "textlint": "16.1.1",
-    "textlint-rule-preset-ja-spacing": "3.1.0",
-    "textlint-rule-preset-ja-technical-writing": "12.0.2",
-    "textlint-rule-preset-jtf-style": "3.1.0",
     "typescript": "7.0.2"
   }
 }

@@ -18,7 +18,7 @@ todaimori-server に接続する Discord client である。現状は Discord ga
 ## 開発用のコマンド
 
 - `npm run check`: 型を検査する。
-- `npm run lint`: oxlint、oxfmt、textlint を実行する。
+- `npm run lint`: oxlint、oxfmt を実行する。
 - `npm run fix`: lint の指摘を自動で直す。
 - `npm test`: テストを実行する。
 - `npm run dev`: ファイルの変更を監視して再起動する。
