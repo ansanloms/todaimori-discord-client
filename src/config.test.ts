@@ -177,23 +177,49 @@ test("DISCORD_USER_ID は文字列のまま userId に入る", () => {
   assert.equal(config.userId, "987654321098765432");
 });
 
-test("LOG_LEVEL が未設定なら info になる", () => {
+test("LOG_LEVEL が未設定なら INFO になる", () => {
   const config = loadConfig({ ...BASE_ENV });
 
-  assert.equal(config.logLevel, "info");
+  assert.equal(config.logLevel, "INFO");
 });
 
-test("LOG_LEVEL が空文字なら info になる", () => {
+test("LOG_LEVEL が空文字なら INFO になる", () => {
   const config = loadConfig({ ...BASE_ENV, LOG_LEVEL: "" });
 
-  assert.equal(config.logLevel, "info");
+  assert.equal(config.logLevel, "INFO");
 });
 
 test("LOG_LEVEL に 4 つの水準を指定すると logLevel に入る", () => {
-  for (const level of ["error", "warn", "info", "debug"] as const) {
+  for (const level of ["ERROR", "WARN", "INFO", "DEBUG"] as const) {
     const config = loadConfig({ ...BASE_ENV, LOG_LEVEL: level });
 
     assert.equal(config.logLevel, level);
+  }
+});
+
+test("LOG_LEVEL は大文字と小文字を区別せず、大文字に直して logLevel に入る", () => {
+  for (const [input, expected] of [
+    ["error", "ERROR"],
+    ["Warn", "WARN"],
+    ["info", "INFO"],
+    ["dEbUg", "DEBUG"],
+  ] as const) {
+    const config = loadConfig({ ...BASE_ENV, LOG_LEVEL: input });
+
+    assert.equal(config.logLevel, expected);
+  }
+});
+
+test("LOG_LEVEL に ASCII でない文字を含む値は、大文字に直すと水準になっても不正として扱う", () => {
+  for (const value of ["ınfo", "ınfo ", "dEbuğ", "ＩＮＦＯ"]) {
+    assert.throws(
+      () => loadConfig({ ...BASE_ENV, LOG_LEVEL: value }),
+      (error: unknown) =>
+        error instanceof Error &&
+        /LOG_LEVEL/.test(error.message) &&
+        !error.message.includes(value),
+      value,
+    );
   }
 });
 

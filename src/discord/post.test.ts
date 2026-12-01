@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ServerEvent } from "@ansanloms/todaimori-server";
-import { createLogger } from "../logger.ts";
+import { collectingLogger } from "../testing/logs.ts";
 import { type ChannelLookup, createPoster } from "./post.ts";
-
-type Log = Record<string, unknown>;
 
 async function flush() {
   for (let i = 0; i < 20; i++) {
@@ -42,13 +40,7 @@ function setup(
 ) {
   const sent: { channelId: string; content: string }[] = [];
   const resolved: string[] = [];
-  const logs: Log[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      logs.push(JSON.parse(line) as Log);
-    },
-  });
+  const { logger, logs } = collectingLogger();
   const poster = createPoster({
     idPrefix: "discord",
     guildId: "g1",
@@ -121,7 +113,7 @@ test("createPoster: 別ギルドの channel には送らず warn を出す", asy
   poster.onEvent(messageCreated("discord:100", "hi"));
   await poster.drain();
   assert.deepEqual(sent, []);
-  assert.ok(logs.some((l) => l.level === "warn"));
+  assert.ok(logs().some((l) => l.severityText === "WARN"));
 });
 
 test("createPoster: DM (guildId が null) の channel には送らない", async () => {
@@ -146,7 +138,7 @@ test("createPoster: missing と unsendable では送らず warn を出す", asyn
     poster.onEvent(messageCreated("discord:100", "hi"));
     await poster.drain();
     assert.ok(
-      logs.some((l) => l.level === "warn"),
+      logs().some((l) => l.severityText === "WARN"),
       kind,
     );
   }
@@ -174,9 +166,9 @@ test("createPoster: 送信が失敗したら残りの断片を捨て、次の Me
   await poster.drain();
   assert.equal(attempts.length, 2);
   assert.equal(attempts[1], "next");
-  const error = logs.find((l) => l.level === "error");
-  assert.equal(error?.conversationId, "discord:100");
-  assert.equal(error?.channelId, "100");
+  const error = logs().find((l) => l.severityText === "ERROR");
+  assert.equal(error?.attributes["todaimori.conversation.id"], "discord:100");
+  assert.equal(error?.attributes["todaimori.discord.channel.id"], "100");
 });
 
 test("createPoster: failure は固定文を送り、detail は送信内容に含めずログに残す", async () => {
@@ -188,7 +180,11 @@ test("createPoster: failure は固定文を送り、detail は送信内容に含
     ["応答の生成に失敗した。"],
   );
   assert.ok(
-    logs.some((l) => l.level === "error" && l.detail === "secret detail"),
+    logs().some(
+      (l) =>
+        l.severityText === "ERROR" &&
+        l.attributes["todaimori.failure.detail"] === "secret detail",
+    ),
   );
 });
 
@@ -197,7 +193,13 @@ test("createPoster: scheduler の failure は送らず detail をログに残す
   poster.onEvent(failure("discord:sched:daily", "why"));
   await poster.drain();
   assert.deepEqual(resolved, []);
-  assert.ok(logs.some((l) => l.level === "error" && l.detail === "why"));
+  assert.ok(
+    logs().some(
+      (l) =>
+        l.severityText === "ERROR" &&
+        l.attributes["todaimori.failure.detail"] === "why",
+    ),
+  );
 });
 
 test("createPoster: foreign と scheduler の応答では resolveChannel を呼ばない", async () => {
@@ -221,10 +223,10 @@ test("createPoster: 対象外の種類のイベントは何もしない", async 
   poster.onEvent({ type: "other" } as unknown as ServerEvent);
   await poster.drain();
   assert.deepEqual(resolved, []);
-  assert.deepEqual(logs, []);
+  assert.deepEqual(logs(), []);
 });
 
-test("createPoster: 応答の本文は debug 以外のログに出ない", async () => {
+test("createPoster: 応答の本文は DEBUG 以外のログに出ない", async () => {
   const text = "ひみつの本文";
   const { poster, logs } = setup(async () => {
     throw new Error("boom");
@@ -233,23 +235,23 @@ test("createPoster: 応答の本文は debug 以外のログに出ない", async
   poster.onEvent(messageCreated("slack:1", text));
   poster.onEvent(messageCreated("discord:abc", text));
   await poster.drain();
-  for (const log of logs) {
-    if (log.level !== "debug") {
+  for (const log of logs()) {
+    if (log.severityText !== "DEBUG") {
       assert.equal(JSON.stringify(log).includes(text), false);
     }
   }
-  assert.ok(logs.some((l) => l.level === "debug" && l.text === text));
+  assert.ok(
+    logs().some(
+      (l) =>
+        l.severityText === "DEBUG" &&
+        l.attributes["todaimori.message.text"] === text,
+    ),
+  );
 });
 
 test("createPoster: drain は上限を過ぎたら warn を出して解決する", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const logs: Log[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      logs.push(JSON.parse(line) as Log);
-    },
-  });
+  const { logger, logs } = collectingLogger();
   const poster = createPoster({
     idPrefix: "discord",
     guildId: "g1",
@@ -262,18 +264,18 @@ test("createPoster: drain は上限を過ぎたら warn を出して解決する
   await Promise.resolve();
   t.mock.timers.tick(500);
   await draining;
-  assert.ok(logs.some((l) => l.level === "warn" && l.pending === 1));
+  assert.ok(
+    logs().some(
+      (l) =>
+        l.severityText === "WARN" &&
+        l.attributes["todaimori.discord.post.pending_count"] === 1,
+    ),
+  );
 });
 
 test("createPoster: drain の上限を過ぎたら、送信中の応答の残りの断片を送らない", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const logs: Log[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      logs.push(JSON.parse(line) as Log);
-    },
-  });
+  const { logger, logs } = collectingLogger();
   const sent: string[] = [];
   let release: () => void = () => {};
   const gate = new Promise<void>((resolve) => {
@@ -310,12 +312,17 @@ test("createPoster: drain の上限を過ぎたら、送信中の応答の残り
   release();
   await flush();
   assert.equal(sent.length, 1);
-  const skipped = logs.find(
-    (l) => l.level === "warn" && typeof l.skipped === "number",
+  const skipped = logs().find(
+    (l) =>
+      l.severityText === "WARN" &&
+      typeof l.attributes["todaimori.discord.post.skipped_count"] === "number",
   );
-  assert.equal(skipped?.conversationId, "discord:100");
-  assert.equal(skipped?.channelId, "100");
-  assert.ok((skipped?.skipped as number) >= 1);
+  assert.equal(skipped?.attributes["todaimori.conversation.id"], "discord:100");
+  assert.equal(skipped?.attributes["todaimori.discord.channel.id"], "100");
+  assert.ok(
+    (skipped?.attributes["todaimori.discord.post.skipped_count"] as number) >=
+      1,
+  );
 });
 
 test("createPoster: invalid の failure は detail を error に残し、投稿しない", async () => {
@@ -323,17 +330,17 @@ test("createPoster: invalid の failure は detail を error に残し、投稿�
   poster.onEvent(failure("discord:abc", "why"));
   await poster.drain();
   assert.deepEqual(resolved, []);
-  assert.ok(logs.some((l) => l.level === "error" && l.detail === "why"));
+  assert.ok(
+    logs().some(
+      (l) =>
+        l.severityText === "ERROR" &&
+        l.attributes["todaimori.failure.detail"] === "why",
+    ),
+  );
 });
 
 function runSetup(overrides?: Partial<Extract<ChannelLookup, { kind: "ok" }>>) {
-  const logs: Log[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      logs.push(JSON.parse(line) as Log);
-    },
-  });
+  const { logger, logs } = collectingLogger();
   const poster = createPoster({
     idPrefix: "discord",
     guildId: "g1",
@@ -379,7 +386,7 @@ test("createPoster.run: channel を使えなければ task を呼ばず false �
   });
   assert.equal(ok, false);
   assert.equal(called, false);
-  assert.ok(logs.some((l) => l.level === "warn"));
+  assert.ok(logs().some((l) => l.severityText === "WARN"));
 });
 
 test("createPoster.run: task が投げたら error を残して false を返す", async () => {
@@ -388,7 +395,7 @@ test("createPoster.run: task が投げたら error を残して false を返す"
     throw new Error("boom");
   });
   assert.equal(ok, false);
-  assert.ok(logs.some((l) => l.level === "error"));
+  assert.ok(logs().some((l) => l.severityText === "ERROR"));
 });
 
 test("createPoster.run: drain の後は積めず false を返す", async () => {
@@ -396,5 +403,5 @@ test("createPoster.run: drain の後は積めず false を返す", async () => {
   await poster.drain();
   const ok = await poster.run("discord:100", "100", async () => {});
   assert.equal(ok, false);
-  assert.ok(logs.some((l) => l.level === "warn"));
+  assert.ok(logs().some((l) => l.severityText === "WARN"));
 });

@@ -4,7 +4,7 @@ import { InteractionType } from "discord.js";
 import type { ResetOutcome } from "../../bridge/input.ts";
 import { slashCommand } from "../slash.ts";
 import { reset } from "./reset.ts";
-import { createLogger } from "../../logger.ts";
+import { collectingLogger } from "../../testing/logs.ts";
 
 function fakeInteraction(channelId = "channel-1", channel: unknown = null) {
   const deferReply = mock.fn(async (_options: unknown) => {});
@@ -26,7 +26,7 @@ function fakeInteraction(channelId = "channel-1", channel: unknown = null) {
 }
 
 function setup(resetConversation: (place: any) => Promise<ResetOutcome>) {
-  const logger = createLogger({ level: "debug", write: () => {} });
+  const logger = collectingLogger("DEBUG").logger;
   const handle = slashCommand(
     "todaimori",
     "todaimori を操作する。",

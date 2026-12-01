@@ -2,15 +2,13 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { MessageFlags } from "discord.js";
 import type { ServerEvent } from "@ansanloms/todaimori-server";
-import { createLogger } from "../logger.ts";
+import { collectingLogger } from "../testing/logs.ts";
 import type { ApprovalAnswer } from "../server/answers.ts";
 import type { Approval } from "../server/state.ts";
 import { createApprovals } from "./approvals.ts";
 import { createPendingTable } from "./pending.ts";
 import { createPoster } from "./post.ts";
 import type { ComponentMessage } from "./post.ts";
-
-type Log = Record<string, unknown>;
 
 async function flush() {
   for (let i = 0; i < 20; i++) {
@@ -53,13 +51,7 @@ type Setup = {
 };
 
 function setup(options: Setup = {}) {
-  const logs: Log[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      logs.push(JSON.parse(line) as Log);
-    },
-  });
+  const { logger, logs } = collectingLogger();
   const posts: { channelId: string; message: ComponentMessage }[] = [];
   const edits: {
     channelId: string;
@@ -211,7 +203,7 @@ test("approval.requested: 投稿先を決められない会話は warn を出し
   );
   await flush();
   assert.deepEqual(s.posts, []);
-  assert.ok(s.logs.some((l) => l.level === "warn"));
+  assert.ok(s.logs().some((l) => l.severityText === "WARN"));
 });
 
 test("approval.requested: 投稿に失敗したら項目を消す", async () => {
@@ -224,7 +216,7 @@ test("approval.requested: 投稿に失敗したら項目を消す", async () => 
   await flush();
   assert.equal(s.table.get("k1"), undefined);
   assert.equal(s.table.findByServerId("approval", "srv-1"), undefined);
-  assert.ok(s.logs.some((l) => l.level === "error"));
+  assert.ok(s.logs().some((l) => l.severityText === "ERROR"));
 });
 
 test("approval.requested: 別ギルドの channel なら項目を消す", async () => {
@@ -374,7 +366,7 @@ test("送信が 404: 知らせ、無効に書き換えて部品を外すが、�
   assert.ok(s.edits[0]?.message.content.includes("この投稿は無効になった。"));
   assert.deepEqual(s.edits[0]?.message.components, []);
   assert.ok(s.table.get("k1") !== undefined);
-  assert.ok(!s.logs.some((l) => l.level === "error"));
+  assert.ok(!s.logs().some((l) => l.severityText === "ERROR"));
 });
 
 test("送信が 404 の後に解決が届くと、結果の表示で上書きして項目を消す", async () => {
@@ -428,10 +420,10 @@ test("送信が 400: 送れなかったと知らせ、部品を残して error �
   );
   assert.deepEqual(s.edits, []);
   assert.ok(s.table.get("k1") !== undefined);
-  const error = s.logs.find((l) => l.level === "error");
-  assert.equal(error?.status, 400);
-  assert.equal(error?.detail, "bad");
-  assert.equal(error?.answer, "allowAlways");
+  const error = s.logs().find((l) => l.severityText === "ERROR");
+  assert.equal(error?.attributes["http.response.status_code"], 400);
+  assert.equal(error?.attributes["todaimori.failure.detail"], "bad");
+  assert.equal(error?.attributes["todaimori.approval.answer"], "allowAlways");
 });
 
 test("送信が 5xx・通信の失敗: もう一度押すよう知らせ、部品を残す", async () => {
@@ -451,7 +443,7 @@ test("送信が 5xx・通信の失敗: もう一度押すよう知らせ、部�
     );
     assert.deepEqual(s.edits, []);
     assert.ok(s.table.get("k1") !== undefined);
-    assert.ok(s.logs.some((l) => l.level === "error"));
+    assert.ok(s.logs().some((l) => l.severityText === "ERROR"));
   }
 });
 
@@ -542,7 +534,7 @@ test("対応する処理が無い custom_id は warn を出して何も応答し
   const { interaction, calls } = buttonInteraction("unknown");
   await s.approvals.handle(interaction);
   assert.deepEqual(calls, []);
-  const warn = s.logs.find((l) => l.level === "warn");
+  const warn = s.logs().find((l) => l.severityText === "WARN");
   assert.ok(warn);
   assert.ok(!JSON.stringify(warn).includes("unknown"));
 });
@@ -557,12 +549,12 @@ test("input と comment は debug にだけ載せる", async () => {
   );
   await s.approvals.handle(interaction);
   await flush();
-  for (const log of s.logs.filter((l) => l.level !== "debug")) {
+  for (const log of s.logs().filter((l) => l.severityText !== "DEBUG")) {
     const text = JSON.stringify(log);
     assert.ok(!text.includes("SECRET-INPUT"), text);
     assert.ok(!text.includes("SECRET-COMMENT"), text);
     assert.ok(!text.includes("k1"), text);
   }
-  assert.ok(s.logs.some((l) => JSON.stringify(l).includes("SECRET-INPUT")));
-  assert.ok(s.logs.some((l) => JSON.stringify(l).includes("SECRET-COMMENT")));
+  assert.ok(s.logs().some((l) => JSON.stringify(l).includes("SECRET-INPUT")));
+  assert.ok(s.logs().some((l) => JSON.stringify(l).includes("SECRET-COMMENT")));
 });

@@ -17,6 +17,7 @@ import {
 } from "./approvalView.ts";
 import type { ApprovalOutcome } from "./approvalView.ts";
 import { parseCustomId } from "./customId.ts";
+import { interactionTypeName } from "./interactions.ts";
 import type { PendingEntry, PendingTable } from "./pending.ts";
 import type { Poster } from "./post.ts";
 import { routeConversation } from "./route.ts";
@@ -102,29 +103,30 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
     const route = routeConversation(idPrefix, conversationId);
     if (route.kind === "foreign" || route.kind === "scheduler") {
       logger.debug("対象外の会話の承認を捨てた。", {
-        conversationId,
-        route: route.kind,
+        "todaimori.conversation.id": conversationId,
+        "todaimori.conversation.route": route.kind,
       });
       return;
     }
     if (route.kind === "invalid") {
       logger.warn("会話 ID から承認の投稿先を決められない。", {
-        conversationId,
+        "todaimori.conversation.id": conversationId,
       });
       return;
     }
     if (duplicate) {
       logger.debug("再現の承認なので投稿しない。", {
-        conversationId,
-        approvalId: approval.id,
+        "todaimori.conversation.id": conversationId,
+        "todaimori.approval.id": approval.id,
       });
       return;
     }
     logger.debug("承認を受け取った。", {
-      conversationId,
-      approvalId: approval.id,
-      toolName: approval.toolName,
-      input: approval.input,
+      "todaimori.conversation.id": conversationId,
+      "todaimori.approval.id": approval.id,
+      "todaimori.approval.tool_name": approval.toolName,
+      // input は object なので、JSON の文字列にして載せる。
+      "todaimori.approval.input": JSON.stringify(approval.input),
     });
     const key = table.add({
       kind: "approval",
@@ -140,8 +142,8 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
         });
         table.setMessageId(key, messageId);
         logger.debug("承認を投稿した。", {
-          conversationId,
-          approvalId: approval.id,
+          "todaimori.conversation.id": conversationId,
+          "todaimori.approval.id": approval.id,
         });
       })
       .then(
@@ -170,7 +172,7 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
         const entry = table.findByServerId("approval", event.approval.id);
         if (entry === undefined) {
           logger.debug("投稿していない承認の解決を無視した。", {
-            approvalId: event.approval.id,
+            "todaimori.approval.id": event.approval.id,
           });
           return;
         }
@@ -187,7 +189,7 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
     } catch (error) {
       logger.error("承認のイベントの処理に失敗した。", {
         err: error,
-        eventType: event.type,
+        "todaimori.event.type": event.type,
       });
     }
   };
@@ -225,9 +227,9 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
     json: ApprovalAnswer,
   ) => {
     const context = {
-      conversationId: entry.conversationId,
-      approvalId: entry.approval.id,
-      answer: json.answer,
+      "todaimori.conversation.id": entry.conversationId,
+      "todaimori.approval.id": entry.approval.id,
+      "todaimori.approval.answer": json.answer,
     };
     let result: { status: number; detail?: string };
     try {
@@ -244,7 +246,8 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
       // 投稿の書き換えは解決のイベントに任せる。
       logger.debug("承認の答えを送った。", {
         ...context,
-        comment: json.answer === "deny" ? json.comment : undefined,
+        "todaimori.approval.comment":
+          json.answer === "deny" ? json.comment : undefined,
       });
       return;
     }
@@ -256,13 +259,13 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
     }
     logger.error("server が承認の答えを受け付けなかった。", {
       ...context,
-      status: result.status,
-      detail: result.detail,
+      "http.response.status_code": result.status,
+      "todaimori.failure.detail": result.detail,
     });
     if (json.answer === "deny" && json.comment !== undefined) {
       logger.debug("受け付けられなかった答えの理由。", {
-        approvalId: entry.approval.id,
-        comment: json.comment,
+        "todaimori.approval.id": entry.approval.id,
+        "todaimori.approval.comment": json.comment,
       });
     }
     await interaction.followUp(
@@ -274,7 +277,7 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
     const parsed = parseCustomId(interaction.customId);
     if (parsed === undefined || parsed.action === "reasonModal") {
       logger.warn("対応する処理が無い interaction を受け取った。", {
-        interactionType: "button",
+        "todaimori.discord.interaction.type": "button",
       });
       return;
     }
@@ -307,7 +310,7 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
     const parsed = parseCustomId(interaction.customId);
     if (parsed === undefined || parsed.action !== "reasonModal") {
       logger.warn("対応する処理が無い interaction を受け取った。", {
-        interactionType: "modal",
+        "todaimori.discord.interaction.type": "modal",
       });
       return;
     }
@@ -343,7 +346,9 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
       await handleModal(interaction);
     } else {
       logger.warn("対応する処理が無い interaction を受け取った。", {
-        interactionType: interaction.type,
+        "todaimori.discord.interaction.type": interactionTypeName(
+          interaction.type,
+        ),
       });
     }
   };

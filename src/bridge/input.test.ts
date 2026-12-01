@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createInputBridge } from "./input.ts";
 import type { IncomingMessage } from "../discord/messages.ts";
-import { createLogger } from "../logger.ts";
 import { createApi } from "../server/api.ts";
 import type { Settings } from "../settings/load.ts";
+import { collectingLogger } from "../testing/logs.ts";
 
 type Call = { method: string; path: string; body: unknown };
 
@@ -41,13 +41,7 @@ function setup(
   const calls: Call[] = [];
   const rawBodies: string[] = [];
   const signals: (AbortSignal | undefined)[] = [];
-  const lines: string[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      lines.push(line);
-    },
-  });
+  const { logger, lines, logs } = collectingLogger("DEBUG");
   const fetchFn = (async (
     input: string | URL | Request,
     init?: RequestInit,
@@ -80,8 +74,6 @@ function setup(
     logger,
     requestTimeoutMs,
   });
-  const logs = () =>
-    lines.map((line) => JSON.parse(line) as Record<string, unknown>);
   const setConversations = (next: Settings["conversations"]) => {
     current = next;
   };
@@ -191,9 +183,9 @@ test("PUT が応答しなくても、打ち切り時間の後に error を出し
     calls.map((c) => c.method),
     ["PUT"],
   );
-  const errors = logs().filter((l) => l.level === "error");
+  const errors = logs().filter((l) => l.severityText === "ERROR");
   assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.msg, "server への送信に失敗した。");
+  assert.equal(errors[0]?.body, "server への送信に失敗した。");
 });
 
 test("POST が応答しなくても打ち切って解決する", async () => {
@@ -205,7 +197,7 @@ test("POST が応答しなくても打ち切って解決する", async () => {
     calls.map((c) => c.method),
     ["PUT", "POST"],
   );
-  assert.equal(logs().filter((l) => l.level === "error").length, 1);
+  assert.equal(logs().filter((l) => l.severityText === "ERROR").length, 1);
 });
 
 test("1 件目の PUT が打ち切られても 2 件目が送られる", async () => {
@@ -231,7 +223,7 @@ test("空の本文は送らず、info に出す", async () => {
   await bridge.send(message({ text: "" }));
 
   assert.equal(calls.length, 0);
-  assert.equal(logs().filter((l) => l.level === "info").length, 1);
+  assert.equal(logs().filter((l) => l.severityText === "INFO").length, 1);
 });
 
 test("PUT が失敗したら POST を打たず、status と detail を error に出す", async () => {
@@ -251,10 +243,10 @@ test("PUT が失敗したら POST を打たず、status と detail を error に
     calls.map((c) => c.method),
     ["PUT"],
   );
-  const errors = logs().filter((l) => l.level === "error");
+  const errors = logs().filter((l) => l.severityText === "ERROR");
   assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.status, 400);
-  assert.equal(errors[0]?.detail, "不正");
+  assert.equal(errors[0]?.attributes["http.response.status_code"], 400);
+  assert.equal(errors[0]?.attributes["todaimori.failure.detail"], "不正");
 });
 
 test("失敗の本文が JSON でなくても落ちず、error に出す", async () => {
@@ -264,9 +256,9 @@ test("失敗の本文が JSON でなくても落ちず、error に出す", async
 
   await bridge.send(message());
 
-  const errors = logs().filter((l) => l.level === "error");
+  const errors = logs().filter((l) => l.severityText === "ERROR");
   assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.status, 503);
+  assert.equal(errors[0]?.attributes["http.response.status_code"], 503);
 });
 
 test("2 件を続けて渡しても、1 件目の POST の後に 2 件目の PUT が出る", async () => {
@@ -327,7 +319,7 @@ test("1 件目が失敗しても 2 件目が送られる", async () => {
   );
 });
 
-test("本文と systemPrompt は debug だけに載り、info 以上は textLength だけを持つ", async () => {
+test("本文と system_prompt は DEBUG だけに載り、INFO 以上は text_length だけを持つ", async () => {
   const conv: Settings["conversations"] = {
     ...conversations,
     general: { ...conversations.general, body: "秘密の指示" },
@@ -341,15 +333,21 @@ test("本文と systemPrompt は debug だけに載り、info 以上は textLeng
 
   for (const entry of logs()) {
     const line = JSON.stringify(entry);
-    if (entry.level === "debug") {
+    if (entry.severityText === "DEBUG") {
       continue;
     }
     assert.equal(line.includes("秘密の本文"), false, line);
     assert.equal(line.includes("秘密の指示"), false, line);
   }
-  const info = logs().find((l) => l.level === "info");
-  assert.equal(info?.textLength, 5);
-  assert.ok(logs().some((l) => l.level === "debug" && l.text === "秘密の本文"));
+  const info = logs().find((l) => l.severityText === "INFO");
+  assert.equal(info?.attributes["todaimori.message.text_length"], 5);
+  assert.ok(
+    logs().some(
+      (l) =>
+        l.severityText === "DEBUG" &&
+        l.attributes["todaimori.message.text"] === "秘密の本文",
+    ),
+  );
 });
 
 test("設定を途中で替えると、次の発言はその設定で PUT される", async () => {
@@ -391,8 +389,8 @@ test("reset: POST /stop、DELETE、PUT の順に打ち、done (existed) を返�
       body: { config: { model: "m", effort: "e" } },
     },
   ]);
-  assert.equal(logs().filter((l) => l.level === "warn").length, 0);
-  assert.equal(logs().filter((l) => l.level === "error").length, 0);
+  assert.equal(logs().filter((l) => l.severityText === "WARN").length, 0);
+  assert.equal(logs().filter((l) => l.severityText === "ERROR").length, 0);
 });
 
 test("reset: stop が 404 なら warn を出さず DELETE へ進む", async () => {
@@ -405,7 +403,7 @@ test("reset: stop が 404 なら warn を出さず DELETE へ進む", async () =
     calls.map((c) => c.method),
     ["POST", "DELETE", "PUT"],
   );
-  assert.equal(logs().filter((l) => l.level === "warn").length, 0);
+  assert.equal(logs().filter((l) => l.severityText === "WARN").length, 0);
 });
 
 test("reset: stop が 500 でも DELETE へ進み、warn を 1 行出す", async () => {
@@ -418,9 +416,9 @@ test("reset: stop が 500 でも DELETE へ進み、warn を 1 行出す", async
     calls.map((c) => c.method),
     ["POST", "DELETE", "PUT"],
   );
-  const warns = logs().filter((l) => l.level === "warn");
+  const warns = logs().filter((l) => l.severityText === "WARN");
   assert.equal(warns.length, 1);
-  assert.equal(warns[0]?.status, 500);
+  assert.equal(warns[0]?.attributes["http.response.status_code"], 500);
 });
 
 test("reset: stop が応答しなくても DELETE へ進み、warn を 1 行出す", async () => {
@@ -433,7 +431,7 @@ test("reset: stop が応答しなくても DELETE へ進み、warn を 1 行出�
     calls.map((c) => c.method),
     ["POST", "DELETE", "PUT"],
   );
-  assert.equal(logs().filter((l) => l.level === "warn").length, 1);
+  assert.equal(logs().filter((l) => l.severityText === "WARN").length, 1);
 });
 
 test("reset: DELETE が 404 でも PUT へ進み、existed は false", async () => {
@@ -446,7 +444,7 @@ test("reset: DELETE が 404 でも PUT へ進み、existed は false", async () 
     calls.map((c) => c.method),
     ["POST", "DELETE", "PUT"],
   );
-  assert.equal(logs().filter((l) => l.level === "error").length, 0);
+  assert.equal(logs().filter((l) => l.severityText === "ERROR").length, 0);
 });
 
 test("reset: DELETE が 500 なら PUT を打たず delete-failed を返し、detail を error に出す", async () => {
@@ -459,10 +457,10 @@ test("reset: DELETE が 500 なら PUT を打たず delete-failed を返し、de
     calls.map((c) => c.method),
     ["POST", "DELETE"],
   );
-  const errors = logs().filter((l) => l.level === "error");
+  const errors = logs().filter((l) => l.severityText === "ERROR");
   assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.status, 500);
-  assert.equal(errors[0]?.detail, "削除不能");
+  assert.equal(errors[0]?.attributes["http.response.status_code"], 500);
+  assert.equal(errors[0]?.attributes["todaimori.failure.detail"], "削除不能");
 });
 
 test("reset: DELETE が応答しなければ status 無しの delete-failed", async () => {
@@ -475,7 +473,7 @@ test("reset: DELETE が応答しなければ status 無しの delete-failed", as
     calls.map((c) => c.method),
     ["POST", "DELETE"],
   );
-  assert.equal(logs().filter((l) => l.level === "error").length, 1);
+  assert.equal(logs().filter((l) => l.severityText === "ERROR").length, 1);
 });
 
 test("reset: DELETE の後に PUT が 500 なら recreate-failed", async () => {
@@ -488,9 +486,9 @@ test("reset: DELETE の後に PUT が 500 なら recreate-failed", async () => {
     existed: true,
     status: 500,
   });
-  const errors = logs().filter((l) => l.level === "error");
+  const errors = logs().filter((l) => l.severityText === "ERROR");
   assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.detail, "作れない");
+  assert.equal(errors[0]?.attributes["todaimori.failure.detail"], "作れない");
 });
 
 test("reset: PUT が応答しなければ status 無しの recreate-failed", async () => {

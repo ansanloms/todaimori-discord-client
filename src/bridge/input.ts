@@ -106,10 +106,10 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
       const put = await putConversation(id, config);
       if (put.status !== 200 && put.status !== 201) {
         logger.error("会話の作成に失敗した。", {
-          conversationId: id,
-          messageId,
-          status: put.status,
-          detail: await readDetail(put),
+          "todaimori.conversation.id": id,
+          "todaimori.discord.message.id": messageId,
+          "http.response.status_code": put.status,
+          "todaimori.failure.detail": await readDetail(put),
         });
         return;
       }
@@ -123,16 +123,16 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
       );
       if (post.status !== 202) {
         logger.error("入力の送信に失敗した。", {
-          conversationId: id,
-          messageId,
-          status: post.status,
-          detail: await readDetail(post),
+          "todaimori.conversation.id": id,
+          "todaimori.discord.message.id": messageId,
+          "http.response.status_code": post.status,
+          "todaimori.failure.detail": await readDetail(post),
         });
       }
     } catch (error) {
       logger.error("server への送信に失敗した。", {
-        conversationId: id,
-        messageId,
+        "todaimori.conversation.id": id,
+        "todaimori.discord.message.id": messageId,
         err: error,
       });
     }
@@ -148,23 +148,23 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
     const id = conversationId(idPrefix, place);
     if (text === "") {
       logger.info("本文が空なので送らなかった。", {
-        conversationId: id,
-        messageId,
+        "todaimori.conversation.id": id,
+        "todaimori.discord.message.id": messageId,
       });
       return;
     }
 
-    // 本文と systemPrompt は debug でだけ載せる。
+    // 本文と system_prompt は debug でだけ載せる。
     logger.debug("入力を送る。", {
-      conversationId: id,
-      messageId,
-      text,
-      systemPrompt: resolved.systemPrompt,
+      "todaimori.conversation.id": id,
+      "todaimori.discord.message.id": messageId,
+      "todaimori.message.text": text,
+      "todaimori.conversation.system_prompt": resolved.systemPrompt,
     });
     logger.info("入力を送る。", {
-      conversationId: id,
-      messageId,
-      textLength: text.length,
+      "todaimori.conversation.id": id,
+      "todaimori.discord.message.id": messageId,
+      "todaimori.message.text_length": text.length,
     });
 
     const config = conversationConfig(resolved);
@@ -187,14 +187,14 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
         );
         if (stop.status !== 204 && stop.status !== 404) {
           logger.warn("reset の前の停止に失敗した。", {
-            conversationId: id,
-            status: stop.status,
-            detail: await readDetail(stop),
+            "todaimori.conversation.id": id,
+            "http.response.status_code": stop.status,
+            "todaimori.failure.detail": await readDetail(stop),
           });
         }
       } catch (error) {
         logger.warn("reset の前の停止に失敗した。", {
-          conversationId: id,
+          "todaimori.conversation.id": id,
           err: error,
         });
       }
@@ -207,16 +207,16 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
         );
         if (deleted.status !== 204 && deleted.status !== 404) {
           logger.error("会話の削除に失敗した。", {
-            conversationId: id,
-            status: deleted.status,
-            detail: await readDetail(deleted),
+            "todaimori.conversation.id": id,
+            "http.response.status_code": deleted.status,
+            "todaimori.failure.detail": await readDetail(deleted),
           });
           return { kind: "delete-failed", status: deleted.status };
         }
         existed = deleted.status === 204;
       } catch (error) {
         logger.error("会話の削除に失敗した。", {
-          conversationId: id,
+          "todaimori.conversation.id": id,
           err: error,
         });
         return { kind: "delete-failed" };
@@ -226,17 +226,19 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
         const put = await putConversation(id, config);
         if (put.status !== 200 && put.status !== 201) {
           logger.error("会話の作り直しに失敗した。", {
-            conversationId: id,
-            status: put.status,
-            detail: await readDetail(put),
+            "todaimori.conversation.id": id,
+            "http.response.status_code": put.status,
+            "todaimori.failure.detail": await readDetail(put),
           });
           return { kind: "recreate-failed", existed, status: put.status };
         }
-        logger.info("会話を作り直した。", { conversationId: id, existed });
+        logger.info("会話を作り直した。", {
+          "todaimori.conversation.id": id,
+        });
         return { kind: "done", existed };
       } catch (error) {
         logger.error("会話の作り直しに失敗した。", {
-          conversationId: id,
+          "todaimori.conversation.id": id,
           err: error,
         });
         return { kind: "recreate-failed", existed };

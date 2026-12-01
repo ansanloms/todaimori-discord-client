@@ -3,23 +3,8 @@ import { mock, test } from "node:test";
 import { InteractionType } from "discord.js";
 import { slashCommand } from "../slash.ts";
 import { scheduler } from "./scheduler.ts";
-import { createLogger } from "../../logger.ts";
+import { collectingLogger } from "../../testing/logs.ts";
 import type { SchedulerItem } from "../../server/schedulers.ts";
-
-function setupLogger() {
-  const lines: string[] = [];
-  const logger = createLogger({
-    level: "debug",
-    write: (line) => {
-      lines.push(line);
-    },
-  });
-  const byLevel = (level: string) =>
-    lines
-      .map((line) => JSON.parse(line) as Record<string, unknown>)
-      .filter((entry) => entry.level === level);
-  return { logger, byLevel };
-}
 
 function fakeInteraction(subcommand: string, name?: string) {
   const editReply = mock.fn(async (_options: unknown) => {});
@@ -45,7 +30,7 @@ function setup(env: {
   listSchedulers?: () => Promise<{ status: number; items: SchedulerItem[] }>;
   triggerScheduler?: (id: string) => Promise<number>;
 }) {
-  const { logger, byLevel } = setupLogger();
+  const { logger, byLevel } = collectingLogger();
   const handle = slashCommand("todaimori", "説明。", scheduler).handler({
     logger,
     idPrefix: "prefix",
@@ -134,7 +119,7 @@ test("list は status 500 で失敗の旨を返し、error を 1 行出す", asy
   await handle(interaction);
 
   assert.equal(content(), "定期実行の一覧を取得できなかった (status 500)。");
-  assert.equal(byLevel("error").length, 1);
+  assert.equal(byLevel("ERROR").length, 1);
 });
 
 test("list は件数が多いと 2000 文字に収め、末尾に省いた旨を付ける", async () => {
@@ -170,7 +155,7 @@ test("trigger は status 204 で発火した旨を返す", async () => {
   await handle(interaction);
 
   assert.equal(content(), "定期実行 `morning` を発火した。");
-  assert.equal(byLevel("error").length, 0);
+  assert.equal(byLevel("ERROR").length, 0);
 });
 
 test("trigger は status 404 で無い旨を返す", async () => {
@@ -180,7 +165,7 @@ test("trigger は status 404 で無い旨を返す", async () => {
   await handle(interaction);
 
   assert.equal(content(), "定期実行 `morning` は無い。");
-  assert.equal(byLevel("error").length, 0);
+  assert.equal(byLevel("ERROR").length, 0);
 });
 
 test("trigger は status 400 で名前が不正な旨を返す", async () => {
@@ -190,7 +175,7 @@ test("trigger は status 400 で名前が不正な旨を返す", async () => {
   await handle(interaction);
 
   assert.equal(content(), "名前が不正である (status 400)。");
-  assert.equal(byLevel("error").length, 0);
+  assert.equal(byLevel("ERROR").length, 0);
 });
 
 test("trigger は status 500 で失敗の旨を返し、error を 1 行出す", async () => {
@@ -200,7 +185,7 @@ test("trigger は status 500 で失敗の旨を返し、error を 1 行出す", 
   await handle(interaction);
 
   assert.equal(content(), "発火に失敗した (status 500)。");
-  assert.equal(byLevel("error").length, 1);
+  assert.equal(byLevel("ERROR").length, 1);
 });
 
 for (const name of [
@@ -220,7 +205,7 @@ for (const name of [
 
     assert.equal(triggerScheduler.mock.callCount(), 0);
     assert.equal(content(), "名前が不正である。");
-    assert.equal(byLevel("error").length, 0);
+    assert.equal(byLevel("ERROR").length, 0);
   });
 }
 

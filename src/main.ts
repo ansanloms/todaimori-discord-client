@@ -38,19 +38,21 @@ async function run(config: Config) {
     return;
   }
   for (const warning of settings.warnings) {
-    logger.warn("設定の読み込みで警告が出た。", { detail: warning });
+    logger.warn("設定の読み込みで警告が出た。", {
+      "todaimori.warning.message": warning,
+    });
   }
   logger.info("設定を読み込んだ。", {
-    channels: settings.conversations.channels.size,
-    threads: settings.conversations.threads.size,
-    schedulers: settings.schedulers.definitions.size,
+    "todaimori.settings.channel_count": settings.conversations.channels.size,
+    "todaimori.settings.thread_count": settings.conversations.threads.size,
+    "todaimori.settings.scheduler_count": settings.schedulers.definitions.size,
   });
 
   const api = createApi(config.serverUrl);
   // path の prefix まで含めて出す。userinfo と query は秘密を含みうるので出さない。
   const eventsUrl = api.events.$url();
   logger.info("イベントの購読先を決めた。", {
-    url: `${eventsUrl.origin}${eventsUrl.pathname}`,
+    "url.full": `${eventsUrl.origin}${eventsUrl.pathname}`,
   });
   // 本文を受け取る intent は Client を作る時点で決まる。reload では付け直せない。
   const messageContent = usesTriggerAll(settings.conversations);
@@ -79,12 +81,14 @@ async function run(config: Config) {
     result: { registered: number; removed: number; errors: string[] },
   ) => {
     logger.info(label, {
-      registered: result.registered,
-      removed: result.removed,
-      errors: result.errors.length,
+      "todaimori.scheduler.sync.registered_count": result.registered,
+      "todaimori.scheduler.sync.removed_count": result.removed,
+      "todaimori.scheduler.sync.error_count": result.errors.length,
     });
     for (const detail of result.errors) {
-      logger.error("定期実行の同期でエラーが出た。", { detail });
+      logger.error("定期実行の同期でエラーが出た。", {
+        "todaimori.error.message": detail,
+      });
     }
   };
   // 揃えは login を待たせない。失敗しても動き続け、server が戻ったら reload で揃え直す。
@@ -122,22 +126,27 @@ async function run(config: Config) {
           break;
         case "load-failed":
           logger.error("設定の読み直しに失敗した。", {
-            detail: outcome.message,
+            "todaimori.error.message": outcome.message,
           });
           break;
         case "sync-failed":
           logger.error("定期実行を server と揃えられなかった。", {
-            detail: outcome.message,
+            "todaimori.error.message": outcome.message,
           });
           break;
         case "done":
           for (const warning of outcome.settings.warnings) {
-            logger.warn("設定の読み込みで警告が出た。", { detail: warning });
+            logger.warn("設定の読み込みで警告が出た。", {
+              "todaimori.warning.message": warning,
+            });
           }
           logger.info("設定を読み直した。", {
-            channels: outcome.settings.conversations.channels.size,
-            threads: outcome.settings.conversations.threads.size,
-            schedulers: outcome.settings.schedulers.definitions.size,
+            "todaimori.settings.channel_count":
+              outcome.settings.conversations.channels.size,
+            "todaimori.settings.thread_count":
+              outcome.settings.conversations.threads.size,
+            "todaimori.settings.scheduler_count":
+              outcome.settings.schedulers.definitions.size,
           });
           logSync("定期実行を server と揃えた。", outcome.sync);
           break;
@@ -214,27 +223,31 @@ async function run(config: Config) {
           },
           onClose: () => typing.stopAll(),
           onEvent: (event) => {
-            logger.debug("イベントを受け取った。", { eventType: event.type });
+            logger.debug("イベントを受け取った。", {
+              "todaimori.event.type": event.type,
+            });
             let duplicate = false;
             try {
               ({ duplicate } = state.apply(event));
               if (duplicate) {
                 // input と答えは載せない。種別と ID だけを出す。
                 logger.debug("再現のイベントを重複として扱った。", {
-                  eventType: event.type,
-                  id:
+                  "todaimori.event.type": event.type,
+                  "todaimori.approval.id":
                     event.type === "approval.requested"
                       ? event.approval.id
-                      : event.type === "question.requested"
-                        ? event.question.id
-                        : undefined,
+                      : undefined,
+                  "todaimori.question.id":
+                    event.type === "question.requested"
+                      ? event.question.id
+                      : undefined,
                 });
               }
             } catch (error) {
               // 状態の更新の失敗で投稿を止めない。
               logger.error("イベントを状態へ反映できなかった。", {
                 err: error,
-                eventType: event.type,
+                "todaimori.event.type": event.type,
               });
             }
             try {
@@ -243,7 +256,7 @@ async function run(config: Config) {
               // 入力中の表示の失敗で投稿を止めない。
               logger.error("イベントを入力中の表示へ反映できなかった。", {
                 err: error,
-                eventType: event.type,
+                "todaimori.event.type": event.type,
               });
             }
             poster.onEvent(event);
@@ -283,8 +296,8 @@ let config: Config | undefined;
 try {
   config = loadConfig(process.env);
 } catch (error) {
-  // 水準が決まる前なので、下限は info に固定する。
-  createLogger({ level: "info" }).error("設定の読み込みに失敗した。", {
+  // 水準が決まる前なので、下限は INFO に固定する。
+  createLogger({ level: "INFO" }).error("設定の読み込みに失敗した。", {
     err: error,
   });
   process.exitCode = 1;

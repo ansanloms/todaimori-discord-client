@@ -69,10 +69,11 @@ export function createTyping(options: TypingOptions): Typing {
         // 同じ channel への投稿の時点で poster が warn を出すので、ここは debug に留める。
         pause(entry);
         logger.debug("入力中の表示を出せない channel なので出さない。", {
-          conversationId,
-          channelId,
-          kind: channel.kind,
-          guildId: channel.kind === "ok" ? channel.guildId : undefined,
+          "todaimori.conversation.id": conversationId,
+          "todaimori.discord.channel.id": channelId,
+          "todaimori.discord.channel.resolution": channel.kind,
+          "todaimori.discord.guild.id":
+            channel.kind === "ok" ? channel.guildId : undefined,
         });
         return;
       }
@@ -86,8 +87,8 @@ export function createTyping(options: TypingOptions): Typing {
           }
           pause(entry);
           logger.warn("入力中の表示を送れなかったので止める。", {
-            conversationId,
-            channelId,
+            "todaimori.conversation.id": conversationId,
+            "todaimori.discord.channel.id": channelId,
             err: error,
           });
           return;
@@ -104,8 +105,8 @@ export function createTyping(options: TypingOptions): Typing {
       }
       pause(entry);
       logger.warn("入力中の表示を始められなかったので止める。", {
-        conversationId,
-        channelId,
+        "todaimori.conversation.id": conversationId,
+        "todaimori.discord.channel.id": channelId,
         err: error,
       });
     }
@@ -132,13 +133,13 @@ export function createTyping(options: TypingOptions): Typing {
       }
       pause(entry);
       logger.info("入力中の表示の上限に達したので止める。", {
-        conversationId,
-        maxMs,
+        "todaimori.conversation.id": conversationId,
+        "todaimori.discord.typing.max_duration_ms": maxMs,
       });
     }, maxMs);
     logger.debug("入力中の表示を始める。", {
-      conversationId,
-      channelId: route.channelId,
+      "todaimori.conversation.id": conversationId,
+      "todaimori.discord.channel.id": route.channelId,
     });
     void start(conversationId, route.channelId, entry);
   };
@@ -151,7 +152,9 @@ export function createTyping(options: TypingOptions): Typing {
       return;
     }
     remove(conversationId);
-    logger.debug("答えを待つので入力中の表示を止める。", { conversationId });
+    logger.debug("答えを待つので入力中の表示を止める。", {
+      "todaimori.conversation.id": conversationId,
+    });
   };
 
   const onIdle = (conversationId: string) => {
@@ -160,7 +163,7 @@ export function createTyping(options: TypingOptions): Typing {
     }
     remove(conversationId);
     logger.debug("会話が idle になったので入力中の表示を止める。", {
-      conversationId,
+      "todaimori.conversation.id": conversationId,
     });
   };
 
@@ -194,7 +197,9 @@ export function createTyping(options: TypingOptions): Typing {
     }
     entries.clear();
     if (count > 0) {
-      logger.debug("全会話の入力中の表示を止める。", { count });
+      logger.debug("全会話の入力中の表示を止める。", {
+        "todaimori.discord.typing.conversation_count": count,
+      });
     }
   };
 
