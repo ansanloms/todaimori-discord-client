@@ -1,3 +1,4 @@
+import { createInputBridge } from "./bridge/input.ts";
 import { createApi } from "./server/api.ts";
 import { createBot } from "./discord/bot.ts";
 import { type Config, loadConfig } from "./config.ts";
@@ -6,9 +7,11 @@ import {
   createInteractionEntry,
   interactionTypeName,
 } from "./discord/interactions.ts";
+import { createMessageEntry } from "./discord/messages.ts";
 import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
 import { loadSettings } from "./settings/load.ts";
+import { usesTriggerAll } from "./settings/resolve.ts";
 
 async function run(config: Config) {
   const logger = createLogger({ level: config.logLevel });
@@ -46,7 +49,21 @@ async function run(config: Config) {
       });
     },
   });
-  const client = createBot(logger, { onInteraction });
+  const onMessage = createMessageEntry({
+    allowed: { guildId: config.guildId, userId: config.userId },
+    logger,
+    handle: createInputBridge({
+      api,
+      idPrefix: config.idPrefix,
+      conversations: settings.conversations,
+      logger,
+    }),
+  });
+  const client = createBot(logger, {
+    onInteraction,
+    onMessage,
+    messageContent: usesTriggerAll(settings.conversations),
+  });
 
   const lifecycle = createLifecycle({
     // token はコンストラクタの自動読み取りに頼らず、引数で明示して渡す。

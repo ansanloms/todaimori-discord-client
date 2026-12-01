@@ -118,6 +118,18 @@ test("TODAIMORI_ID_PREFIX に使えない文字があれば変数名を含むエ
   }
 });
 
+test("TODAIMORI_ID_PREFIX は 107 文字なら通り、108 文字ならエラーを投げる", () => {
+  const ok = "a".repeat(107);
+  assert.equal(
+    loadConfig({ ...BASE_ENV, TODAIMORI_ID_PREFIX: ok }).idPrefix,
+    ok,
+  );
+  assert.throws(
+    () => loadConfig({ ...BASE_ENV, TODAIMORI_ID_PREFIX: "a".repeat(108) }),
+    /TODAIMORI_ID_PREFIX/,
+  );
+});
+
 test("DISCORD_GUILD_ID が未設定・空文字なら変数名を含むエラーを投げる", () => {
   for (const value of [undefined, ""]) {
     assert.throws(
