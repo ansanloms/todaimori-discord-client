@@ -20,6 +20,12 @@ export type ConversationSettings = {
   body: string; // 無ければ ""
 };
 
+// general.md は model と effort が必須で、loadSettings が読み込み時に保証する。
+export type GeneralConversationSettings = ConversationSettings & {
+  model: string;
+  effort: string;
+};
+
 export type SchedulerGeneralSettings = {
   path: string;
   model?: string;
@@ -40,7 +46,7 @@ export type SchedulerDefinition = {
 
 export type Settings = {
   conversations: {
-    general: ConversationSettings;
+    general: GeneralConversationSettings;
     channels: Map<string, ConversationSettings>; // キーは channelId
     threads: Map<string, ConversationSettings>; // キーは親 channelId
   };
@@ -465,14 +471,24 @@ export async function loadSettings(
     }
   }
 
-  if (errors.length > 0 || general === null) {
+  // model と effort が無ければ errors に積まれている。後ろの 2 つは型を絞るための検査である。
+  if (
+    errors.length > 0 ||
+    general === null ||
+    general.model === undefined ||
+    general.effort === undefined
+  ) {
     throw new Error(
       `設定ディレクトリ ${configDir} に不備がある。\n${errors.join("\n")}`,
     );
   }
 
   return {
-    conversations: { general, channels, threads },
+    conversations: {
+      general: { ...general, model: general.model, effort: general.effort },
+      channels,
+      threads,
+    },
     schedulers: { general: schedulerGeneral, definitions },
     warnings,
   };

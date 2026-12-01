@@ -14,6 +14,14 @@
 
 空文字は未設定と同じに扱う。不正な値なら起動を止める。
 
+## Gateway の intent
+
+`GUILD_MESSAGES` を使う。
+
+設定のどれか (`general.md`・チャンネルやスレッドの個別ファイル) が `trigger: all` のときだけ、`MESSAGE_CONTENT` も指定する。`trigger: mention` だけなら指定しない。
+
+`MESSAGE_CONTENT` は privileged intent である。指定する場合は、Developer Portal の Bot のページで Message Content Intent を有効にする。有効にしないと、Discord が close code 4014 で接続を閉じ、bot は起動できない。
+
 ## 動作
 
 ### AI の応答の投稿

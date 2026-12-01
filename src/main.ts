@@ -1,3 +1,4 @@
+import { createInputBridge } from "./bridge/input.ts";
 import { createApi } from "./server/api.ts";
 import { createBot, loginAndWaitReady } from "./discord/bot.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
@@ -7,9 +8,11 @@ import {
   createInteractionEntry,
   interactionTypeName,
 } from "./discord/interactions.ts";
+import { createMessageEntry } from "./discord/messages.ts";
 import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
 import { loadSettings } from "./settings/load.ts";
+import { usesTriggerAll } from "./settings/resolve.ts";
 
 async function run(config: Config) {
   const logger = createLogger({ level: config.logLevel });
@@ -47,7 +50,21 @@ async function run(config: Config) {
       });
     },
   });
-  const client = createBot(logger, { onInteraction });
+  const onMessage = createMessageEntry({
+    allowed: { guildId: config.guildId, userId: config.userId },
+    logger,
+    handle: createInputBridge({
+      api,
+      idPrefix: config.idPrefix,
+      conversations: settings.conversations,
+      logger,
+    }),
+  });
+  const client = createBot(logger, {
+    onInteraction,
+    onMessage,
+    messageContent: usesTriggerAll(settings.conversations),
+  });
   const poster = createPoster({
     idPrefix: config.idPrefix,
     guildId: config.guildId,
