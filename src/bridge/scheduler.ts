@@ -7,8 +7,8 @@ import type { Api } from "../server/api.ts";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "../server/http.ts";
 import type { SchedulerDefinition, Settings } from "../settings/load.ts";
 import { resolveConversation } from "../settings/resolve.ts";
-import { conversationConfig } from "./send.ts";
-import type { ConversationConfig, Sender } from "./send.ts";
+import { conversationConfig, errorReason } from "./send.ts";
+import type { ConversationConfig, Notify, Sender } from "./send.ts";
 
 export type SchedulerBridgeOptions = {
   api: Api;
@@ -19,6 +19,8 @@ export type SchedulerBridgeOptions = {
   conversations: () => Settings["conversations"];
   isBusy(conversationId: string): boolean;
   sender: Sender;
+  // 既存の会話への注入の失敗を channel へ通知する。省くと通知しない。
+  notify?: Notify;
   lookupPlace(channelId: string): Promise<PlaceLookup>;
   // 同じ一時的な会話に対する処理 (発火の流れと、idle の後の DELETE) を届いた順に 1 つずつ走らせる。
   queue: Pick<SerialQueue, "push">;
@@ -69,7 +71,7 @@ export function createSchedulerBridge(
   // server は入力の送信から conversation.running を流すまでの順序を定めない。
   // isBusy だけだと、その間に来た次の発火が DELETE を呼び、始まった実行を消す。
   // - starting: 発火を受けて着手した。server はこの実行をまだ知らない。
-  // - accepted: sender.send が true を返した。server が実行を知っていて、conversation.idle まで続く。
+  // - accepted: sender.send が ok を返した。server が実行を知っていて、conversation.idle まで続く。
   const phases = new Map<string, "starting" | "accepted">();
 
   // DELETE して成功 (204・404) なら true。それ以外と例外は error のログを出して false。
@@ -139,7 +141,7 @@ export function createSchedulerBridge(
   };
 
   // 実行が始まらなかった一時的な会話の後始末。印を消し、PUT が通っていたかもしれない会話を消す。
-  // Sender は真偽しか返さないので、PUT が通ったかどうかを問わずに DELETE する。会話が無ければ 404 で成功になる。
+  // PUT が通ったかどうかを問わずに DELETE する。会話が無ければ 404 で成功になる。
   // DELETE が失敗しても error のログを出すだけで、やり直さない。
   const abandon = async (id: string): Promise<void> => {
     phases.delete(id);
@@ -167,7 +169,7 @@ export function createSchedulerBridge(
       phases.delete(id);
       return;
     }
-    const accepted = await sender.send({
+    const result = await sender.send({
       id,
       config,
       text,
@@ -176,7 +178,7 @@ export function createSchedulerBridge(
         "todaimori.scheduler.trigger": trigger,
       },
     });
-    if (!accepted) {
+    if (!result.ok) {
       // 実行が始まらないので idle は来ない。
       await abandon(id);
       return;
@@ -231,17 +233,41 @@ export function createSchedulerBridge(
       });
       return;
     }
-    // trigger は見ない。定期実行側の model・effort と schedulers/general.md も使わない。
-    const resolved = resolveConversation(conversations(), lookup.place);
-    await sender.send({
-      id,
-      config: conversationConfig(resolved),
-      text,
-      context: {
-        "todaimori.scheduler.id": schedulerId(definition.name),
-        "todaimori.scheduler.trigger": trigger,
-      },
-    });
+    // 通知は送り先の channel に投稿できると分かった後の失敗に限る。
+    const notifyFailure = (stage: "send" | "process", cause: string): void => {
+      try {
+        options.notify?.(id, {
+          kind: "scheduler-failure",
+          name: definition.name,
+          stage,
+          cause,
+        });
+      } catch (error) {
+        logger.warn("失敗の通知に失敗した。", { ...attributes, err: error });
+      }
+    };
+    try {
+      // trigger は見ない。定期実行側の model・effort と schedulers/general.md も使わない。
+      const resolved = resolveConversation(conversations(), lookup.place);
+      const result = await sender.send({
+        id,
+        config: conversationConfig(resolved),
+        text,
+        context: {
+          "todaimori.scheduler.id": schedulerId(definition.name),
+          "todaimori.scheduler.trigger": trigger,
+        },
+      });
+      if (!result.ok) {
+        notifyFailure("send", result.reason);
+      }
+    } catch (error) {
+      logger.error("定期実行の処理に失敗した。", {
+        ...attributes,
+        err: error,
+      });
+      notifyFailure("process", errorReason(error));
+    }
   };
 
   const onIdle = (id: string): void => {

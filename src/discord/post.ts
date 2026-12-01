@@ -7,6 +7,7 @@ import type { ServerEvent } from "../server/events.ts";
 import type { Logger } from "../logger.ts";
 import { fetchSendable } from "./place.ts";
 import { createSerialQueue } from "./queue.ts";
+import { formatFailure } from "./notice.ts";
 import { channelIdOrSkip, routeConversation } from "./route.ts";
 import { splitMessage } from "./split.ts";
 
@@ -55,6 +56,8 @@ export type Poster = {
     conversationId: string,
     channelId: string,
     task: (channel: OkChannel) => Promise<void>,
+    // task が投げたときの error のログの文言。省くと「部品付きの投稿の処理に失敗した。」。
+    failureMessage?: string,
   ): Promise<boolean>;
   // 送信待ちを上限つきで流し切る。reject しない。
   drain(): Promise<void>;
@@ -146,16 +149,16 @@ export function createPoster(options: PosterOptions): Poster {
     );
   };
 
-  const run: Poster["run"] = (conversationId, channelId, task) =>
+  const run: Poster["run"] = (
+    conversationId,
+    channelId,
+    task,
+    failureMessage = "部品付きの投稿の処理に失敗した。",
+  ) =>
     new Promise<boolean>((resolve) => {
       const accepted = queue.push(conversationId, async () => {
         resolve(
-          await withChannel(
-            conversationId,
-            channelId,
-            task,
-            "部品付きの投稿の処理に失敗した。",
-          ),
+          await withChannel(conversationId, channelId, task, failureMessage),
         );
       });
       if (!accepted) {
@@ -221,7 +224,7 @@ export function createPoster(options: PosterOptions): Poster {
       });
       return;
     }
-    // detail は Discord へ出さず、ログにだけ残す。投稿先を決められなくても残す。
+    // 投稿先を決められなくても、ログには残す。
     logger.error("server が応答の生成の失敗を伝えた。", {
       "todaimori.conversation.id": conversationId,
       "todaimori.failure.type": event.failure.type,
@@ -232,7 +235,12 @@ export function createPoster(options: PosterOptions): Poster {
     if (route.kind === "invalid" || route.kind === "scheduler") {
       return;
     }
-    enqueue(conversationId, route.channelId, [FAILURE_TEXT]);
+    enqueue(conversationId, route.channelId, [
+      formatFailure({
+        heading: FAILURE_TEXT,
+        cause: event.failure.detail,
+      }),
+    ]);
   };
 
   const onEvent = (event: ServerEvent) => {

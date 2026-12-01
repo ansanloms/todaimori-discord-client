@@ -31,7 +31,12 @@ function failure(id: string, detail?: string): ServerEvent {
   return {
     type: "failure",
     conversation: { id, config },
-    failure: { type: "about:blank", title: "boom", status: 500, detail },
+    failure: {
+      type: "about:blank",
+      title: "boom",
+      status: 500,
+      detail,
+    },
   } as ServerEvent;
 }
 
@@ -172,13 +177,13 @@ test("createPoster: 送信が失敗したら残りの断片を捨て、次の Me
   assert.equal(error?.attributes["todaimori.discord.channel.id"], "100");
 });
 
-test("createPoster: failure は固定文を送り、detail は送信内容に含めずログに残す", async () => {
+test("createPoster: failure は見出しに detail を足して送り、ログにも残す", async () => {
   const { poster, sent, logs } = setup();
   poster.onEvent(failure("discord:100", "secret detail"));
   await poster.drain();
   assert.deepEqual(
     sent.map((s) => s.content),
-    ["応答の生成に失敗した。"],
+    ["応答の生成に失敗した。\n原因:\n```\nsecret detail\n```"],
   );
   assert.ok(
     logs().some(
@@ -198,6 +203,26 @@ test("createPoster: 対象外の会話の failure は resolveChannel も ERROR �
   assert.equal(
     logs().some((l) => l.severityText === "ERROR"),
     false,
+  );
+});
+
+test("createPoster: failure に detail が無ければ見出しだけを送る", async () => {
+  const { poster, sent } = setup();
+  poster.onEvent(failure("discord:100"));
+  await poster.drain();
+  assert.deepEqual(
+    sent.map((s) => s.content),
+    ["応答の生成に失敗した。"],
+  );
+});
+
+test("createPoster: failure の detail が null でも、見出しだけを送る", async () => {
+  const { poster, sent } = setup();
+  poster.onEvent(failure("discord:100", null as unknown as string));
+  await poster.drain();
+  assert.deepEqual(
+    sent.map((s) => s.content),
+    ["応答の生成に失敗した。"],
   );
 });
 
@@ -448,4 +473,23 @@ test("discordChannels: fetch が null なら missing、送れなければ unsend
   });
   assert.equal(ok.kind, "ok");
   assert.equal(ok.kind === "ok" ? ok.guildId : undefined, "g9");
+});
+
+test("createPoster.run: failureMessage を渡すと、task の失敗をその文言で error に残す", async () => {
+  const { poster, logs } = runSetup();
+  const ok = await poster.run(
+    "discord:100",
+    "100",
+    async () => {
+      throw new Error("boom");
+    },
+    "失敗の通知の投稿に失敗した。",
+  );
+  assert.equal(ok, false);
+  assert.ok(
+    logs().some(
+      (l) =>
+        l.severityText === "ERROR" && l.body === "失敗の通知の投稿に失敗した。",
+    ),
+  );
 });
