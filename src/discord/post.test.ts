@@ -43,14 +43,17 @@ function failure(id: string, detail?: string): ServerEvent {
 function setup(
   resolve?: (channelId: string) => Promise<ChannelLookup>,
   sendImpl?: (content: string) => Promise<void>,
+  speaker?: (conversationId: string) => string | undefined,
 ) {
-  const sent: { channelId: string; content: string }[] = [];
+  const sent: { channelId: string; content: string; mentionUser?: string }[] =
+    [];
   const resolved: string[] = [];
   const { logger, logs } = collectingLogger();
   const poster = createPoster({
     idPrefix: "discord",
     guildId: "g1",
     logger,
+    speaker,
     resolveChannel:
       resolve ??
       (async (channelId) => {
@@ -60,9 +63,13 @@ function setup(
           ...componentStubs,
           guildId: "g1",
           sendTyping: async () => {},
-          send: async (content) => {
+          send: async (content, sendOptions) => {
             await sendImpl?.(content);
-            sent.push({ channelId, content });
+            sent.push({
+              channelId,
+              content,
+              mentionUser: sendOptions?.mentionUser,
+            });
           },
         };
       }),
@@ -613,4 +620,85 @@ test("createPoster.run: failureMessage を渡すと、task の失敗をその文
         l.severityText === "ERROR" && l.body === "失敗の通知の投稿に失敗した。",
     ),
   );
+});
+
+test("createPoster: 発話者がいれば先頭の断片だけに mention を付ける", async () => {
+  const { poster, sent } = setup(undefined, undefined, () => "u1");
+  poster.onEvent(messageCreated("discord:100", `${"a".repeat(2500)}`));
+  await poster.drain();
+  assert.equal(sent.length, 2);
+  assert.ok(sent[0]?.content.startsWith("<@u1>\na"));
+  assert.equal(sent[0]?.mentionUser, "u1");
+  assert.ok(sent.every((s) => s.content.length <= 2000));
+  assert.equal(sent[1]?.content.startsWith("<@"), false);
+  assert.equal(sent[1]?.mentionUser, undefined);
+});
+
+test("createPoster: mention は先頭の行に単独で置き、本文の Markdown を崩さない", async () => {
+  const { poster, sent } = setup(undefined, undefined, () => "u1");
+  poster.onEvent(messageCreated("discord:100", "# 見出し"));
+  await poster.drain();
+  assert.equal(sent[0]?.content, "<@u1>\n# 見出し");
+});
+
+test("createPoster: mention を付けても先頭の断片は 2000 文字に収まる", async () => {
+  const { poster, sent } = setup(undefined, undefined, () => "12345678901234");
+  poster.onEvent(messageCreated("discord:100", "a".repeat(2000)));
+  await poster.drain();
+  assert.equal(sent.length, 2);
+  assert.ok(sent.every((s) => s.content.length <= 2000));
+  assert.equal(sent[0]?.content.length, 2000);
+});
+
+test("createPoster: 発話者がいなければ従来どおり mention を付けない", async () => {
+  const { poster, sent } = setup(undefined, undefined, () => undefined);
+  poster.onEvent(messageCreated("discord:100", "hello"));
+  await poster.drain();
+  assert.deepEqual(sent, [
+    { channelId: "100", content: "hello", mentionUser: undefined },
+  ]);
+});
+
+test("createPoster: 発話者は受け取った時点で引く", async () => {
+  let current: string | undefined = "u1";
+  const { poster, sent } = setup(undefined, undefined, () => current);
+  poster.onEvent(messageCreated("discord:100", "hello"));
+  current = undefined;
+  await poster.drain();
+  assert.equal(sent[0]?.content, "<@u1>\nhello");
+});
+
+test("createPoster: failure の通知には mention を付けない", async () => {
+  const { poster, sent } = setup(undefined, undefined, () => "u1");
+  poster.onEvent(failure("discord:100", "壊れた"));
+  await poster.drain();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.content.includes("<@u1>"), false);
+  assert.equal(sent[0]?.mentionUser, undefined);
+});
+
+test("discordChannels: send は mentionUser があるときだけ users を許可する", async () => {
+  const calls: unknown[] = [];
+  const channel = {
+    isSendable: () => true,
+    isDMBased: () => false,
+    guildId: "g9",
+    send: async (payload: unknown) => {
+      calls.push(payload);
+      return { id: "x" };
+    },
+  };
+  const ok = await discordChannels({
+    channels: { fetch: async () => channel },
+  } as unknown as Client)("1");
+  assert.equal(ok.kind, "ok");
+  if (ok.kind !== "ok") {
+    return;
+  }
+  await ok.send("plain");
+  await ok.send("<@u1>\nhi", { mentionUser: "u1" });
+  assert.deepEqual(calls, [
+    { content: "plain", allowedMentions: { parse: [] } },
+    { content: "<@u1>\nhi", allowedMentions: { parse: [], users: ["u1"] } },
+  ]);
 });

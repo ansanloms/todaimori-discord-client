@@ -112,6 +112,10 @@ function setup(
     general?: Settings["schedulers"]["general"];
     conversations?: () => Settings["conversations"];
     templateVars?: TemplateVars;
+    speakers?: {
+      enqueue(conversationId: string, userId: string | undefined): number;
+      cancel(conversationId: string, token: number): void;
+    };
   } = {},
 ) {
   const calls: Call[] = [];
@@ -195,6 +199,7 @@ function setup(
         removed.push(path);
       }),
     logger,
+    speakers: options.speakers,
     templateVars: options.templateVars ?? {
       forPlace: async () => ({}),
       forGuild: async () => ({}),
@@ -926,4 +931,62 @@ test("既存の会話への注入は、対象外のギルドなら通知しな�
   await wait();
 
   assert.deepEqual(notices, []);
+});
+
+const recordingSpeakers = () => {
+  const enqueued: { id: string; userId: string | undefined }[] = [];
+  const cancelled: number[] = [];
+  return {
+    enqueued,
+    cancelled,
+    speakers: {
+      enqueue: (id: string, userId: string | undefined) => {
+        enqueued.push({ id, userId });
+        return enqueued.length;
+      },
+      cancel: (_id: string, token: number) => void cancelled.push(token),
+    },
+  };
+};
+
+test("既存の会話へ注入するとき、宛先なしを積む", async () => {
+  const { enqueued, cancelled, speakers } = recordingSpeakers();
+  const { bridge } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    speakers,
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(enqueued, [{ id: "d:chan-1", userId: undefined }]);
+  assert.deepEqual(cancelled, []);
+});
+
+test("既存の会話への注入が失敗したら、積んだ宛先を取り除く", async () => {
+  const { enqueued, cancelled, speakers } = recordingSpeakers();
+  const { bridge } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    speakers,
+    replies: { POST: [status(500)] },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(enqueued.length, 1);
+  assert.deepEqual(cancelled, [1]);
+});
+
+test("一時的な会話の発火では宛先を積まない", async () => {
+  const { enqueued, speakers } = recordingSpeakers();
+  const { bridge } = setup({
+    defs: [definition({ name: "a" })],
+    speakers,
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(enqueued, []);
 });

@@ -76,6 +76,25 @@ function setup(
   }) as typeof fetch;
   const api = createApi("http://server.test", { fetch: fetchFn });
   const sender = createSender({ api, logger, requestTimeoutMs });
+  // src/bridge/ は src/discord/ を値で import できないので、Map で代用する。
+  const map = new Map<string, { token: number; userId?: string }[]>();
+  let nextToken = 0;
+  const speakers = {
+    enqueue: (id: string, userId: string | undefined) => {
+      const token = nextToken++;
+      map.set(id, [...(map.get(id) ?? []), { token, userId }]);
+      return token;
+    },
+    cancel: (id: string, token: number) => {
+      map.set(
+        id,
+        (map.get(id) ?? []).filter((entry) => entry.token !== token),
+      );
+    },
+    clear: (id: string) => void map.delete(id),
+    // 積んだ宛先を先頭から順に返す。
+    all: (id: string) => (map.get(id) ?? []).map((entry) => entry.userId),
+  };
   const bridge = createInputBridge({
     api,
     idPrefix: "d",
@@ -85,6 +104,7 @@ function setup(
     fetch: attachmentFetch,
     templateVars,
     sender,
+    speakers,
     notify: (id, notice) => {
       notices.push({ id, notice });
     },
@@ -100,6 +120,7 @@ function setup(
     lines,
     logs,
     notices,
+    speakers,
     setConversations,
   };
 }
@@ -107,6 +128,8 @@ function setup(
 const message = (values: Partial<IncomingMessage> = {}): IncomingMessage => ({
   place: { kind: "channel", channelId: "chan-1" },
   messageId: "msg-1",
+  authorId: "user-1",
+  authorIsBot: false,
   text: "こんにちは",
   mentioned: false,
   attachments: [],
@@ -1198,4 +1221,186 @@ test("送信より前の処理が例外で落ちたら、処理の失敗の見�
       },
     },
   ]);
+});
+
+test("人間の発言を送ると、その発言者の宛先を積む", async () => {
+  const { bridge, speakers } = setup();
+
+  await bridge.send(message({ authorId: "user-7" }));
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-7"]);
+});
+
+test("発言を送るたびに宛先を 1 つずつ積む", async () => {
+  const { bridge, speakers } = setup();
+
+  await bridge.send(message({ authorId: "user-7" }));
+  await bridge.send(message({ authorId: "user-8" }));
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-7", "user-8"]);
+});
+
+test("bot の発言を送ると、宛先なしを積む", async () => {
+  const { bridge, speakers } = setup();
+
+  await bridge.send(message({ authorId: "user-7" }));
+  await bridge.send(message({ authorId: "bot-1", authorIsBot: true }));
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-7", undefined]);
+});
+
+test("mention: false の会話では、宛先なしを積む", async () => {
+  const off: Settings["conversations"] = {
+    ...conversations,
+    channels: new Map([
+      ["chan-off", { path: "/off.md", mention: false, body: "" }],
+    ]),
+  };
+  const { bridge, speakers } = setup({}, off);
+
+  await bridge.send(
+    message({ place: { kind: "channel", channelId: "chan-off" } }),
+  );
+
+  assert.deepEqual(speakers.all("d:chan-off"), [undefined]);
+});
+
+test("trigger で送らない発言は何も積まない", async () => {
+  const { bridge, speakers } = setup();
+
+  await bridge.send(
+    message({
+      place: { kind: "channel", channelId: "chan-m" },
+      authorId: "user-9",
+    }),
+  );
+
+  assert.deepEqual(speakers.all("d:chan-m"), []);
+});
+
+test("入力の POST が失敗したら、積んだ宛先を取り除く", async () => {
+  const { bridge, speakers } = setup({ POST: [failure(500, "壊れた")] });
+
+  await bridge.send(message({ authorId: "user-7" }));
+  await bridge.send(message({ authorId: "user-8" }));
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-8"]);
+});
+
+test("入力の処理が投げても、積んだ宛先を取り除く", async () => {
+  const { bridge, speakers } = setup({
+    POST: [() => Promise.reject(new Error("切れた"))],
+  });
+
+  await bridge.send(message({ authorId: "user-7" }));
+
+  assert.deepEqual(speakers.all("d:chan-1"), []);
+});
+
+test("reset はその会話の宛先を空にし、ほかの会話は変えない", async () => {
+  const { bridge, speakers } = setup();
+  await bridge.send(message({ authorId: "user-7" }));
+  speakers.enqueue("d:other", "user-1");
+
+  await bridge.reset(channelPlace);
+
+  assert.deepEqual(speakers.all("d:chan-1"), []);
+  assert.deepEqual(speakers.all("d:other"), ["user-1"]);
+});
+
+test("stop はその会話の宛先を空にし、ほかの会話は変えない", async () => {
+  const { bridge, speakers } = setup();
+  await bridge.send(message({ authorId: "user-7" }));
+  speakers.enqueue("d:other", "user-1");
+
+  await bridge.stop("d:chan-1");
+
+  assert.deepEqual(speakers.all("d:chan-1"), []);
+  assert.deepEqual(speakers.all("d:other"), ["user-1"]);
+});
+
+// 最初の templateVars の呼び出しを release まで止める。キューの先頭の入力を待たせるために使う。
+function gatedTemplateVars() {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let first = true;
+  return {
+    release: () => release(),
+    templateVars: async (): Promise<Record<string, string>> => {
+      if (first) {
+        first = false;
+        await gate;
+      }
+      return {};
+    },
+  };
+}
+
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+test("キューで待つ入力は、server へ送るまで宛先を積まない", async () => {
+  const gated = gatedTemplateVars();
+  const { bridge, speakers } = setup(
+    {},
+    conversations,
+    undefined,
+    undefined,
+    gated.templateVars,
+  );
+
+  const first = bridge.send(message({ authorId: "user-7" }));
+  const second = bridge.send(message({ authorId: "user-8" }));
+  await flush();
+  assert.deepEqual(speakers.all("d:chan-1"), []);
+
+  gated.release();
+  await Promise.all([first, second]);
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-7", "user-8"]);
+});
+
+test("stop より後に送る入力は、stop で空にした後の宛先を積む", async () => {
+  const gated = gatedTemplateVars();
+  const { bridge, speakers } = setup(
+    {},
+    conversations,
+    undefined,
+    undefined,
+    gated.templateVars,
+  );
+
+  const waiting = bridge.send(message({ authorId: "user-7" }));
+  await flush();
+  await bridge.stop("d:chan-1");
+  assert.deepEqual(speakers.all("d:chan-1"), []);
+
+  gated.release();
+  await waiting;
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-7"]);
+});
+
+test("reset はキューの中で宛先を空にする", async () => {
+  const gated = gatedTemplateVars();
+  const { bridge, speakers } = setup(
+    {},
+    conversations,
+    undefined,
+    undefined,
+    gated.templateVars,
+  );
+  speakers.enqueue("d:chan-1", "user-1");
+
+  const waiting = bridge.send(message({ authorId: "user-7" }));
+  const resetting = bridge.reset(channelPlace);
+  await flush();
+  // reset はキューで待っている。同期では空にしない。
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-1"]);
+
+  gated.release();
+  await Promise.all([waiting, resetting]);
+
+  assert.deepEqual(speakers.all("d:chan-1"), []);
 });

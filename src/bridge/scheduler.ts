@@ -28,6 +28,11 @@ export type SchedulerBridgeOptions = {
   queue: Pick<SerialQueue, "push">;
   // 会話 ID が定期実行の一時的な会話かを返す。
   isSchedulerConversation(id: string): boolean;
+  // 既存の会話への注入を、宛先なしの入力として積むのに使う。省くと何もしない。
+  speakers?: {
+    enqueue(conversationId: string, userId: string | undefined): number;
+    cancel(conversationId: string, token: number): void;
+  };
   // 既定は node:fs/promises の unlink。
   removeFile?(path: string): Promise<void>;
   logger: Logger;
@@ -256,19 +261,37 @@ export function createSchedulerBridge(
     try {
       // trigger は見ない。定期実行側の model・effort と schedulers/general.md も使わない。
       const resolved = resolveConversation(conversations(), lookup.place);
-      const result = await sender.send({
-        id,
-        config: conversationConfig(
-          resolved,
-          await templateVars.forPlace(lookup.place),
-        ),
-        text,
-        context: {
-          "todaimori.scheduler.id": schedulerId(definition.name),
-          "todaimori.scheduler.trigger": trigger,
-        },
+      const config = conversationConfig(
+        resolved,
+        await templateVars.forPlace(lookup.place),
+      );
+      // 注入への返信は誰宛てでもない。宛先なしの入力として、server へ送る直前に積み、送れなければ取り除く。
+      // 入力側と同じ sender の直列キューの中で積むので、積む順が server への送信順になる。
+      // 積んでから送るまでの間に await を挟まない。
+      let token: number | undefined;
+      const result = await sender.enqueue(async () => {
+        token = options.speakers?.enqueue(id, undefined);
+        try {
+          return await sender.deliver({
+            id,
+            config,
+            text,
+            context: {
+              "todaimori.scheduler.id": schedulerId(definition.name),
+              "todaimori.scheduler.trigger": trigger,
+            },
+          });
+        } catch (error) {
+          if (token !== undefined) {
+            options.speakers?.cancel(id, token);
+          }
+          throw error;
+        }
       });
       if (!result.ok) {
+        if (token !== undefined) {
+          options.speakers?.cancel(id, token);
+        }
         notifyFailure("send", result.reason);
       }
     } catch (error) {

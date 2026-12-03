@@ -12,6 +12,7 @@ import { discordPlaces } from "./discord/place.ts";
 import { discordTemplateVars } from "./discord/template-vars.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
 import { createSerialQueue } from "./discord/queue.ts";
+import { createSpeakers } from "./discord/speakers.ts";
 import { routeConversation } from "./discord/route.ts";
 import { createQuestions } from "./discord/questions.ts";
 import { createTyping } from "./discord/typing.ts";
@@ -131,12 +132,14 @@ async function run(config: Config) {
       "失敗の通知の投稿に失敗した。",
     );
   };
+  const speakers = createSpeakers();
   const bridge = createInputBridge({
     api,
     idPrefix: config.idPrefix,
     conversations: () => settings.conversations,
     logger,
     sender,
+    speakers,
     notify: (id, notice) => notifyFailure(id, notice),
     // client は後で作るので遅延参照する。
     templateVars: (place) => templateVars.forPlace(place),
@@ -242,6 +245,7 @@ async function run(config: Config) {
     guildId: config.guildId,
     resolveChannel: discordChannels(client),
     logger,
+    speaker: (id) => speakers.get(id),
   });
   const typing = createTyping({
     idPrefix: config.idPrefix,
@@ -281,6 +285,7 @@ async function run(config: Config) {
     conversations: () => settings.conversations,
     isBusy: (id) => state.isBusy(id),
     sender,
+    speakers,
     lookupPlace: discordPlaces(client),
     queue: createSerialQueue(),
     notify: (id, notice) => notifyFailure(id, notice),
@@ -301,6 +306,7 @@ async function run(config: Config) {
           onOpen: () => {
             // 待っている状態は接続ごとに捨てる。server が接続の直後に流し直す。
             state.reset();
+            speakers.reset();
             schedulerBridge.onOpen();
             logger.info("イベントを購読した。");
           },
@@ -345,6 +351,7 @@ async function run(config: Config) {
             // 状態に idle を当ててから bridge に渡す。
             schedulerBridge.onEvent(event);
             poster.onEvent(event);
+            speakers.onEvent(event);
             approvals.onEvent(event, { duplicate });
             questions.onEvent(event, { duplicate });
           },

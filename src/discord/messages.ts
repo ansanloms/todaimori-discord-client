@@ -15,6 +15,8 @@ export type IncomingAttachment = {
 export type IncomingMessage = {
   place: Place;
   messageId: string;
+  authorId: string;
+  authorIsBot: boolean;
   text: string; // bot への mention (bot 自身のロールへのものを含む) を除いて trim した本文
   mentioned: boolean;
   attachments: IncomingAttachment[]; // 発言での並び順。取得はしない
@@ -100,6 +102,8 @@ export function createMessageEntry(
       await options.handle({
         place,
         messageId: message.id,
+        authorId: message.author.id,
+        authorIsBot: message.author.bot,
         text,
         mentioned,
         attachments: [...message.attachments.values()].map((attachment) => ({

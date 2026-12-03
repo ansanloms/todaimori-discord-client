@@ -28,7 +28,7 @@ bot に要る権限は次の 3 つである。
 
 - `READ_MESSAGE_HISTORY`: 履歴を取得せず、返信 (reply) の形でも投稿しない。
 - `ATTACH_FILES`・`EMBED_LINKS`: 添付も埋め込みも送らない。
-- `MENTION_EVERYONE`: 投稿では `allowedMentions: { parse: [] }` で mention を無効にしている。
+- `MENTION_EVERYONE`: 投稿では `allowedMentions: { parse: [] }` で mention を無効にしている。応答の先頭で発話者を呼ぶときだけ、その 1 人を `users` に渡して通知する (`@everyone`・ロール・本文中のほかのユーザは無効のまま)。ユーザへの mention に権限は要らない。
 - `MANAGE_MESSAGES`: 書き換えるのは自分の投稿だけである。自分の投稿の `content` と `components` は、投稿者自身が編集できる。
 
 `MANAGE_THREADS` (`1 << 34`) は、次の場合にだけ要る。
@@ -95,17 +95,18 @@ mention された発言に、bot のロールへの mention は含まれない�
 
 ## 機能ごとの一覧
 
-| 機能                            | scope                                      | 権限                                              | intent                                | Developer Portal                                        |
-| ------------------------------- | ------------------------------------------ | ------------------------------------------------- | ------------------------------------- | ------------------------------------------------------- |
-| ログイン                        | `bot`                                      | —                                                 | `GUILDS`・`GUILD_MESSAGES`            | bot の token                                            |
-| 発言の受信 (`trigger: mention`) | `bot`                                      | `VIEW_CHANNEL` (注)                               | `GUILD_MESSAGES`                      | —                                                       |
-| 発言の受信 (`trigger: all`)     | `bot`                                      | `VIEW_CHANNEL` (注)                               | `GUILD_MESSAGES`・`MESSAGE_CONTENT`   | Message Content Intent を有効にする                     |
-| 応答・失敗の通知の投稿          | `bot`                                      | `VIEW_CHANNEL`・`SEND_MESSAGES`                   | —                                     | —                                                       |
-| スレッドでの投稿                | `bot`                                      | `VIEW_CHANNEL`・`SEND_MESSAGES_IN_THREADS`        | `GUILDS`                              | —                                                       |
-| 入力中の表示                    | `bot`                                      | 投稿と同じ                                        | —                                     | —                                                       |
-| 承認・質問の投稿と書き換え      | `bot`                                      | 投稿と同じ                                        | —                                     | —                                                       |
-| slash command・ボタンなどの操作 | `applications.commands` (`bot` に含まれる) | bot には不要。使う人に `USE_APPLICATION_COMMANDS` | —                                     | —                                                       |
-| 添付の受信                      | `bot`                                      | —                                                 | `trigger: all` なら `MESSAGE_CONTENT` | `trigger: all` なら Message Content Intent を有効にする |
-| ロールへの mention の判定       | `bot`                                      | bot のロールがあること                            | `GUILDS`                              | —                                                       |
+| 機能                             | scope                                      | 権限                                              | intent                                | Developer Portal                                        |
+| -------------------------------- | ------------------------------------------ | ------------------------------------------------- | ------------------------------------- | ------------------------------------------------------- |
+| ログイン                         | `bot`                                      | —                                                 | `GUILDS`・`GUILD_MESSAGES`            | bot の token                                            |
+| 発言の受信 (`trigger: mention`)  | `bot`                                      | `VIEW_CHANNEL` (注)                               | `GUILD_MESSAGES`                      | —                                                       |
+| 発言の受信 (`trigger: all`)      | `bot`                                      | `VIEW_CHANNEL` (注)                               | `GUILD_MESSAGES`・`MESSAGE_CONTENT`   | Message Content Intent を有効にする                     |
+| 応答・失敗の通知の投稿           | `bot`                                      | `VIEW_CHANNEL`・`SEND_MESSAGES`                   | —                                     | —                                                       |
+| 応答の先頭での発話者への mention | `bot`                                      | 投稿と同じ (mention に権限は要らない)             | —                                     | —                                                       |
+| スレッドでの投稿                 | `bot`                                      | `VIEW_CHANNEL`・`SEND_MESSAGES_IN_THREADS`        | `GUILDS`                              | —                                                       |
+| 入力中の表示                     | `bot`                                      | 投稿と同じ                                        | —                                     | —                                                       |
+| 承認・質問の投稿と書き換え       | `bot`                                      | 投稿と同じ                                        | —                                     | —                                                       |
+| slash command・ボタンなどの操作  | `applications.commands` (`bot` に含まれる) | bot には不要。使う人に `USE_APPLICATION_COMMANDS` | —                                     | —                                                       |
+| 添付の受信                       | `bot`                                      | —                                                 | `trigger: all` なら `MESSAGE_CONTENT` | `trigger: all` なら Message Content Intent を有効にする |
+| ロールへの mention の判定        | `bot`                                      | bot のロールがあること                            | `GUILDS`                              | —                                                       |
 
 注: 公式ドキュメントで、発言のイベントの節に要る権限を明記した文は無い。`VIEW_CHANNEL` の説明が「テキストチャンネルの発言を読む」ことを含み、見えないスレッドは Gateway で通知されないとあるので、要ると読んでいる。

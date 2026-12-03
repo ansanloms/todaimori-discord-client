@@ -32,6 +32,12 @@ export type InputBridgeOptions = {
   sender: Sender;
   // 失敗を channel へ通知する。省くと通知しない。
   notify?: Notify;
+  // 返信の宛先にする発話者を会話ごとに覚える。省くと覚えない。
+  speakers?: {
+    enqueue(conversationId: string, userId: string | undefined): number;
+    cancel(conversationId: string, token: number): void;
+    clear(conversationId: string): void;
+  };
   // system prompt のテンプレート変数を会話の場所から作る。投げない。
   templateVars: (place: Place) => Promise<Record<string, string>>;
 };
@@ -110,7 +116,8 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
     attachments: IncomingAttachment[],
     messageId: string,
     decision: Pick<ResolvedConversation, "trigger" | "source">,
-  ): Promise<void> => {
+    speakerId: string | undefined,
+  ): Promise<boolean> => {
     try {
       // 変数の取得もキューの中で行う。enqueue の前に待つと、後の発言が先に積まれて順序が入れ替わる。
       const config = conversationConfig(
@@ -155,20 +162,37 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
         "todaimori.discord.attachment.dropped_count": dropped.length,
       });
 
-      const result = await sender.deliver({
-        id,
-        config,
-        text,
-        files,
-        context: { "todaimori.discord.message.id": messageId },
-      });
+      // 返信の宛先は、server へ送る直前にここで積む。宛先なしも積む (server の run と 1 対 1 に保つ)。
+      // 積む順を server への送信順に揃えるため、キューの外 (send の時点) では積まない。
+      // 積んだ後に、同じ直列キューの外へ処理を譲る await を挟まない (sender.deliver の先頭は同じキューの中の PUT)。
+      const token = options.speakers?.enqueue(id, speakerId);
+      let result: Awaited<ReturnType<typeof sender.deliver>>;
+      try {
+        result = await sender.deliver({
+          id,
+          config,
+          text,
+          files,
+          context: { "todaimori.discord.message.id": messageId },
+        });
+      } catch (error) {
+        // 送れなかった入力は run にならないので、積んだ宛先を取り除く。
+        if (token !== undefined) {
+          options.speakers?.cancel(id, token);
+        }
+        throw error;
+      }
       if (!result.ok) {
+        if (token !== undefined) {
+          options.speakers?.cancel(id, token);
+        }
         notify(id, {
           kind: "failure",
           heading: SEND_FAILURE_HEADING,
           cause: result.reason,
         });
       }
+      return result.ok;
     } catch (error) {
       logger.error("発言の処理に失敗した。", {
         "todaimori.conversation.id": id,
@@ -180,6 +204,7 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
         heading: PROCESS_FAILURE_HEADING,
         cause: errorReason(error),
       });
+      return false;
     }
   };
 
@@ -212,8 +237,20 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
       trigger: resolved.trigger,
       source: resolved.source,
     };
+    // 返信の宛先は、人間の発言で mention が有効なときだけ発言者にする。積むのは server へ送る直前 (deliver)。
+    const speakerId =
+      !message.authorIsBot && resolved.mention ? message.authorId : undefined;
     await enqueue(() =>
-      deliver(id, resolved, place, text, attachments, messageId, decision),
+      deliver(
+        id,
+        resolved,
+        place,
+        text,
+        attachments,
+        messageId,
+        decision,
+        speakerId,
+      ),
     );
   };
 
@@ -237,6 +274,9 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
         });
         return { kind: "delete-failed" };
       }
+      // reset より前に server へ送った入力は、reset の DELETE で server が捨てる。宛先も空にする。
+      // キューの中で、server への要求の直前に消す。キューで待つ入力はまだ宛先を積んでおらず、reset より後に送る入力は送る時に積む。
+      options.speakers?.clear(id);
       // 実行を止めると server が conversation.idle を流し、入力中の表示と状態が片付く。
       // stop の結果は reset の成否に数えず、失敗しても DELETE へ進む。
       try {
@@ -303,8 +343,12 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
   };
 
   // 実行を止める。直列キューを通さず、送信を追い越して届く。
-  const stop = async (id: string): Promise<number> =>
-    (await postStop(id)).status;
+  // server は stop で待っている入力をすべて捨てるので、宛先も同期のうちに空にする。
+  // キューで待つ入力はまだ宛先を積んでおらず (送る直前に積む)、stop の後に送る入力は自分の宛先を積む。
+  const stop = async (id: string): Promise<number> => {
+    options.speakers?.clear(id);
+    return (await postStop(id)).status;
+  };
 
   return { send, reset, stop };
 }
