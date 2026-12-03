@@ -2,11 +2,13 @@ import { unlink } from "node:fs/promises";
 import type { ServerEvent } from "../server/events.ts";
 import type { PlaceLookup } from "../discord/place.ts";
 import type { SerialQueue } from "../discord/queue.ts";
+import type { TemplateVars } from "../discord/template-vars.ts";
 import type { Logger } from "../logger.ts";
 import type { Api } from "../server/api.ts";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "../server/http.ts";
 import type { SchedulerDefinition, Settings } from "../settings/load.ts";
 import { resolveConversation } from "../settings/resolve.ts";
+import { replaceTemplateVariables } from "../settings/template.ts";
 import { conversationConfig, errorReason } from "./send.ts";
 import type { ConversationConfig, Notify, Sender } from "./send.ts";
 
@@ -29,6 +31,8 @@ export type SchedulerBridgeOptions = {
   // 既定は node:fs/promises の unlink。
   removeFile?(path: string): Promise<void>;
   logger: Logger;
+  // system prompt のテンプレート変数。一時的な会話は forGuild、既存の会話への注入は forPlace を使う。
+  templateVars: TemplateVars;
   // DELETE の打ち切り時間 (ミリ秒)。
   requestTimeoutMs?: number;
 };
@@ -60,6 +64,7 @@ export function createSchedulerBridge(
     queue,
     isSchedulerConversation,
     logger,
+    templateVars,
   } = options;
   // server が持つ定期実行の ID。
   const schedulerId = (name: string): string => `${idPrefix}:${name}`;
@@ -126,6 +131,7 @@ export function createSchedulerBridge(
 
   const pickConfig = (
     definition: SchedulerDefinition,
+    vars: Record<string, string>,
   ): ConversationConfig | undefined => {
     const general = schedulers().general;
     const model = definition.model ?? general?.model;
@@ -135,7 +141,7 @@ export function createSchedulerBridge(
     }
     const config: ConversationConfig = { model, effort };
     if (general !== null && general.body !== "") {
-      config.systemPrompt = general.body;
+      config.systemPrompt = replaceTemplateVariables(general.body, vars);
     }
     return config;
   };
@@ -159,7 +165,8 @@ export function createSchedulerBridge(
       phases.delete(id);
       return;
     }
-    const config = pickConfig(definition);
+    // 一時的な会話は送り先の channel を持たないので、guild の変数だけを渡す。
+    const config = pickConfig(definition, await templateVars.forGuild());
     if (config === undefined) {
       logger.error("定期実行の model または effort を決められなかった。", {
         "todaimori.scheduler.id": schedulerId(definition.name),
@@ -251,7 +258,10 @@ export function createSchedulerBridge(
       const resolved = resolveConversation(conversations(), lookup.place);
       const result = await sender.send({
         id,
-        config: conversationConfig(resolved),
+        config: conversationConfig(
+          resolved,
+          await templateVars.forPlace(lookup.place),
+        ),
         text,
         context: {
           "todaimori.scheduler.id": schedulerId(definition.name),

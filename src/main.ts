@@ -9,6 +9,7 @@ import { formatNotice } from "./discord/notice.ts";
 import type { Notice } from "./discord/notice.ts";
 import { createPendingTable } from "./discord/pending.ts";
 import { discordPlaces } from "./discord/place.ts";
+import { discordTemplateVars } from "./discord/template-vars.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
 import { createSerialQueue } from "./discord/queue.ts";
 import { routeConversation } from "./discord/route.ts";
@@ -137,6 +138,8 @@ async function run(config: Config) {
     logger,
     sender,
     notify: (id, notice) => notifyFailure(id, notice),
+    // client は後で作るので遅延参照する。
+    templateVars: (place) => templateVars.forPlace(place),
   });
   // slash command の処理。
   const slash = todaimori.handler({
@@ -218,6 +221,11 @@ async function run(config: Config) {
     onMessage,
     messageContent,
   });
+  const templateVars = discordTemplateVars(
+    client,
+    { guildId: config.guildId },
+    logger,
+  );
   // 登録の失敗では起動を止めない。command が古いまま動くだけで、再起動すれば直せる。
   onceReady(client, (readyClient) => {
     registerCommands(readyClient, config.guildId, [todaimori.definition]).then(
@@ -279,6 +287,7 @@ async function run(config: Config) {
     isSchedulerConversation: (id) =>
       routeConversation(config.idPrefix, id).kind === "scheduler",
     logger,
+    templateVars,
   });
 
   const lifecycle = createLifecycle({

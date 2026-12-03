@@ -6,6 +6,7 @@ import { createSender } from "./send.ts";
 import type { Notice } from "../discord/notice.ts";
 import type { PlaceLookup } from "../discord/place.ts";
 import type { SerialQueue } from "../discord/queue.ts";
+import type { TemplateVars } from "../discord/template-vars.ts";
 import { createApi } from "../server/api.ts";
 import type { SchedulerDefinition, Settings } from "../settings/load.ts";
 import { collectingLogger } from "../testing/logs.ts";
@@ -110,6 +111,7 @@ function setup(
     removeFile?: (path: string) => Promise<void>;
     general?: Settings["schedulers"]["general"];
     conversations?: () => Settings["conversations"];
+    templateVars?: TemplateVars;
   } = {},
 ) {
   const calls: Call[] = [];
@@ -193,6 +195,10 @@ function setup(
         removed.push(path);
       }),
     logger,
+    templateVars: options.templateVars ?? {
+      forPlace: async () => ({}),
+      forGuild: async () => ({}),
+    },
   });
   // 止めた要求が来るまで待つ。
   const arrived = async (method: Method): Promise<void> => {
@@ -267,6 +273,35 @@ test("一時的な会話は DELETE、PUT、POST の順で送る", async () => {
     },
   });
   assert.deepEqual(calls[2]?.body, { text: "朝の入力" });
+});
+
+test("一時的な会話の systemPrompt は guild の変数だけで置き換える", async () => {
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "morning" })],
+    general: {
+      path: "/schedulers/general.md",
+      model: "sched-model",
+      effort: "sched-effort",
+      body: "guild は {{discord.guild.id}}、channel は {{discord.channel.id}}。",
+    },
+    templateVars: {
+      forGuild: async () => ({ "discord.guild.id": "guild-1" }),
+      forPlace: async () => {
+        throw new Error("一時的な会話で forPlace は呼ばない。");
+      },
+    },
+  });
+
+  bridge.onEvent(triggered("d:morning"));
+  await wait();
+
+  assert.deepEqual(calls[1]?.body, {
+    config: {
+      model: "sched-model",
+      effort: "sched-effort",
+      systemPrompt: "guild は guild-1、channel は {{discord.channel.id}}。",
+    },
+  });
 });
 
 test("model と effort を決められなければ、DELETE だけして PUT も POST もせず error を出す", async () => {
@@ -548,6 +583,39 @@ test("既存の会話へは thread の親で設定を解決し、DELETE せず�
     },
   });
   assert.deepEqual(calls[1]?.body, { text: "朝の入力" });
+});
+
+test("既存の会話への注入の systemPrompt は場所の変数で置き換える", async () => {
+  const places: unknown[] = [];
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "a", conversation: "chan-1" })],
+    conversations: () => ({
+      ...conversations,
+      general: {
+        ...conversations.general,
+        body: "channel は {{discord.channel.id}}",
+      },
+    }),
+    templateVars: {
+      forGuild: async () => ({}),
+      forPlace: async (place) => {
+        places.push(place);
+        return { "discord.channel.id": "chan-1" };
+      },
+    },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(places, [{ kind: "channel", channelId: "chan-1" }]);
+  assert.deepEqual(calls[0]?.body, {
+    config: {
+      model: "conv-model",
+      effort: "conv-effort",
+      systemPrompt: "channel は chan-1",
+    },
+  });
 });
 
 test("既存の会話への注入で PUT が失敗したら、原因を付けて通知する", async () => {
