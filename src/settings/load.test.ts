@@ -114,8 +114,8 @@ test("schedulers の名前に : と _ と - は使える", () => {
 });
 
 test("schedulers の ID がちょうど 128 文字なら通り、129 文字ならエラーを投げる", () => {
-  // "discord:sched:" は 14 文字、runId は 36 文字、その後ろの ":" は 1 文字。
-  const ok = "a".repeat(128 - 14 - 36 - 1);
+  // "discord:sched:" は 14 文字、runId は 36 文字、その後ろの ":" は channel が空でも 2 文字。
+  const ok = "a".repeat(128 - 14 - 36 - 2);
   assert.deepEqual(parseSchedulerFileName(`${ok}.md`, "discord"), {
     kind: "definition",
     name: ok,
@@ -482,6 +482,47 @@ test("loadSettings は mode: conversation の model・effort をエラーにす�
 
 test("loadSettings は ephemeral の定期実行でも数字だけでない channel をエラーにする", async () => {
   await rejectsWith("schedule: s\nchannel: abc", /channel は数字/);
+});
+
+test("loadSettings は channel を含めた ephemeral の ID が 128 文字を超えるとエラーにする", async () => {
+  // channel が空なら 128 - 14 - 36 - 2 文字まで通る。channel "555" の 3 文字ぶん、名前の上限が縮む。
+  const max = 128 - 14 - 36 - 2;
+  const fits = "a".repeat(max - 3);
+  const over = "a".repeat(max - 2);
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      [`schedulers/${fits}.md`]: "---\nschedule: s\nchannel: '555'\n---\n本文",
+    },
+    async (dir) => {
+      const { definitions } = (await loadSettings(dir, "discord")).schedulers;
+      assert.equal(definitions.get(fits)?.channel, "555");
+    },
+  );
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      [`schedulers/${over}.md`]: "---\nschedule: s\nchannel: '555'\n---\n本文",
+    },
+    async (dir) => {
+      await assert.rejects(() => loadSettings(dir, "discord"), /128/);
+    },
+  );
+  // conversation mode の ID は channel だけで決まるので、名前が長くても通る。
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      [`schedulers/${over}.md`]:
+        "---\nschedule: s\nmode: conversation\nchannel: '555'\n---\n本文",
+    },
+    async (dir) => {
+      const { definitions } = (await loadSettings(dir, "discord")).schedulers;
+      assert.equal(definitions.get(over)?.mode, "conversation");
+    },
+  );
 });
 
 test("loadSettings は定期実行の本文が空ならエラーにする", async () => {

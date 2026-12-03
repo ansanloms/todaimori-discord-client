@@ -45,7 +45,6 @@ function setup(
   t: TestContext,
   resolve?: (channelId: string) => Promise<ChannelLookup>,
   sendTyping?: (channelId: string) => Promise<void>,
-  schedulerChannel?: (name: string) => string | undefined,
 ) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const sent: string[] = [];
@@ -57,7 +56,6 @@ function setup(
     logger,
     intervalMs: INTERVAL,
     maxMs: MAX,
-    schedulerChannel,
     resolveChannel:
       resolve ??
       (async (channelId) => {
@@ -281,7 +279,7 @@ test("createTyping: foreign・scheduler・invalid の会話では resolveChannel
   const { typing, resolved } = setup(t);
   typing.onEvent(running("other:100"));
   typing.onEvent(
-    running("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily"),
+    running("discord:sched:123e4567-e89b-12d3-a456-426614174000::daily"),
   );
   typing.onEvent(running("discord:abc"));
   await flush();
@@ -385,15 +383,13 @@ test("createTyping: 何もしていないときの idle と stopAll はログを
   assert.deepEqual(logs(), []);
 });
 
-test("createTyping: schedulerChannel が channel を返す定期実行の会話ではその channel に表示する", async (t) => {
-  const { typing, sent } = setup(t, undefined, undefined, (name) =>
-    name === "daily" ? "555" : undefined,
+test("createTyping: ID に channel を持つ定期実行の会話ではその channel に表示する", async (t) => {
+  const { typing, sent } = setup(t);
+  typing.onEvent(
+    running("discord:sched:123e4567-e89b-12d3-a456-426614174000:555:daily"),
   );
   typing.onEvent(
-    running("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily"),
-  );
-  typing.onEvent(
-    running("discord:sched:123e4567-e89b-12d3-a456-426614174000:other"),
+    running("discord:sched:123e4567-e89b-12d3-a456-426614174000::other"),
   );
   await flush();
   assert.deepEqual(sent, ["555"]);

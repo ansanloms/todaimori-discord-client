@@ -118,8 +118,14 @@ export function parseSchedulerFileName(
       `ファイル名 ${fileName} の名前 "${name}" は英数字で始まり、英数字・_・:・- だけからなる必要がある。`,
     );
   }
-  // 発火時の一時的な会話の ID は "<prefix>:sched:<runId>:<名前>" になる。runId の長さは固定である。
-  const id = schedulerConversationId(idPrefix, "0".repeat(RUN_ID_LENGTH), name);
+  // 発火時の一時的な会話の ID は "<prefix>:sched:<runId>:<channel>:<名前>" になる。runId の長さは固定である。
+  // channel は frontmatter を読むまで分からないので、ここでは空として下限を見る。channel を含めた検査は frontmatter の解釈で行う。
+  const id = schedulerConversationId(
+    idPrefix,
+    "0".repeat(RUN_ID_LENGTH),
+    undefined,
+    name,
+  );
   if (id.length > MAX_ID_LENGTH) {
     throw new Error(
       `ファイル名 ${fileName} の名前から作る ID ${id} が ${MAX_ID_LENGTH} 文字を超える。`,
@@ -505,6 +511,20 @@ export async function loadSettings(
     if (mode === undefined) {
       // mode の誤りは報告済み。mode に依る検査は飛ばす。
       continue;
+    }
+    if (mode === "ephemeral" && channel !== undefined) {
+      const id = schedulerConversationId(
+        idPrefix,
+        "0".repeat(RUN_ID_LENGTH),
+        channel,
+        parsedName.name,
+      );
+      if (id.length > MAX_ID_LENGTH) {
+        errors.push(
+          `${filePath}: 名前と channel から作る ID ${id} が ${MAX_ID_LENGTH} 文字を超える。`,
+        );
+        continue;
+      }
     }
     const definition: SchedulerDefinition = {
       name: parsedName.name,

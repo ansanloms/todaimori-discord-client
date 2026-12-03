@@ -2,7 +2,6 @@ import type { ServerEvent } from "../server/events.ts";
 import type { Logger } from "../logger.ts";
 import type { ChannelLookup } from "./post.ts";
 import { routeConversation } from "./route.ts";
-import type { SchedulerChannelResolver } from "./route.ts";
 
 export type TypingOptions = {
   idPrefix: string;
@@ -14,8 +13,6 @@ export type TypingOptions = {
   // 表示を始めてから出し続ける上限 (ミリ秒)。承認や質問の後に再開した場合は、そこから数え直す。
   // 実行中の会話が削除されると conversation.idle が流れないので、この上限で止める。
   maxMs?: number;
-  // 定期実行の一時的な会話の投稿先を引く。省くと一時的な会話には表示しない。
-  schedulerChannel?: SchedulerChannelResolver;
 };
 
 export type Typing = {
@@ -119,11 +116,7 @@ export function createTyping(options: TypingOptions): Typing {
     if (entries.has(conversationId)) {
       return;
     }
-    const route = routeConversation(
-      options.idPrefix,
-      conversationId,
-      options.schedulerChannel,
-    );
+    const route = routeConversation(options.idPrefix, conversationId);
     if (route.kind !== "channel") {
       return;
     }
