@@ -98,3 +98,54 @@ test("channelIdOrSkip: foreign・scheduler は debug に route 付きで出し�
     ],
   );
 });
+
+test("routeConversation: resolver が ID を返す sched: は channel", () => {
+  assert.deepEqual(
+    routeConversation("discord", "discord:sched:daily", (name) =>
+      name === "daily" ? "555" : undefined,
+    ),
+    { kind: "channel", channelId: "555" },
+  );
+});
+
+test("routeConversation: resolver が undefined を返す sched: は scheduler のまま", () => {
+  assert.deepEqual(
+    routeConversation("discord", "discord:sched:daily", () => undefined),
+    { kind: "scheduler" },
+  );
+});
+
+test("routeConversation: sched: より後ろすべてを名前として resolver に渡す", () => {
+  const names: string[] = [];
+  routeConversation("discord", "discord:sched:a:b:c", (name) => {
+    names.push(name);
+    return undefined;
+  });
+  assert.deepEqual(names, ["a:b:c"]);
+});
+
+test("routeConversation: resolver は sched: 以外では呼ばれない", () => {
+  let called = false;
+  const resolver = () => {
+    called = true;
+    return "1";
+  };
+  routeConversation("discord", "discord:123", resolver);
+  routeConversation("discord", "slack:sched:a", resolver);
+  assert.equal(called, false);
+});
+
+test("channelIdOrSkip: resolver が ID を返す sched: はその ID を返す", () => {
+  const { logger, lines } = collectingLogger("DEBUG");
+  assert.equal(
+    channelIdOrSkip(
+      logger,
+      "discord",
+      "discord:sched:daily",
+      { dropped: "捨てた", invalid: "決められない" },
+      () => "555",
+    ),
+    "555",
+  );
+  assert.deepEqual(lines, []);
+});

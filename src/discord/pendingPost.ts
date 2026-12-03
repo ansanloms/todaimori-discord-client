@@ -17,6 +17,11 @@ export const NOT_FOUND_NOTICE =
   "既に答えが出たか、期限が切れたか、打ち切られた。";
 export const REJECTED_NOTICE = "送れなかった。";
 export const RETRY_NOTICE = "送れなかった。もう一度押す。";
+// 投稿先の無い定期実行の承認・質問を自動で断るときの理由。
+export const NO_CHANNEL_APPROVAL_COMMENT =
+  "投稿先の無い定期実行なので、自動で拒否した。";
+export const NO_CHANNEL_QUESTION_COMMENT =
+  "投稿先の無い定期実行なので、自動で断った。";
 
 export type ComponentInteraction =
   | ButtonInteraction

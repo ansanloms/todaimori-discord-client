@@ -13,6 +13,7 @@ import { interactionTypeName } from "./interactions.ts";
 import type { PendingEntry, PendingTable } from "./pending.ts";
 import {
   RETRY_NOTICE,
+  NO_CHANNEL_QUESTION_COMMENT,
   createOrphanSettlers,
   createRewriter,
   ephemeral,
@@ -38,7 +39,8 @@ import {
   textModal,
 } from "./questionView.ts";
 import type { QuestionOutcome } from "./questionView.ts";
-import { channelIdOrSkip } from "./route.ts";
+import { channelIdOrSkip, routeConversation } from "./route.ts";
+import type { SchedulerChannelResolver } from "./route.ts";
 
 export type QuestionsOptions = {
   idPrefix: string;
@@ -46,6 +48,9 @@ export type QuestionsOptions = {
   table: PendingTable;
   answers: Pick<AnswerApi, "answerQuestion">;
   logger: Logger;
+  // 定期実行の一時的な会話の投稿先を引く。
+  // 投稿先の無い定期実行の質問は、待たせずに自動で断る。
+  schedulerChannel?: SchedulerChannelResolver;
 };
 
 export type Questions = {
@@ -62,7 +67,8 @@ export type Questions = {
 type QuestionEntry = Extract<PendingEntry, { kind: "question" }>;
 
 export function createQuestions(options: QuestionsOptions): Questions {
-  const { idPrefix, poster, table, answers, logger } = options;
+  const { idPrefix, poster, table, answers, logger, schedulerChannel } =
+    options;
 
   const rewriter = createRewriter<Exclude<QuestionOutcome, InvalidOutcome>>({
     poster,
@@ -74,12 +80,57 @@ export function createQuestions(options: QuestionsOptions): Questions {
         : undefined,
   });
 
+  // 投稿先の無い会話の質問を断る。失敗してもログに残すだけで、投げない。
+  const autoDecline = (questionId: string, conversationId: string): void => {
+    const fields = {
+      "todaimori.conversation.id": conversationId,
+      "todaimori.question.id": questionId,
+    };
+    answers
+      .answerQuestion(questionId, {
+        answer: "decline",
+        comment: NO_CHANNEL_QUESTION_COMMENT,
+      })
+      .then(
+        (result) => {
+          if (result.status === 204) {
+            logger.info("投稿先の無い定期実行の質問を断った。", fields);
+          } else {
+            logger.warn("投稿先の無い定期実行の質問を断れなかった。", {
+              ...fields,
+              "http.response.status_code": result.status,
+            });
+          }
+        },
+        (error: unknown) => {
+          logger.error("投稿先の無い定期実行の質問を断れなかった。", {
+            ...fields,
+            err: error,
+          });
+        },
+      );
+  };
+
   const onRequested = (question: Question, duplicate: boolean) => {
     const conversationId = question.conversation.id;
-    const channelId = channelIdOrSkip(logger, idPrefix, conversationId, {
-      dropped: "対象外の会話の質問を捨てた。",
-      invalid: "会話 ID から質問の投稿先を決められない。",
-    });
+    // 再現の質問も server では待ちのままなので、投稿先が無ければ同じく断る。
+    if (
+      routeConversation(idPrefix, conversationId, schedulerChannel).kind ===
+      "scheduler"
+    ) {
+      autoDecline(question.id, conversationId);
+      return;
+    }
+    const channelId = channelIdOrSkip(
+      logger,
+      idPrefix,
+      conversationId,
+      {
+        dropped: "対象外の会話の質問を捨てた。",
+        invalid: "会話 ID から質問の投稿先を決められない。",
+      },
+      schedulerChannel,
+    );
     if (channelId === undefined) {
       return;
     }

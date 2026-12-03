@@ -40,7 +40,10 @@ export type SchedulerDefinition = {
   path: string;
   schedule: string;
   once: boolean; // 省略時 false
-  conversation?: string;
+  // conversation は channel の既存の会話へ入力を足す。ephemeral は一時的な会話を作る。
+  mode: "ephemeral" | "conversation";
+  // conversation では必須。ephemeral では投稿先で、省くと投稿しない。
+  channel?: string;
   model?: string;
   effort?: string;
   body: string; // server の input。空は不可
@@ -240,32 +243,52 @@ class Checker {
     return value;
   }
 
-  conversation(): string | undefined {
-    const value = this.frontmatter.conversation;
+  // 不正な値は報告して undefined を返す。呼び出し側は mode に依る検査を飛ばす。
+  mode(): "ephemeral" | "conversation" | undefined {
+    const value = this.frontmatter.mode;
+    if (value === undefined) {
+      return "ephemeral";
+    }
+    if (value !== "ephemeral" && value !== "conversation") {
+      this.fail(`mode は "ephemeral" か "conversation" である必要がある。`);
+      return undefined;
+    }
+    return value;
+  }
+
+  channel(): string | undefined {
+    const value = this.frontmatter.channel;
     if (value === undefined) {
       return undefined;
     }
     if (typeof value === "number") {
       // 桁の大きい数値は丸められているので、文字列に直して使わない。
       this.fail(
-        `conversation が数値になっている。丸められている恐れがあるので、引用符で囲んで文字列にする。`,
+        `channel が数値になっている。丸められている恐れがあるので、引用符で囲んで文字列にする。`,
       );
       return undefined;
     }
     if (typeof value !== "string" || !DISCORD_ID_PATTERN.test(value)) {
-      this.fail("conversation は数字だけの文字列である必要がある。");
+      this.fail("channel は数字だけの文字列である必要がある。");
       return undefined;
     }
     return value;
+  }
+
+  has(key: string): boolean {
+    return this.frontmatter[key] !== undefined;
   }
 }
 
 const CONVERSATION_KEYS = ["model", "effort", "trigger", "mention"] as const;
 const SCHEDULER_GENERAL_KEYS = ["model", "effort"] as const;
+// 旧キー conversation は mode と channel に分かれた。未知のキーとは別の文面で知らせる。
+const OLD_SCHEDULER_KEY = "conversation";
 const SCHEDULER_KEYS = [
   "schedule",
   "once",
-  "conversation",
+  "mode",
+  "channel",
   "model",
   "effort",
 ] as const;
@@ -434,12 +457,38 @@ export async function loadSettings(
       continue;
     }
 
-    const checker = new Checker(filePath, parsed.frontmatter, SCHEDULER_KEYS);
+    // 旧キーは未知のキーの文面に混ぜず、置き換え先を示して 1 件だけ報告する。
+    const { [OLD_SCHEDULER_KEY]: oldKey, ...restFrontmatter } =
+      parsed.frontmatter;
+    const checker = new Checker(filePath, restFrontmatter, SCHEDULER_KEYS);
+    if (oldKey !== undefined) {
+      checker.fail(
+        `conversation は使えない。mode: conversation と channel に置き換える。`,
+      );
+    }
     const schedule = checker.requiredString("schedule");
     const once = checker.once();
-    const conversation = checker.conversation();
-    const model = checker.string("model");
-    const effort = checker.string("effort");
+    const mode = checker.mode();
+    const channel = checker.channel();
+    let model: string | undefined;
+    let effort: string | undefined;
+    if (mode !== "conversation") {
+      model = checker.string("model");
+      effort = checker.string("effort");
+    }
+    if (mode === "conversation") {
+      // 会話の設定は conversations/ から決まるので、定期実行側の model・effort は効かない。
+      if (channel === undefined && !checker.has("channel")) {
+        checker.fail("mode: conversation では channel が必須である。");
+      }
+      for (const key of ["model", "effort"]) {
+        if (checker.has(key)) {
+          checker.fail(
+            `mode: conversation では ${key} を書けない。会話の設定は conversations/ で決まる。`,
+          );
+        }
+      }
+    }
     errors.push(...checker.problems);
     if (parsed.body === "") {
       errors.push(
@@ -454,15 +503,20 @@ export async function loadSettings(
       );
       continue;
     }
+    if (mode === undefined) {
+      // mode の誤りは報告済み。mode に依る検査は飛ばす。
+      continue;
+    }
     const definition: SchedulerDefinition = {
       name: parsedName.name,
       path: filePath,
       schedule: schedule ?? "",
       once,
+      mode,
       body: parsed.body,
     };
-    if (conversation !== undefined) {
-      definition.conversation = conversation;
+    if (channel !== undefined) {
+      definition.channel = channel;
     }
     if (model !== undefined) {
       definition.model = model;
@@ -473,10 +527,10 @@ export async function loadSettings(
     definitions.set(parsedName.name, definition);
   }
 
-  // conversation を持たない定期実行は一時的な会話を作るので、model と effort が要る。
+  // ephemeral の定期実行は一時的な会話を作るので、model と effort が要る。
   for (const settings of definitions.values()) {
     const filePath = settings.path;
-    if (settings.conversation !== undefined) {
+    if (settings.mode !== "ephemeral") {
       continue;
     }
     if (settings.model === undefined && schedulerGeneral?.model === undefined) {

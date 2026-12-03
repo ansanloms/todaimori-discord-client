@@ -60,6 +60,7 @@ type Setup = {
   randomKey?: () => string;
   post?: (message: ComponentMessage) => Promise<string>;
   guildId?: string;
+  schedulerChannel?: (name: string) => string | undefined;
   edit?: (messageId: string, message: ComponentMessage) => Promise<void>;
   answer?: (
     id: string,
@@ -114,6 +115,7 @@ function setup(options: Setup = {}) {
       },
     },
     logger,
+    schedulerChannel: options.schedulerChannel,
   });
   return { questions, table, posts, edits, answered, logs };
 }
@@ -965,4 +967,73 @@ test("stop: messageId が未設定の項目では編集を呼ばない", async (
   s.questions.stop();
   await flush();
   assert.deepEqual(s.edits, []);
+});
+
+test("question.requested: 投稿先の無い定期実行の質問は待たせずに自動で断る", async () => {
+  const s = setup();
+  const conv = (id: string) =>
+    question({ conversation: { id, config: {} as never } });
+  s.questions.onEvent(requested(conv("discord:sched:daily")), {
+    duplicate: false,
+  });
+  await flush();
+  assert.deepEqual(s.posts, []);
+  assert.deepEqual(s.answered, [
+    {
+      id: "srv-1",
+      json: {
+        answer: "decline",
+        comment: "投稿先の無い定期実行なので、自動で断った。",
+      },
+    },
+  ]);
+});
+
+test("question.requested: 再現の質問でも投稿先の無い定期実行なら自動で断る", async () => {
+  const s = setup();
+  s.questions.onEvent(
+    requested(
+      question({
+        conversation: { id: "discord:sched:daily", config: {} as never },
+      }),
+    ),
+    { duplicate: true },
+  );
+  await flush();
+  assert.equal(s.answered.length, 1);
+});
+
+test("question.requested: 自動で断るの送信に失敗しても投げずにログへ残す", async () => {
+  const s = setup({
+    answer: async () => {
+      throw new Error("通信失敗");
+    },
+  });
+  s.questions.onEvent(
+    requested(
+      question({
+        conversation: { id: "discord:sched:daily", config: {} as never },
+      }),
+    ),
+    { duplicate: false },
+  );
+  await flush();
+  assert.ok(s.logs().some((l) => l.severityText === "ERROR"));
+});
+
+test("question.requested: schedulerChannel が channel を返す定期実行の質問はその channel へ投稿する", async () => {
+  const s = setup({
+    schedulerChannel: (name) => (name === "daily" ? "555" : undefined),
+  });
+  s.questions.onEvent(
+    requested(
+      question({
+        conversation: { id: "discord:sched:daily", config: {} as never },
+      }),
+    ),
+    { duplicate: false },
+  );
+  await flush();
+  assert.equal(s.posts[0]?.channelId, "555");
+  assert.deepEqual(s.answered, []);
 });

@@ -56,6 +56,7 @@ function setup(
   resolve?: (channelId: string) => Promise<ChannelLookup>,
   sendImpl?: (content: string) => Promise<void>,
   speaker?: (correlationId: string | undefined) => string | undefined,
+  schedulerChannel?: (name: string) => string | undefined,
 ) {
   const sent: { channelId: string; content: string; mentionUser?: string }[] =
     [];
@@ -66,6 +67,7 @@ function setup(
     guildId: "g1",
     logger,
     speaker,
+    schedulerChannel,
     resolveChannel:
       resolve ??
       (async (channelId) => {
@@ -768,4 +770,24 @@ test("createPoster: 空白だけの message.created は mention を消費せず�
     sent.map((s) => [s.content, s.mentionUser]),
     [["<@u1>\nreal", "u1"]],
   );
+});
+
+test("createPoster: schedulerChannel が channel を返す定期実行の応答はその channel へ送る", async () => {
+  const { poster, sent } = setup(undefined, undefined, undefined, (name) =>
+    name === "daily" ? "555" : undefined,
+  );
+  poster.onEvent(messageCreated("discord:sched:daily", "hi"));
+  poster.onEvent(messageCreated("discord:sched:other", "hi"));
+  await poster.drain();
+  assert.deepEqual(
+    sent.map((s) => [s.channelId, s.content]),
+    [["555", "hi"]],
+  );
+});
+
+test("createPoster: schedulerChannel が channel を返す定期実行の失敗はその channel へ送る", async () => {
+  const { poster, sent } = setup(undefined, undefined, undefined, () => "555");
+  poster.onEvent(failure("discord:sched:daily", "why"));
+  await poster.drain();
+  assert.equal(sent[0]?.channelId, "555");
 });

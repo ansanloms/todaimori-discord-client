@@ -7,11 +7,17 @@ export type Route =
   | { kind: "scheduler" }
   | { kind: "invalid" };
 
+// 定期実行の名前から、一時的な会話の投稿先の channel ID を引く。無ければ undefined。
+export type SchedulerChannelResolver = (name: string) => string | undefined;
+
 // 会話 ID `<prefix>:<channelId>` から投稿先を決める。
 // 数字でない ID を API へ送ると 4xx になり、無効な要求に数えられるので、ここで弾く。
+// `<prefix>:sched:<名前>` は schedulerChannel が channel を返せばその channel へ、返さなければ scheduler にする。
+// 名前は `sched:` より後ろすべてで、":" を含みうる。
 export function routeConversation(
   idPrefix: string,
   conversationId: string,
+  schedulerChannel?: SchedulerChannelResolver,
 ): Route {
   const head = `${idPrefix}:`;
   if (!conversationId.startsWith(head)) {
@@ -19,6 +25,10 @@ export function routeConversation(
   }
   const rest = conversationId.slice(head.length);
   if (rest.startsWith("sched:")) {
+    const channelId = schedulerChannel?.(rest.slice("sched:".length));
+    if (channelId !== undefined) {
+      return { kind: "channel", channelId };
+    }
     return { kind: "scheduler" };
   }
   if (DISCORD_ID_PATTERN.test(rest)) {
@@ -34,8 +44,9 @@ export function channelIdOrSkip(
   idPrefix: string,
   conversationId: string,
   messages: { dropped: string; invalid: string },
+  schedulerChannel?: SchedulerChannelResolver,
 ): string | undefined {
-  const route = routeConversation(idPrefix, conversationId);
+  const route = routeConversation(idPrefix, conversationId, schedulerChannel);
   if (route.kind === "foreign" || route.kind === "scheduler") {
     logger.debug(messages.dropped, {
       "todaimori.conversation.id": conversationId,

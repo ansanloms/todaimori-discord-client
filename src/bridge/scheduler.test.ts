@@ -61,6 +61,7 @@ const definition = (
   path: `/schedulers/${values.name}.md`,
   schedule: "0 9 * * *",
   once: false,
+  mode: "ephemeral",
   body: "入力",
   ...values,
 });
@@ -560,7 +561,9 @@ test("失敗の後の DELETE が 500 でも、次の発火は飛ばさない", a
 
 test("既存の会話へは thread の親で設定を解決し、DELETE せずに送る", async () => {
   const { calls, bridge } = setup({
-    defs: [definition({ name: "a", conversation: "thread-1" })],
+    defs: [
+      definition({ name: "a", mode: "conversation", channel: "thread-1" }),
+    ],
     lookup: async () => ({
       kind: "ok",
       guildId: "guild-1",
@@ -588,7 +591,7 @@ test("既存の会話へは thread の親で設定を解決し、DELETE せず�
 test("既存の会話への注入の systemPrompt は場所の変数で置き換える", async () => {
   const places: unknown[] = [];
   const { calls, bridge } = setup({
-    defs: [definition({ name: "a", conversation: "chan-1" })],
+    defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     conversations: () => ({
       ...conversations,
       general: {
@@ -620,7 +623,7 @@ test("既存の会話への注入の systemPrompt は場所の変数で置き換
 
 test("既存の会話への注入で PUT が失敗したら、原因を付けて通知する", async () => {
   const { bridge, notices } = setup({
-    defs: [definition({ name: "a", conversation: "chan-1" })],
+    defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     replies: {
       PUT: [
         () =>
@@ -650,7 +653,7 @@ test("既存の会話への注入で PUT が失敗したら、原因を付けて
 
 test("既存の会話への注入で POST が失敗したら通知する", async () => {
   const { bridge, notices } = setup({
-    defs: [definition({ name: "a", conversation: "chan-1" })],
+    defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     replies: { POST: [status(500)] },
   });
 
@@ -663,7 +666,7 @@ test("既存の会話への注入で POST が失敗したら通知する", async
 
 test("既存の会話への注入が成功したら通知しない", async () => {
   const { bridge, notices } = setup({
-    defs: [definition({ name: "a", conversation: "chan-1" })],
+    defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
   });
 
   bridge.onEvent(triggered("d:a"));
@@ -686,7 +689,7 @@ test("一時的な会話の失敗は通知しない", async () => {
 
 test("送り先の channel を取得できなければ通知しない", async () => {
   const { bridge, notices } = setup({
-    defs: [definition({ name: "a", conversation: "chan-1" })],
+    defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     lookup: async () => ({ kind: "missing" }),
   });
 
@@ -698,7 +701,7 @@ test("送り先の channel を取得できなければ通知しない", async ()
 
 test("既存の会話への注入は missing なら送らず error を出す", async () => {
   const { calls, bridge, logs } = setup({
-    defs: [definition({ name: "a", conversation: "chan-1" })],
+    defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     lookup: async () => ({ kind: "missing" }),
   });
 
@@ -711,7 +714,7 @@ test("既存の会話への注入は missing なら送らず error を出す", a
 
 test("既存の会話への注入は別ギルドなら送らず error を出す", async () => {
   const { calls, bridge, logs } = setup({
-    defs: [definition({ name: "a", conversation: "chan-1" })],
+    defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     lookup: async () => ({
       kind: "ok",
       guildId: "guild-2",
@@ -728,7 +731,7 @@ test("既存の会話への注入は別ギルドなら送らず error を出す"
 
 test("既存の会話への注入は lookup が例外なら送らず、名前と会話 ID を載せた error を出す", async () => {
   const { calls, bridge, logs } = setup({
-    defs: [definition({ name: "a", conversation: "chan-1" })],
+    defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     lookup: async () => {
       throw new Error("fetch failed");
     },
@@ -750,7 +753,7 @@ test("既存の会話への注入は lookup が例外なら送らず、名前と
 
 test("既存の会話への注入は送信できない channel なら送らず、名前と会話 ID を載せた error を出す", async () => {
   const { calls, bridge, logs } = setup({
-    defs: [definition({ name: "a", conversation: "chan-1" })],
+    defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     lookup: async () => ({ kind: "unsendable" }),
   });
 
@@ -862,7 +865,7 @@ test("once のファイルが既に無ければ error を出さない", async ()
 
 test("既存の会話への注入で送信より前の処理が例外で落ちたら、処理の失敗の見出しで通知する", async () => {
   const { calls, bridge, notices } = setup({
-    defs: [definition({ name: "a", conversation: "chan-1" })],
+    defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     conversations: () => {
       throw new Error("設定を読めない");
     },
@@ -887,7 +890,7 @@ test("既存の会話への注入で送信より前の処理が例外で落ち�
 
 test("既存の会話への注入で送信の失敗は、入力を送れなかった見出しのまま通知する", async () => {
   const { bridge, notices } = setup({
-    defs: [definition({ name: "a", conversation: "chan-1" })],
+    defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     replies: { POST: [status(500)] },
   });
 
@@ -902,7 +905,7 @@ test("既存の会話への注入で送信の失敗は、入力を送れなか�
 
 test("既存の会話への注入は、送り先が投稿できない種類なら通知しない", async () => {
   const { bridge, notices } = setup({
-    defs: [definition({ name: "a", conversation: "chan-1" })],
+    defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     lookup: async () => ({ kind: "unsendable" }),
   });
 
@@ -914,7 +917,7 @@ test("既存の会話への注入は、送り先が投稿できない種類な�
 
 test("既存の会話への注入は、対象外のギルドなら通知しない", async () => {
   const { bridge, notices } = setup({
-    defs: [definition({ name: "a", conversation: "chan-1" })],
+    defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     lookup: async () => ({
       kind: "ok",
       guildId: "guild-2",
@@ -926,4 +929,198 @@ test("既存の会話への注入は、対象外のギルドなら通知しな�
   await wait();
 
   assert.deepEqual(notices, []);
+});
+
+const ephemeralWithChannel = () =>
+  definition({ name: "a", mode: "ephemeral", channel: "chan-1" });
+
+test("channel を持つ一時的な会話は検査を通れば forPlace の変数で system prompt を作って送る", async () => {
+  const places: unknown[] = [];
+  const guildCalls: number[] = [];
+  const { calls, bridge, notices } = setup({
+    defs: [ephemeralWithChannel()],
+    general: {
+      path: "/schedulers/general.md",
+      model: "sched-model",
+      effort: "sched-effort",
+      body: "channel は {{discord.channel.id}}",
+    },
+    templateVars: {
+      forGuild: async () => {
+        guildCalls.push(1);
+        return {};
+      },
+      forPlace: async (place) => {
+        places.push(place);
+        return { "discord.channel.id": "chan-1" };
+      },
+    },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(summary(calls), [
+    "DELETE /conversations/d:sched:a",
+    "PUT /conversations/d:sched:a",
+    "POST /conversations/d:sched:a/inputs",
+  ]);
+  assert.deepEqual(places, [{ kind: "channel", channelId: "chan-1" }]);
+  assert.deepEqual(guildCalls, []);
+  assert.deepEqual(calls[1]?.body, {
+    config: {
+      model: "sched-model",
+      effort: "sched-effort",
+      systemPrompt: "channel は chan-1",
+    },
+  });
+  // 本文 (input) は置き換えない。
+  assert.deepEqual(calls[2]?.body, { text: "朝の入力" });
+  assert.deepEqual(notices, []);
+});
+
+test("channel を持たない一時的な会話は forGuild を使う", async () => {
+  const guildCalls: number[] = [];
+  const { bridge } = setup({
+    defs: [definition({ name: "a" })],
+    templateVars: {
+      forGuild: async () => {
+        guildCalls.push(1);
+        return {};
+      },
+      forPlace: async () => {
+        throw new Error("呼ばれない");
+      },
+    },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(guildCalls, [1]);
+});
+
+test("channel を持つ一時的な会話は、送り先を検査して通らなければ発火を捨てる", async () => {
+  const lookups: Record<string, () => Promise<PlaceLookup>> = {
+    reject: async () => {
+      throw new Error("Unknown Channel");
+    },
+    missing: async () => ({ kind: "missing" }),
+    unsendable: async () => ({ kind: "unsendable" }),
+    otherGuild: async () => ({
+      kind: "ok",
+      guildId: "guild-2",
+      place: { kind: "channel", channelId: "chan-1" },
+    }),
+  };
+  for (const [label, lookup] of Object.entries(lookups)) {
+    const { calls, bridge, logs, notices } = setup({
+      defs: [ephemeralWithChannel()],
+      lookup,
+    });
+
+    bridge.onEvent(triggered("d:a"));
+    await wait();
+
+    assert.equal(calls.length, 0, label);
+    assert.ok(
+      logs().some((log) => log.severityText === "ERROR"),
+      label,
+    );
+    assert.deepEqual(notices, [], label);
+  }
+});
+
+test("検査で捨てた発火の後でも、次の発火は飛ばされない", async () => {
+  let ok = false;
+  const { calls, bridge } = setup({
+    defs: [ephemeralWithChannel()],
+    lookup: async () =>
+      ok
+        ? {
+            kind: "ok",
+            guildId: "guild-1",
+            place: { kind: "channel", channelId: "chan-1" },
+          }
+        : { kind: "missing" },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  ok = true;
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(calls.length, 3);
+});
+
+test("channel を持つ一時的な会話で POST が失敗したら、原因を付けて通知する", async () => {
+  const { bridge, notices } = setup({
+    defs: [ephemeralWithChannel()],
+    replies: { POST: [status(500)] },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0]?.id, "d:sched:a");
+  assert.equal(notices[0]?.notice.kind, "scheduler-failure");
+  assert.equal(
+    notices[0]?.notice.kind === "scheduler-failure" && notices[0].notice.stage,
+    "send",
+  );
+});
+
+test("channel を持つ一時的な会話で処理が例外になったら process として通知する", async () => {
+  const { bridge, notices } = setup({
+    defs: [ephemeralWithChannel()],
+    templateVars: {
+      forGuild: async () => ({}),
+      forPlace: async () => {
+        throw new Error("変数を作れない");
+      },
+    },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(notices.length, 1);
+  assert.equal(
+    notices[0]?.notice.kind === "scheduler-failure" && notices[0].notice.stage,
+    "process",
+  );
+});
+
+test("channel を持つ一時的な会話で DELETE が失敗したら process として通知する", async () => {
+  const { bridge, notices } = setup({
+    defs: [ephemeralWithChannel()],
+    replies: { DELETE: [status(500)] },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(notices.length, 1);
+  assert.equal(
+    notices[0]?.notice.kind === "scheduler-failure" && notices[0].notice.stage,
+    "process",
+  );
+});
+
+test("channel を持つ一時的な会話で model と effort を決められなければ process として通知する", async () => {
+  const { bridge, notices } = setup({
+    defs: [ephemeralWithChannel()],
+    general: null,
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(notices.length, 1);
+  assert.equal(
+    notices[0]?.notice.kind === "scheduler-failure" && notices[0].notice.stage,
+    "process",
+  );
 });
