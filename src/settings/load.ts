@@ -46,12 +46,15 @@ export type SchedulerDefinition = {
   schedule: string;
   once: boolean; // 省略時 false
   // conversation は channel の既存の会話へ入力を足す。ephemeral は一時的な会話を作る。
-  mode: "ephemeral" | "conversation";
-  // conversation では必須。ephemeral では投稿先で、省くと投稿しない。
+  // command は本文を client のホストでシェルコマンドとして実行し、stdout を channel へ投稿する。
+  mode: "ephemeral" | "conversation" | "command";
+  // conversation では必須。ephemeral と command では投稿先で、省くと投稿しない。
   channel?: string;
   model?: string;
   effort?: string;
-  body: string; // server の input。空は不可
+  // mode が command のときの打ち切り時間 (秒)。正の整数。省略時の既定は実行側で当てる。
+  timeout?: number;
+  body: string; // server の input。command ではシェルコマンド。空は不可
 };
 
 export type Settings = {
@@ -243,13 +246,39 @@ class Checker {
   }
 
   // 不正な値は報告して undefined を返す。呼び出し側は mode に依る検査を飛ばす。
-  mode(): "ephemeral" | "conversation" | undefined {
+  mode(): "ephemeral" | "conversation" | "command" | undefined {
     const value = this.frontmatter.mode;
     if (value === undefined) {
       return "ephemeral";
     }
-    if (value !== "ephemeral" && value !== "conversation") {
-      this.fail(`mode は "ephemeral" か "conversation" である必要がある。`);
+    if (
+      value !== "ephemeral" &&
+      value !== "conversation" &&
+      value !== "command"
+    ) {
+      this.fail(
+        `mode は "ephemeral"・"conversation"・"command" のいずれかである必要がある。`,
+      );
+      return undefined;
+    }
+    return value;
+  }
+
+  // 正の整数の秒数。不正な値は報告して undefined を返す。
+  timeout(): number | undefined {
+    const value = this.frontmatter.timeout;
+    if (value === undefined) {
+      return undefined;
+    }
+    if (
+      typeof value !== "number" ||
+      !Number.isSafeInteger(value) ||
+      value <= 0 ||
+      value > MAX_TIMEOUT_SECONDS
+    ) {
+      this.fail(
+        `timeout は 1 以上 ${MAX_TIMEOUT_SECONDS} 以下の整数 (秒) である必要がある。`,
+      );
       return undefined;
     }
     return value;
@@ -279,6 +308,8 @@ class Checker {
   }
 }
 
+// timeout の上限 (秒)。setTimeout の上限 (2147483647 ミリ秒) を超えると 1 ミリ秒で発火するので、その手前で止める。
+const MAX_TIMEOUT_SECONDS = 2_147_483;
 const CONVERSATION_KEYS = ["model", "effort", "trigger", "mention"] as const;
 const SCHEDULER_GENERAL_KEYS = ["model", "effort"] as const;
 // 旧キー conversation は mode と channel に分かれた。未知のキーとは別の文面で知らせる。
@@ -290,6 +321,7 @@ const SCHEDULER_KEYS = [
   "channel",
   "model",
   "effort",
+  "timeout",
 ] as const;
 
 function describeError(error: unknown): string {
@@ -471,7 +503,8 @@ export async function loadSettings(
     const channel = checker.channel();
     let model: string | undefined;
     let effort: string | undefined;
-    if (mode !== "conversation") {
+    let timeout: number | undefined;
+    if (mode === "ephemeral" || mode === undefined) {
       model = checker.string("model");
       effort = checker.string("effort");
     }
@@ -488,10 +521,24 @@ export async function loadSettings(
         }
       }
     }
+    if (mode === "command") {
+      // LLM を使わないので、model・effort は効かない。
+      for (const key of ["model", "effort"]) {
+        if (checker.has(key)) {
+          checker.fail(`mode: command では ${key} を書けない。`);
+        }
+      }
+    }
+    if (mode === "command") {
+      timeout = checker.timeout();
+    } else if (mode !== undefined && checker.has("timeout")) {
+      // mode の誤りは報告済みなので、誤解させる報告を足さない。
+      checker.fail("timeout は mode: command でだけ書ける。");
+    }
     errors.push(...checker.problems);
     if (parsed.body === "") {
       errors.push(
-        `${filePath}: 本文が空である。本文は server への input になる。`,
+        `${filePath}: 本文が空である。本文は server への input (mode: command ではシェルコマンド) になる。`,
       );
     }
 
@@ -522,6 +569,9 @@ export async function loadSettings(
     }
     if (effort !== undefined) {
       definition.effort = effort;
+    }
+    if (timeout !== undefined) {
+      definition.timeout = timeout;
     }
     definitions.set(parsedName.name, definition);
   }

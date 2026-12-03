@@ -14,6 +14,11 @@ import {
   schedulerConversationId,
 } from "../settings/schedulerId.ts";
 import { replaceTemplateVariables } from "../settings/template.ts";
+import {
+  runCommand as defaultRunCommand,
+  stopCommands as defaultStopCommands,
+} from "./command.ts";
+import type { CommandOptions, CommandResult } from "./command.ts";
 import { conversationConfig, errorReason } from "./send.ts";
 import type { ConversationConfig, Notify, Sender } from "./send.ts";
 
@@ -42,14 +47,35 @@ export type SchedulerBridgeOptions = {
   templateVars: TemplateVars;
   // DELETE の打ち切り時間 (ミリ秒)。
   requestTimeoutMs?: number;
+  // mode が command の本文を実行する。既定は command.ts の runCommand。
+  runCommand?(options: CommandOptions): Promise<CommandResult>;
+  // 実行中の command をすべて止める。既定は command.ts の stopCommands。
+  stopCommands?(): void;
+  // command の作業ディレクトリ。設定ディレクトリを渡す。
+  commandCwd: string;
+  // command の stdout を、id の投稿先 (channel) へ投稿する。同期で返す。省くと投稿しない。
+  // truncated は stdout を取り込みの上限で打ち切ったこと。
+  postText?(
+    conversationId: string,
+    output: { text: string; truncated: boolean },
+  ): void;
 };
 
 export type SchedulerBridge = {
   // 同期で返す。処理は裏で行い、例外は投げない。
   onEvent(event: ServerEvent): void;
+  // 実行中の command を止める。client の終了の前に呼ぶ。止めた実行は通知しない。
+  stopCommands(): void;
 };
 
 type Trigger = "manual" | "schedule";
+
+// command の既定の打ち切り時間 (秒)。
+const DEFAULT_COMMAND_TIMEOUT_SECONDS = 300;
+// 取り込む stdout の上限。投稿する 5 件分 (2000 文字 x 5) を少し超えたところで打ち切る。
+const MAX_COMMAND_STDOUT = 10_500;
+// 失敗の通知の原因に載せる stderr の末尾の文字数。
+const CAUSE_STDERR_LENGTH = 800;
 
 // 発火を受けて会話へ入力を送る。
 // mode が ephemeral なら一時的な会話 (`<接頭辞>:sched:<runId>:<名前>`) を実行ごとに作って送り、
@@ -72,6 +98,10 @@ export function createSchedulerBridge(
   } = options;
   // server が持つ定期実行の ID。
   const schedulerId = (name: string): string => `${idPrefix}:${name}`;
+  const runCommand = options.runCommand ?? defaultRunCommand;
+  const { commandCwd, postText } = options;
+  // 実行中の command の名前。同じ名前の発火が重なったら飛ばす。
+  const runningCommands = new Set<string>();
   const removeFile = options.removeFile ?? ((path: string) => unlink(path));
   const newRunId = options.newRunId ?? defaultNewRunId;
   const requestTimeoutMs =
@@ -329,6 +359,102 @@ export function createSchedulerBridge(
     }
   };
 
+  // 失敗の通知の原因の文。stderr があれば末尾を添える。
+  const commandCause = (head: string, stderrTail: string): string => {
+    const tail = stderrTail.trim().slice(-CAUSE_STDERR_LENGTH);
+    return tail === "" ? head : `${head}\n${tail}`;
+  };
+
+  // mode が command の発火。本文を手元の定義から取って実行し、stdout を channel へ投稿する。
+  // server とも会話とも関係しないので、queue には積まない。
+  const runCommandDefinition = async (
+    id: string,
+    definition: SchedulerDefinition,
+    trigger: Trigger,
+  ): Promise<void> => {
+    const { name } = definition;
+    const attributes = {
+      "todaimori.scheduler.id": schedulerId(name),
+      "todaimori.conversation.id": id,
+      "todaimori.scheduler.trigger": trigger,
+    };
+    try {
+      let notifyFailure: ReturnType<typeof failureNotifier> | undefined;
+      if (definition.channel !== undefined) {
+        const place = await validatePlace(
+          id,
+          definition.channel,
+          definition,
+          trigger,
+        );
+        if (place === undefined) {
+          return;
+        }
+        notifyFailure = failureNotifier(id, definition, attributes);
+      }
+      const timeoutSeconds =
+        definition.timeout ?? DEFAULT_COMMAND_TIMEOUT_SECONDS;
+      logger.info("定期実行のコマンドを実行する。", {
+        ...attributes,
+        "todaimori.scheduler.timeout_ms": timeoutSeconds * 1000,
+      });
+      const result = await runCommand({
+        command: definition.body,
+        cwd: commandCwd,
+        timeoutMs: timeoutSeconds * 1000,
+        maxStdout: MAX_COMMAND_STDOUT,
+      });
+      if (result.kind === "stopped") {
+        // client の終了で止めた。失敗の通知は出さない。
+        logger.warn("定期実行のコマンドを終了のために止めた。", attributes);
+        return;
+      }
+      let cause: string | undefined;
+      if (result.kind === "spawn-error") {
+        cause = `コマンドを起動できなかった: ${result.message}`;
+      } else if (result.kind === "timeout") {
+        cause = commandCause(
+          `${timeoutSeconds} 秒で時間切れになった。`,
+          result.stderrTail,
+        );
+      } else if (result.code !== 0) {
+        cause = commandCause(
+          result.code === null
+            ? `シグナル ${result.signal ?? "不明"} で終了した。`
+            : `終了コード ${result.code}`,
+          result.stderrTail,
+        );
+      }
+      if (cause !== undefined) {
+        // コマンドの本文と出力はログに載せない。
+        logger.error("定期実行のコマンドが失敗した。", {
+          ...attributes,
+          "todaimori.scheduler.result": result.kind,
+          ...(result.kind === "exit" && result.code !== null
+            ? { "todaimori.scheduler.exit_code": result.code }
+            : {}),
+        });
+        notifyFailure?.("process", cause);
+        return;
+      }
+      if (result.kind !== "exit") {
+        return;
+      }
+      logger.info("定期実行のコマンドが終わった。", {
+        ...attributes,
+        "todaimori.scheduler.exit_code": 0,
+        "todaimori.scheduler.stdout_length": result.stdout.length,
+        "todaimori.scheduler.stdout_truncated": String(result.truncated),
+      });
+      if (result.stdout.trim() === "" || definition.channel === undefined) {
+        return;
+      }
+      postText?.(id, { text: result.stdout, truncated: result.truncated });
+    } finally {
+      runningCommands.delete(name);
+    }
+  };
+
   const onIdle = (id: string): void => {
     if (!isSchedulerConversation(id)) {
       return;
@@ -379,6 +505,26 @@ export function createSchedulerBridge(
           },
         );
       }
+    }
+
+    if (definition.mode === "command") {
+      // 実行するのは手元の定義の本文で、イベントの input は使わない。ログにも載せない。
+      if (runningCommands.has(name)) {
+        logger.warn(
+          "前の実行が終わっていないので、定期実行のコマンドを飛ばした。",
+          {
+            "todaimori.scheduler.id": schedulerId(name),
+            "todaimori.scheduler.trigger": trigger,
+          },
+        );
+        return;
+      }
+      runningCommands.add(name);
+      const id = schedulerConversationId(idPrefix, newRunId(), name);
+      background("定期実行のコマンドの処理に失敗した。", () =>
+        runCommandDefinition(id, definition, trigger),
+      );
+      return;
     }
 
     logger.debug("定期実行の入力を受け取った。", {
@@ -434,6 +580,7 @@ export function createSchedulerBridge(
   };
 
   return {
+    stopCommands: options.stopCommands ?? defaultStopCommands,
     onEvent(event) {
       try {
         if (event.type === "conversation.idle") {

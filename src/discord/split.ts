@@ -1,4 +1,4 @@
-import { safeBoundary } from "./text.ts";
+import { safeBoundary, truncate } from "./text.ts";
 
 // text の先頭から max 文字以内で、切る位置 (先頭からの長さ) を決める。
 // 優先順: 最後の空行の直後、最後の改行の直後、max ちょうど。常に 1 以上を返す。
@@ -33,4 +33,28 @@ export function splitMessage(text: string, limit = 2000): string[] {
   }
 
   return pieces;
+}
+
+// 省略したときに最後の投稿の末尾へ付ける文。
+const OMITTED_NOTICE = "\n(出力が長いため以降を省略した。)";
+
+// command の stdout を投稿する分に整える。
+// text を splitMessage で分けて先頭 maxPieces 件だけを残す。
+// 件数が超えた、または truncated なら、最後の投稿の末尾に省略した旨を付ける。付けても limit を超えない。
+export function splitOutput(
+  text: string,
+  options: { truncated: boolean; maxPieces?: number; limit?: number },
+): string[] {
+  const maxPieces = options.maxPieces ?? 5;
+  const limit = options.limit ?? 2000;
+  const pieces = splitMessage(text, limit);
+  const omitted = options.truncated || pieces.length > maxPieces;
+  const kept = pieces.slice(0, maxPieces);
+  if (omitted && kept.length > 0) {
+    const last = (kept.pop() as string).trimEnd();
+    // 付ける文の分だけ、最後の投稿を縮める。
+    const room = Math.max(0, limit - OMITTED_NOTICE.length);
+    kept.push(`${truncate(last, room)}${OMITTED_NOTICE}`);
+  }
+  return kept;
 }

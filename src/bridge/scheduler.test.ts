@@ -8,6 +8,7 @@ import type { PlaceLookup } from "../discord/place.ts";
 import type { SerialQueue } from "../discord/queue.ts";
 import type { TemplateVars } from "../discord/template-vars.ts";
 import { createApi } from "../server/api.ts";
+import type { CommandOptions, CommandResult } from "./command.ts";
 import type { SchedulerDefinition, Settings } from "../settings/load.ts";
 import { collectingLogger } from "../testing/logs.ts";
 
@@ -118,12 +119,17 @@ function setup(
     general?: Settings["schedulers"]["general"];
     conversations?: () => Settings["conversations"];
     templateVars?: TemplateVars;
+    runCommand?: (options: CommandOptions) => Promise<CommandResult>;
   } = {},
 ) {
   const calls: Call[] = [];
+  const posted: {
+    id: string;
+    output: { text: string; truncated: boolean };
+  }[] = [];
   const removed: string[] = [];
   const notices: { id: string; notice: Notice }[] = [];
-  const { logger, logs } = collectingLogger("DEBUG");
+  const { logger, logs, lines } = collectingLogger("DEBUG");
   // 応答を止めている要求。release が先頭から解く。
   const gates: Record<Method, Array<() => void>> = {
     PUT: [],
@@ -206,6 +212,13 @@ function setup(
       forPlace: async () => ({}),
       forGuild: async () => ({}),
     },
+    commandCwd: "/config",
+    ...(options.runCommand === undefined
+      ? {}
+      : { runCommand: options.runCommand }),
+    postText: (id, output) => {
+      posted.push({ id, output });
+    },
   });
   // 止めた要求が来るまで待つ。
   const arrived = async (method: Method): Promise<void> => {
@@ -225,7 +238,18 @@ function setup(
       quiet = inflight === 0 ? quiet + 1 : 0;
     }
   };
-  return { calls, bridge, logs, removed, notices, arrived, release, settled };
+  return {
+    calls,
+    bridge,
+    logs,
+    lines,
+    removed,
+    notices,
+    posted,
+    arrived,
+    release,
+    settled,
+  };
 }
 
 const status =
@@ -1012,4 +1036,272 @@ test("channel を持つ一時的な会話で model と effort を決められな
     notices[0]?.notice.kind === "scheduler-failure" && notices[0].notice.stage,
     "process",
   );
+});
+
+const exited = (
+  stdout: string,
+  code = 0,
+  extra: { stderrTail?: string; truncated?: boolean } = {},
+): CommandResult => ({
+  kind: "exit",
+  code,
+  signal: null,
+  stdout,
+  stderrTail: extra.stderrTail ?? "",
+  truncated: extra.truncated ?? false,
+});
+
+const commandDefinition = (
+  values: Partial<SchedulerDefinition> = {},
+): SchedulerDefinition =>
+  definition({
+    name: "a",
+    mode: "command",
+    channel: "chan-1",
+    body: "df -h /",
+    ...values,
+  });
+
+test("command は手元の body を設定ディレクトリで実行し、イベントの input は使わない", async () => {
+  const received: CommandOptions[] = [];
+  const { bridge, calls, settled } = setup({
+    defs: [commandDefinition()],
+    runCommand: async (options) => {
+      received.push(options);
+      return exited("");
+    },
+  });
+
+  bridge.onEvent(triggered("d:a", "schedule", "乗っ取られた入力"));
+  await settled();
+
+  assert.deepEqual(received, [
+    {
+      command: "df -h /",
+      cwd: "/config",
+      timeoutMs: 300_000,
+      maxStdout: received[0]?.maxStdout ?? 0,
+    },
+  ]);
+  assert.ok((received[0]?.maxStdout ?? 0) > 10_000);
+  // server へは何も送らない。
+  assert.deepEqual(calls, []);
+});
+
+test("command の timeout は秒で指定でき、ミリ秒にして渡す", async () => {
+  const received: CommandOptions[] = [];
+  const { bridge, settled } = setup({
+    defs: [commandDefinition({ timeout: 7 })],
+    runCommand: async (options) => {
+      received.push(options);
+      return exited("");
+    },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+
+  assert.equal(received[0]?.timeoutMs, 7000);
+});
+
+test("command の stdout を一意な ID で postText へ渡す", async () => {
+  const { bridge, posted, notices, settled } = setup({
+    defs: [commandDefinition()],
+    runCommand: async () => exited("出力", 0, { truncated: true }),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+
+  assert.deepEqual(posted, [
+    {
+      id: `d:sched:${RUN1}:a`,
+      output: { text: "出力", truncated: true },
+    },
+  ]);
+  assert.deepEqual(notices, []);
+});
+
+test("command の stdout が空なら投稿しない", async () => {
+  const { bridge, posted, notices, settled } = setup({
+    defs: [commandDefinition()],
+    runCommand: async () => exited("  \n"),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+
+  assert.deepEqual(posted, []);
+  assert.deepEqual(notices, []);
+});
+
+test("command の失敗は process として終了コードと stderr を通知し、error を出す", async () => {
+  const { bridge, posted, notices, logs, settled } = setup({
+    defs: [commandDefinition()],
+    runCommand: async () => exited("", 2, { stderrTail: "boom" }),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+
+  assert.deepEqual(posted, []);
+  assert.deepEqual(notices, [
+    {
+      id: `d:sched:${RUN1}:a`,
+      notice: {
+        kind: "scheduler-failure",
+        name: "a",
+        stage: "process",
+        cause: "終了コード 2\nboom",
+      },
+    },
+  ]);
+  assert.equal(logs().filter((log) => log.severityText === "ERROR").length, 1);
+});
+
+test("command の時間切れと起動の失敗も通知する", async () => {
+  const results: CommandResult[] = [
+    { kind: "timeout", stderrTail: "" },
+    { kind: "spawn-error", message: "spawn sh ENOENT" },
+  ];
+  const { bridge, notices, settled } = setup({
+    defs: [commandDefinition({ timeout: 5 })],
+    runCommand: async () => results.shift() ?? exited(""),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+
+  assert.deepEqual(
+    notices.map((n) => (n.notice as { cause?: string }).cause),
+    ["5 秒で時間切れになった。", "コマンドを起動できなかった: spawn sh ENOENT"],
+  );
+});
+
+test("command は channel が無ければ投稿も通知もせず、ログだけ出す", async () => {
+  const { bridge, posted, notices, logs, settled } = setup({
+    defs: [commandDefinition({ channel: undefined })],
+    runCommand: async () => exited("出力"),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+
+  assert.deepEqual(posted, []);
+  assert.deepEqual(notices, []);
+  assert.ok(logs().some((log) => log.severityText === "INFO"));
+});
+
+test("command は失敗しても channel が無ければ通知しない", async () => {
+  const { bridge, notices, logs, settled } = setup({
+    defs: [commandDefinition({ channel: undefined })],
+    runCommand: async () => exited("", 1),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+
+  assert.deepEqual(notices, []);
+  assert.equal(logs().filter((log) => log.severityText === "ERROR").length, 1);
+});
+
+test("command は実行中の同じ名前の発火を飛ばし、終わった後なら実行する", async () => {
+  let release: () => void = () => {};
+  let runs = 0;
+  const { bridge, logs, settled } = setup({
+    defs: [commandDefinition()],
+    runCommand: () => {
+      runs += 1;
+      return new Promise<CommandResult>((resolve) => {
+        release = () => resolve(exited(""));
+      });
+    },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+
+  assert.equal(runs, 1);
+  assert.equal(logs().filter((log) => log.severityText === "WARN").length, 1);
+
+  release();
+  await settled();
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+
+  assert.equal(runs, 2);
+});
+
+test("command は validatePlace に失敗したら実行せず、次の発火は実行する", async () => {
+  let runs = 0;
+  let ok = false;
+  const { bridge, notices, settled } = setup({
+    defs: [commandDefinition()],
+    lookup: async () =>
+      ok
+        ? {
+            kind: "ok",
+            guildId: "guild-1",
+            place: { kind: "channel", channelId: "chan-1" },
+          }
+        : { kind: "missing" },
+    runCommand: async () => {
+      runs += 1;
+      return exited("");
+    },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+  assert.equal(runs, 0);
+  assert.deepEqual(notices, []);
+
+  ok = true;
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+  assert.equal(runs, 1);
+});
+
+test("command の本文と stdout はログに載せない", async () => {
+  const { bridge, lines, settled } = setup({
+    defs: [commandDefinition({ body: "echo SECRET_BODY" })],
+    runCommand: async () => exited("SECRET_OUTPUT"),
+  });
+
+  bridge.onEvent(triggered("d:a", "schedule", "SECRET_INPUT"));
+  await settled();
+
+  const text = lines.join("\n");
+  assert.ok(!text.includes("SECRET_BODY"));
+  assert.ok(!text.includes("SECRET_OUTPUT"));
+  assert.ok(!text.includes("SECRET_INPUT"));
+});
+
+test("command の once の定義ファイルは発火で消す", async () => {
+  const { bridge, removed, settled } = setup({
+    defs: [commandDefinition({ once: true })],
+    runCommand: async () => exited(""),
+  });
+
+  bridge.onEvent(triggered("d:a", "schedule", "x", true));
+  await settled();
+
+  assert.deepEqual(removed, ["/schedulers/a.md"]);
+});
+
+test("command が stopped で終わったら通知せず、投稿もしない", async () => {
+  const { bridge, posted, notices, settled } = setup({
+    defs: [commandDefinition()],
+    runCommand: async () => ({ kind: "stopped" }),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await settled();
+
+  assert.deepEqual(posted, []);
+  assert.deepEqual(notices, []);
 });

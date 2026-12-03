@@ -186,3 +186,15 @@ test("channelIdOrSkip: resolver が ID を返す sched: はその ID を返す",
   );
   assert.deepEqual(lines, []);
 });
+
+test("routeConversation: command の定義の ID も resolver が channel を返せば channel", () => {
+  const modes = new Map([["disk", { mode: "command", channel: "777" }]]);
+  assert.deepEqual(
+    routeConversation(
+      "discord",
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000:disk",
+      (name) => modes.get(name)?.channel,
+    ),
+    { kind: "channel", channelId: "777" },
+  );
+});

@@ -740,3 +740,121 @@ test("loadSettings は mode: conversation の空の model には mode のエラ�
     },
   );
 });
+
+test("loadSettings は mode: command を受け付け、general.md が無くてもエラーにしない", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/a.job.md": "---\nschedule: s\nmode: command\n---\ndate",
+    },
+    async (dir) => {
+      const settings = await loadSettings(dir, "discord");
+
+      assert.equal(settings.schedulers.definitions.size, 1);
+      assert.equal(settings.schedulers.definitions.get("job")?.mode, "command");
+    },
+  );
+});
+
+test("loadSettings は mode: command の channel と timeout を読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/a.disk.md":
+        '---\nschedule: s\nmode: command\nchannel: "1"\ntimeout: 10\n---\ndf -h /',
+      "schedulers/a.plain.md": "---\nschedule: s\nmode: command\n---\ndate",
+    },
+    async (dir) => {
+      const { definitions } = (await loadSettings(dir, "discord")).schedulers;
+
+      assert.equal(definitions.get("disk")?.channel, "1");
+      assert.equal(definitions.get("disk")?.timeout, 10);
+      assert.equal(definitions.get("disk")?.body, "df -h /");
+      assert.equal(definitions.get("plain")?.channel, undefined);
+      assert.equal(definitions.get("plain")?.timeout, undefined);
+    },
+  );
+});
+
+test("loadSettings は mode: command の model・effort をエラーにする", async () => {
+  await rejectsWith(
+    "schedule: s\nmode: command\nmodel: x",
+    /mode: command では model を書けない/,
+  );
+  await rejectsWith(
+    "schedule: s\nmode: command\neffort: x",
+    /mode: command では effort を書けない/,
+  );
+});
+
+test("loadSettings は timeout の不正値をエラーにする", async () => {
+  for (const value of ["0", "-1", "1.5", '"10m"', "true"]) {
+    await rejectsWith(
+      `schedule: s\nmode: command\ntimeout: ${value}`,
+      /timeout は 1 以上/,
+    );
+  }
+  // setTimeout の上限を超える秒数。
+  await rejectsWith(
+    "schedule: s\nmode: command\ntimeout: 2147484",
+    /timeout は 1 以上 2147483 以下/,
+  );
+});
+
+test("loadSettings は timeout の上限ちょうどを受け付ける", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/a.job.md":
+        "---\nschedule: s\nmode: command\ntimeout: 2147483\n---\ndate",
+    },
+    async (dir) => {
+      const { definitions } = (await loadSettings(dir, "discord")).schedulers;
+      assert.equal(definitions.get("job")?.timeout, 2147483);
+    },
+  );
+});
+
+test("loadSettings は mode が不正なとき、timeout の mode の報告を足さない", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "schedulers/a.job.md":
+        "---\nschedule: s\nmode: comand\ntimeout: 10\n---\n本文",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) => {
+          assert.match(error.message, /mode は/);
+          assert.doesNotMatch(error.message, /mode: command でだけ/);
+          return true;
+        },
+      );
+    },
+  );
+});
+
+test("loadSettings は mode: command 以外の timeout をエラーにする", async () => {
+  await rejectsWith(
+    "schedule: s\ntimeout: 10",
+    /timeout は mode: command でだけ/,
+  );
+  await rejectsWith(
+    'schedule: s\nmode: conversation\nchannel: "1"\ntimeout: 10',
+    /timeout は mode: command でだけ/,
+  );
+});
+
+test("loadSettings は mode: command の本文が空ならエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/a.job.md": "---\nschedule: s\nmode: command\n---\n  \n",
+    },
+    async (dir) => {
+      await assert.rejects(() => loadSettings(dir, "discord"), /本文/);
+    },
+  );
+});

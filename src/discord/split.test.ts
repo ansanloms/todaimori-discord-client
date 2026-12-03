@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { splitMessage } from "./split.ts";
+import { splitMessage, splitOutput } from "./split.ts";
 
 test("splitMessage: 先頭の空行は空白だけの断片として捨て、次の改行で切る", () => {
   assert.deepEqual(splitMessage("\n\nab\ncdef", 6), ["ab\n", "cdef"]);
@@ -97,4 +97,37 @@ test("splitMessage: コードブロックの途中で分けても fence の行�
   assert.equal(pieces.join(""), text);
   const count = (value: string) => value.split("```").length - 1;
   assert.equal(count(pieces.join("")), count(text));
+});
+
+test("splitOutput: 5 件以下で truncated でなければそのまま返す", () => {
+  assert.deepEqual(
+    splitOutput("aaaa\nbbbb\ncccc", { truncated: false, limit: 10 }),
+    ["aaaa\nbbbb\n", "cccc"],
+  );
+});
+
+test("splitOutput: 5 件を超えたら先頭の 5 件だけを残し、最後に省略の文を付ける", () => {
+  const pieces = splitOutput("a".repeat(2000 * 6), { truncated: false });
+  assert.equal(pieces.length, 5);
+  assert.ok(pieces[4]?.endsWith("(出力が長いため以降を省略した。)"));
+  assert.ok(pieces.every((piece) => piece.length <= 2000));
+  assert.equal(pieces[0], "a".repeat(2000));
+});
+
+test("splitOutput: truncated なら件数が少なくても最後に省略の文を付ける", () => {
+  const pieces = splitOutput("abc", { truncated: true });
+  assert.deepEqual(pieces, ["abc\n(出力が長いため以降を省略した。)"]);
+});
+
+test("splitOutput: 上限ちょうどの最後の投稿に省略の文を付けても 2000 文字を超えない", () => {
+  const pieces = splitOutput("a".repeat(2000), { truncated: true });
+  assert.equal(pieces.length, 1);
+  assert.equal(pieces[0]?.length, 2000);
+  assert.ok(pieces[0]?.endsWith("(出力が長いため以降を省略した。)"));
+});
+
+test("splitOutput: 5 件ちょうどで truncated でなければ省略の文を付けない", () => {
+  const pieces = splitOutput("a".repeat(2000 * 5), { truncated: false });
+  assert.equal(pieces.length, 5);
+  assert.equal(pieces[4], "a".repeat(2000));
 });

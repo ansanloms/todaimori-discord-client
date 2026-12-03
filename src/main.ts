@@ -14,6 +14,7 @@ import { createPoster, discordChannels } from "./discord/post.ts";
 import { createSerialQueue } from "./discord/queue.ts";
 import { createSpeakers } from "./discord/speakers.ts";
 import { routeConversation } from "./discord/route.ts";
+import { splitOutput } from "./discord/split.ts";
 import { createQuestions } from "./discord/questions.ts";
 import { createTyping } from "./discord/typing.ts";
 import { type Config, loadConfig } from "./config.ts";
@@ -118,11 +119,13 @@ async function run(config: Config) {
   );
   // 発言と定期実行の送信は、同じ会話への入力が並行に走らないよう 1 本の待ち行列に通す。
   const sender = createSender({ api, logger });
-  // 定期実行の一時的な会話の投稿先。ephemeral で channel を持つ定義だけが答える。
+  // 定期実行の一時的な会話と command の投稿先。ephemeral と command で channel を持つ定義だけが答える。
   // settings は reload で差し替わるので、呼ばれた時点の値を読む。
   const schedulerChannel = (name: string): string | undefined => {
     const definition = settings.schedulers.definitions.get(name);
-    return definition?.mode === "ephemeral" ? definition.channel : undefined;
+    return definition?.mode === "ephemeral" || definition?.mode === "command"
+      ? definition.channel
+      : undefined;
   };
   // 失敗の通知。その会話の channel へ、poster の直列キューに載せて投稿する。poster は後で作るので遅延参照する。
   // 投稿先が channel でない会話 (foreign・scheduler・invalid) には通知しない。投稿の失敗は poster がログに残す。
@@ -140,6 +143,32 @@ async function run(config: Config) {
       route.channelId,
       (channel) => channel.send(formatNotice(notice)),
       "失敗の通知の投稿に失敗した。",
+    );
+  };
+  // command の stdout の投稿。poster の直列キューに載せて、先頭の数件だけを順に投稿する。
+  const postCommandOutput = (
+    conversationId: string,
+    output: { text: string; truncated: boolean },
+  ): void => {
+    const route = routeConversation(
+      config.idPrefix,
+      conversationId,
+      schedulerChannel,
+    );
+    if (route.kind !== "channel") {
+      return;
+    }
+    void poster.run(
+      conversationId,
+      route.channelId,
+      async (channel) => {
+        for (const piece of splitOutput(output.text, {
+          truncated: output.truncated,
+        })) {
+          await channel.send(piece);
+        }
+      },
+      "コマンドの出力の投稿に失敗した。",
     );
   };
   const speakers = createSpeakers();
@@ -304,6 +333,8 @@ async function run(config: Config) {
     isSchedulerConversation: (id) => id.startsWith(`${config.idPrefix}:sched:`),
     logger,
     templateVars,
+    commandCwd: config.configDir,
+    postText: postCommandOutput,
   });
 
   const lifecycle = createLifecycle({
@@ -372,6 +403,8 @@ async function run(config: Config) {
       // poster.drain() は待ち行列を閉じるので、待ちの投稿の書き換えは閉じる前に積む。
       approvals.stop();
       questions.stop();
+      // 実行中の command は detached で、終了のシグナルが届かない。poster.drain() の前に止める。
+      schedulerBridge.stopCommands();
       return poster.drain();
     },
     destroy: () => client.destroy(),

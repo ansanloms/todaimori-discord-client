@@ -124,6 +124,12 @@ export type LogAttributes = {
   // 真偽は "true" か "false" の文字列で渡す。
   "todaimori.scheduler.once"?: string;
   "todaimori.scheduler.local_once"?: string;
+  // mode が command の実行。本文と出力は載せず、結果の種類・終了コード・出力の長さだけを載せる。
+  "todaimori.scheduler.timeout_ms"?: number;
+  "todaimori.scheduler.result"?: string;
+  "todaimori.scheduler.exit_code"?: number;
+  "todaimori.scheduler.stdout_length"?: number;
+  "todaimori.scheduler.stdout_truncated"?: string;
   "file.path"?: string;
   "todaimori.scheduler.sync.registered_count"?: number;
   "todaimori.scheduler.sync.removed_count"?: number;
