@@ -25,7 +25,17 @@ test("routeConversation: 前方一致するだけの別の接頭辞は foreign",
   });
 });
 
-test("routeConversation: sched: は scheduler", () => {
+test("routeConversation: 新しい形式の sched: は名前つきの scheduler", () => {
+  assert.deepEqual(
+    routeConversation(
+      "discord",
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000:a:b",
+    ),
+    { kind: "scheduler", name: "a:b" },
+  );
+});
+
+test("routeConversation: 旧 ID の sched: は名前なしの scheduler", () => {
   assert.deepEqual(routeConversation("discord", "discord:sched:daily"), {
     kind: "scheduler",
   });

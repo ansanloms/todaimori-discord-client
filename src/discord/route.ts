@@ -1,10 +1,12 @@
 import type { Logger } from "../logger.ts";
 import { DISCORD_ID_PATTERN } from "../settings/discordId.ts";
+import { parseSchedulerConversationId } from "../settings/schedulerId.ts";
 
 export type Route =
   | { kind: "channel"; channelId: string }
   | { kind: "foreign" }
-  | { kind: "scheduler" }
+  // name は新しい形式の ID から分解できたときだけ入る。移行前の固定 ID には入らない。
+  | { kind: "scheduler"; name?: string }
   | { kind: "invalid" };
 
 // 会話 ID `<prefix>:<channelId>` から投稿先を決める。
@@ -19,7 +21,10 @@ export function routeConversation(
   }
   const rest = conversationId.slice(head.length);
   if (rest.startsWith("sched:")) {
-    return { kind: "scheduler" };
+    const parsed = parseSchedulerConversationId(idPrefix, conversationId);
+    return parsed === undefined
+      ? { kind: "scheduler" }
+      : { kind: "scheduler", name: parsed.name };
   }
   if (DISCORD_ID_PATTERN.test(rest)) {
     return { kind: "channel", channelId: rest };

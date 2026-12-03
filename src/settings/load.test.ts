@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  isSchedulerName,
   loadSettings,
   parseConversationFileName,
   parseSchedulerFileName,
@@ -115,8 +114,8 @@ test("schedulers の名前に : と _ と - は使える", () => {
 });
 
 test("schedulers の ID がちょうど 128 文字なら通り、129 文字ならエラーを投げる", () => {
-  // "discord:sched:" は 14 文字。
-  const ok = "a".repeat(128 - 14);
+  // "discord:sched:" は 14 文字、runId は 36 文字、その後ろの ":" は 1 文字。
+  const ok = "a".repeat(128 - 14 - 36 - 1);
   assert.deepEqual(parseSchedulerFileName(`${ok}.md`, "discord"), {
     kind: "definition",
     name: ok,
@@ -582,15 +581,6 @@ test("loadSettings は schedulers が通常ファイルならそのパスつき�
       );
     },
   );
-});
-
-test("isSchedulerName は規則に合う名前だけを真にする", () => {
-  assert.equal(isSchedulerName("morning"), true);
-  assert.equal(isSchedulerName("a_b:c-1"), true);
-  assert.equal(isSchedulerName("a/b"), false);
-  assert.equal(isSchedulerName("-a"), false);
-  assert.equal(isSchedulerName(" "), false);
-  assert.equal(isSchedulerName(""), false);
 });
 
 test("loadSettings は mention の真偽値を読む", async () => {

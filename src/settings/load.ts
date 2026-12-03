@@ -2,6 +2,11 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { DISCORD_ID_PATTERN } from "./discordId.ts";
 import { parseFrontmatter, splitFrontmatter } from "./frontmatter.ts";
+import {
+  isSchedulerName,
+  RUN_ID_LENGTH,
+  schedulerConversationId,
+} from "./schedulerId.ts";
 
 export type ConversationFileName =
   | { kind: "general" }
@@ -62,13 +67,6 @@ export type Settings = {
 const EXTENSION = ".md";
 const THREAD_SUFFIX = ".thread";
 const GENERAL_FILE_NAME = "general.md";
-const SCHEDULER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_:-]*$/;
-
-// 定期実行の名前として使える文字列か。md のファイル名と、command の引数の両方で使う規則である。
-export function isSchedulerName(name: string): boolean {
-  return SCHEDULER_NAME_PATTERN.test(name);
-}
-
 // server の ID の上限。
 const MAX_ID_LENGTH = 128;
 
@@ -116,8 +114,8 @@ export function parseSchedulerFileName(
       `ファイル名 ${fileName} の名前 "${name}" は英数字で始まり、英数字・_・:・- だけからなる必要がある。`,
     );
   }
-  // 発火時の一時的な会話の ID は "<prefix>:sched:<名前>" になる。
-  const id = `${idPrefix}:sched:${name}`;
+  // 発火時の一時的な会話の ID は "<prefix>:sched:<runId>:<名前>" になる。runId の長さは固定である。
+  const id = schedulerConversationId(idPrefix, "0".repeat(RUN_ID_LENGTH), name);
   if (id.length > MAX_ID_LENGTH) {
     throw new Error(
       `ファイル名 ${fileName} の名前から作る ID ${id} が ${MAX_ID_LENGTH} 文字を超える。`,

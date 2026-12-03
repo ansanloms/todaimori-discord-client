@@ -8,6 +8,11 @@ import type { Api } from "../server/api.ts";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "../server/http.ts";
 import type { SchedulerDefinition, Settings } from "../settings/load.ts";
 import { resolveConversation } from "../settings/resolve.ts";
+import {
+  newRunId as defaultNewRunId,
+  parseSchedulerConversationId,
+  schedulerConversationId,
+} from "../settings/schedulerId.ts";
 import { replaceTemplateVariables } from "../settings/template.ts";
 import { conversationConfig, errorReason } from "./send.ts";
 import type { ConversationConfig, Notify, Sender } from "./send.ts";
@@ -19,7 +24,6 @@ export type SchedulerBridgeOptions = {
   // 発火のたびに引く。reload で差し替えた設定を、次の発火から効かせるため。
   schedulers: () => Settings["schedulers"];
   conversations: () => Settings["conversations"];
-  isBusy(conversationId: string): boolean;
   sender: Sender;
   // 既存の会話への注入の失敗を channel へ通知する。省くと通知しない。
   notify?: Notify;
@@ -30,6 +34,8 @@ export type SchedulerBridgeOptions = {
   isSchedulerConversation(id: string): boolean;
   // 既定は node:fs/promises の unlink。
   removeFile?(path: string): Promise<void>;
+  // 一時的な会話の実行 ID。既定は crypto.randomUUID()。
+  newRunId?(): string;
   logger: Logger;
   // system prompt のテンプレート変数。一時的な会話は forGuild、既存の会話への注入は forPlace を使う。
   templateVars: TemplateVars;
@@ -47,7 +53,7 @@ export type SchedulerBridge = {
 type Trigger = "manual" | "schedule";
 
 // 発火を受けて会話へ入力を送る。
-// 定義に conversation が無ければ一時的な会話 (`<接頭辞>:sched:<名前>`) を作り直して送り、
+// 定義に conversation が無ければ一時的な会話 (`<接頭辞>:sched:<runId>:<名前>`) を実行ごとに作って送り、
 // 有るなら既存の会話へ入力を足す。
 export function createSchedulerBridge(
   options: SchedulerBridgeOptions,
@@ -58,7 +64,6 @@ export function createSchedulerBridge(
     guildId,
     schedulers,
     conversations,
-    isBusy,
     sender,
     lookupPlace,
     queue,
@@ -69,15 +74,27 @@ export function createSchedulerBridge(
   // server が持つ定期実行の ID。
   const schedulerId = (name: string): string => `${idPrefix}:${name}`;
   const removeFile = options.removeFile ?? ((path: string) => unlink(path));
+  const newRunId = options.newRunId ?? defaultNewRunId;
   const requestTimeoutMs =
     options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
 
-  // 手元で持つ一時的な会話の実行の印。印が無ければ、実行中かどうかは isBusy が決める。
+  // 手元で持つ一時的な会話の実行の印。同じ名前の実行が残っている間は、次の発火を飛ばす。
   // server は入力の送信から conversation.running を流すまでの順序を定めない。
-  // isBusy だけだと、その間に来た次の発火が DELETE を呼び、始まった実行を消す。
+  // 印が無いと、その間に来た次の発火が同じ名前の実行をもう 1 つ始める。
   // - starting: 発火を受けて着手した。server はこの実行をまだ知らない。
-  // - accepted: sender.send が ok を返した。server が実行を知っていて、conversation.idle まで続く。
-  const phases = new Map<string, "starting" | "accepted">();
+  // - accepted: server が実行を知っていて、conversation.idle まで続く。sender.send が ok を返した実行と、
+  //   再現の conversation.running・approval.requested・question.requested で知った実行がここに入る。
+  // - unconfirmed: 再接続の前は accepted だった実行。切断中に終わっていれば idle は再送されない。
+  //   再現に現れれば accepted へ戻り、現れなければ次の発火の掃除で DELETE する。
+  // 後片付けの DELETE が失敗した実行は unconfirmed で戻す。次の発火の掃除で DELETE をやり直す。
+  // ID は実行ごとに一意なので、実行を消しても同じ名前の次の実行の会話は消えない。
+  // 制約: client の再起動をまたいで終わった実行の会話は、ID を知る手段が無く server に残る。
+  // 制約: 掃除は conversation の無い定義の発火でだけ走る。そのような発火が二度と来なければ (once の定義だけだった場合など)、
+  // 失敗した DELETE はやり直されず、会話が server に残る。
+  const runs = new Map<
+    string,
+    { name: string; phase: "starting" | "accepted" | "unconfirmed" }
+  >();
 
   // DELETE して成功 (204・404) なら true。それ以外と例外は error のログを出して false。
   const deleteConversation = async (id: string): Promise<boolean> => {
@@ -146,15 +163,28 @@ export function createSchedulerBridge(
     return config;
   };
 
+  // 後片付けの DELETE。失敗したら unconfirmed で runs へ戻し、次の発火の掃除でやり直す。
+  // 新しい形式に分解できない ID (旧 ID) と、既に印がある ID は戻さない。
+  const cleanup = async (id: string): Promise<void> => {
+    if (await deleteConversation(id)) {
+      return;
+    }
+    const parsed = parseSchedulerConversationId(idPrefix, id);
+    if (parsed !== undefined && !runs.has(id)) {
+      runs.set(id, { name: parsed.name, phase: "unconfirmed" });
+    }
+  };
+
   // 実行が始まらなかった一時的な会話の後始末。印を消し、PUT が通っていたかもしれない会話を消す。
   // PUT が通ったかどうかを問わずに DELETE する。会話が無ければ 404 で成功になる。
-  // DELETE が失敗しても error のログを出すだけで、やり直さない。
+  // DELETE が失敗したら error のログを出し、cleanup が unconfirmed で戻す。次の発火の掃除でやり直す。
   const abandon = async (id: string): Promise<void> => {
-    phases.delete(id);
-    await deleteConversation(id);
+    runs.delete(id);
+    await cleanup(id);
   };
 
   // 一時的な会話への発火。着手の印 (starting) は呼び出し側が同期で付けてある。
+  // 先頭の DELETE は、PUT が既存の会話を上書きしない前提を保つ。ID は一意なので、通常は 404 で成功する。
   const runTemporary = async (
     id: string,
     definition: SchedulerDefinition,
@@ -162,7 +192,7 @@ export function createSchedulerBridge(
     trigger: Trigger,
   ): Promise<void> => {
     if (!(await deleteConversation(id))) {
-      phases.delete(id);
+      runs.delete(id);
       return;
     }
     // 一時的な会話は送り先の channel を持たないので、guild の変数だけを渡す。
@@ -173,7 +203,7 @@ export function createSchedulerBridge(
         "todaimori.conversation.id": id,
         "todaimori.scheduler.trigger": trigger,
       });
-      phases.delete(id);
+      runs.delete(id);
       return;
     }
     const result = await sender.send({
@@ -191,8 +221,9 @@ export function createSchedulerBridge(
       return;
     }
     // conversation.idle が send の完了より先に届くと、印は既に無い。作り直さない。
-    if (phases.get(id) === "starting") {
-      phases.set(id, "accepted");
+    const run = runs.get(id);
+    if (run?.phase === "starting") {
+      run.phase = "accepted";
     }
   };
 
@@ -284,11 +315,23 @@ export function createSchedulerBridge(
     if (!isSchedulerConversation(id)) {
       return;
     }
-    phases.delete(id);
+    runs.delete(id);
     // 印に無い ID でも消す。再接続をまたいだ実行の後始末になる。
-    queue.push(id, async () => {
-      await deleteConversation(id);
-    });
+    queue.push(id, () => cleanup(id));
+  };
+
+  // server が実行中と知らせた一時的な会話を accepted として入れ直す。unconfirmed からの復帰を含む。
+  // client の再起動の後でも、再現から実行中の実行を復元し、同じ名前の発火を止められる。
+  const onKnown = (id: string): void => {
+    const parsed = parseSchedulerConversationId(idPrefix, id);
+    if (parsed === undefined) {
+      return;
+    }
+    // starting は send の完了を待つ側が accepted にする。ここでは触らない。
+    if (runs.get(id)?.phase === "starting") {
+      return;
+    }
+    runs.set(id, { name: parsed.name, phase: "accepted" });
   };
 
   const onTriggered = (
@@ -341,24 +384,32 @@ export function createSchedulerBridge(
 
     const { conversation } = definition;
     if (conversation === undefined) {
-      const id = `${idPrefix}:sched:${name}`;
-      if (phases.has(id) || isBusy(id)) {
+      // 同じ名前の実行が終わっていなければ飛ばす。先に、再接続の後に再現へ現れなかった実行を片付ける。
+      // 発火は接続の直後の再現 (conversation.running と、待っている承認・質問の requested) より後に届く。
+      // server が再現を書き終えるまで、ほかのイベントを溜めるため。実行中の会話は unconfirmed のまま残らない。
+      for (const [runId, run] of runs) {
+        if (run.phase === "unconfirmed") {
+          runs.delete(runId);
+          queue.push(runId, () => cleanup(runId));
+        }
+      }
+      const running = [...runs].find(([, run]) => run.name === name);
+      if (running !== undefined) {
         logger.warn("前の実行が終わっていないので、定期実行を飛ばした。", {
           "todaimori.scheduler.id": schedulerId(name),
-          "todaimori.conversation.id": id,
+          "todaimori.conversation.id": running[0],
           "todaimori.scheduler.trigger": trigger,
         });
         return;
       }
+      const id = schedulerConversationId(idPrefix, newRunId(), name);
       logger.info("定期実行の入力を送る。", {
         "todaimori.scheduler.id": schedulerId(name),
         "todaimori.conversation.id": id,
         "todaimori.scheduler.trigger": trigger,
         "todaimori.message.text_length": scheduler.input.length,
       });
-      // 既知の制約: 再接続の直後、再現の conversation.running が届く前に発火が来ると、
-      // 実行中の一時的な会話を消して作り直す。再現の終わりを示す印が無く、待つ時点を決められない。
-      phases.set(id, "starting");
+      runs.set(id, { name, phase: "starting" });
       queue.push(id, async () => {
         try {
           await runTemporary(id, definition, scheduler.input, trigger);
@@ -388,15 +439,16 @@ export function createSchedulerBridge(
 
   return {
     onOpen() {
-      // accepted の印だけを消す。切断中の conversation.idle は再送されない。残すと以後の発火をすべて飛ばし続ける。
-      // 再接続の後は、再現の conversation.running を受けた isBusy が判定を担う。
-      // starting は残す。server がまだ知らない実行は再現の conversation.running に現れず、
-      // 消すと次の発火を止めるものが無くなり、始まった実行を DELETE で消す。
+      // accepted を unconfirmed にする。切断中の conversation.idle は再送されない。
+      // 残すと、終わった実行が以後の同じ名前の発火をすべて飛ばし続ける。消すと、実行中の会話を忘れる。
+      // 再現に現れた実行は accepted へ戻り、現れなかった実行は次の発火で DELETE する。
+      // starting は残す。server がまだ知らない実行は再現に現れず、
+      // 消すと次の発火を止めるものが無くなり、同じ名前の実行がもう 1 つ始まる。
       // 既知の制約: server が POST を受理してから 202 を読むまでの間に、実行の完了と再接続の両方が起きると、
-      // accepted の印が次の再接続まで残る。この間隔は 202 の応答 1 回分で、実行の完了より短い。
-      for (const [id, phase] of phases) {
-        if (phase === "accepted") {
-          phases.delete(id);
+      // accepted の印が残る。次の再接続の後の発火で掃除される。この間隔は 202 の応答 1 回分で、実行の完了より短い。
+      for (const run of runs.values()) {
+        if (run.phase === "accepted") {
+          run.phase = "unconfirmed";
         }
       }
     },
@@ -406,6 +458,12 @@ export function createSchedulerBridge(
           onIdle(event.conversation.id);
         } else if (event.type === "scheduler.triggered") {
           onTriggered(event);
+        } else if (event.type === "conversation.running") {
+          onKnown(event.conversation.id);
+        } else if (event.type === "approval.requested") {
+          onKnown(event.approval.conversation.id);
+        } else if (event.type === "question.requested") {
+          onKnown(event.question.conversation.id);
         }
       } catch (error) {
         logger.error("定期実行のイベントの処理に失敗した。", {

@@ -96,6 +96,18 @@ const idle = (id: string) =>
     conversation: { id, config: { model: "m", effort: "e" } },
   }) as unknown as ServerEvent;
 
+// 発火ごとの runId。setup の newRunId が 1 から順に返す。
+const runId = (n: number): string =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const RUN1 = runId(1);
+const RUN2 = runId(2);
+
+const running = (id: string) =>
+  ({
+    type: "conversation.running",
+    conversation: { id, config: { model: "m", effort: "e" } },
+  }) as unknown as ServerEvent;
+
 const wait = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 type Reply = () => Response;
@@ -104,9 +116,10 @@ function setup(
   options: {
     defs?: SchedulerDefinition[];
     replies?: Partial<Record<Method, Reply[]>>;
+    // 会話 ID ごとに DELETE の応答を決める。undefined を返せば replies に従う。
+    deleteReply?: (conversationId: string) => Reply | undefined;
     // この method の要求は、release を呼ぶまで応答を止める。
     hold?: Method[];
-    busy?: (id: string) => boolean;
     lookup?: (channelId: string) => Promise<PlaceLookup>;
     removeFile?: (path: string) => Promise<void>;
     general?: Settings["schedulers"]["general"];
@@ -130,6 +143,7 @@ function setup(
     DELETE: [],
   };
   let inflight = 0;
+  let runs = 0;
 
   const fetchFn = (async (
     input: string | URL | Request,
@@ -153,7 +167,13 @@ function setup(
           }
         });
       }
-      const reply = options.replies?.[method]?.shift();
+      const conversationId = decodeURIComponent(
+        new URL(request.url).pathname.split("/")[2] ?? "",
+      );
+      const reply =
+        (method === "DELETE"
+          ? options.deleteReply?.(conversationId)
+          : undefined) ?? options.replies?.[method]?.shift();
       if (reply) {
         return reply();
       }
@@ -175,13 +195,13 @@ function setup(
         ? schedulers(options.defs ?? [])
         : schedulers(options.defs ?? [], options.general),
     conversations: options.conversations ?? (() => conversations),
-    isBusy: options.busy ?? (() => false),
+    newRunId: () => runId(++runs),
     sender,
     notify: (id, notice) => {
       notices.push({ id, notice });
     },
     queue: createTestQueue(),
-    isSchedulerConversation: (id) => id.startsWith("d:sched:"),
+    isSchedulerConversation: (id) => id.startsWith(`d:sched:`),
     lookupPlace:
       options.lookup ??
       (async () => ({
@@ -261,9 +281,9 @@ test("一時的な会話は DELETE、PUT、POST の順で送る", async () => {
   await wait();
 
   assert.deepEqual(summary(calls), [
-    "DELETE /conversations/d:sched:morning",
-    "PUT /conversations/d:sched:morning",
-    "POST /conversations/d:sched:morning/inputs",
+    `DELETE /conversations/d:sched:${RUN1}:morning`,
+    `PUT /conversations/d:sched:${RUN1}:morning`,
+    `POST /conversations/d:sched:${RUN1}:morning/inputs`,
   ]);
   assert.deepEqual(calls[1]?.body, {
     config: {
@@ -313,7 +333,7 @@ test("model と effort を決められなければ、DELETE だけして PUT も
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(summary(calls), ["DELETE /conversations/d:sched:a"]);
+  assert.deepEqual(summary(calls), [`DELETE /conversations/d:sched:${RUN1}:a`]);
   assert.ok(logs().some((log) => log.severityText === "ERROR"));
 });
 
@@ -349,7 +369,7 @@ test("DELETE が 500 なら PUT せず、次の発火は飛ばさない", async 
 
   bridge.onEvent(triggered("d:a"));
   await wait();
-  assert.deepEqual(summary(calls), ["DELETE /conversations/d:sched:a"]);
+  assert.deepEqual(summary(calls), [`DELETE /conversations/d:sched:${RUN1}:a`]);
 
   bridge.onEvent(triggered("d:a"));
   await wait();
@@ -370,16 +390,82 @@ test("conversation.idle の前に来た 2 件目は飛ばす", async () => {
   assert.ok(logs().some((log) => log.severityText === "WARN"));
 });
 
-test("isBusy が true なら 1 件目でも飛ばす", async () => {
-  const { calls, bridge } = setup({
-    defs: [definition({ name: "a" })],
-    busy: () => true,
-  });
+test("再現の conversation.running だけで知った実行が、同じ名前の発火を止める", async () => {
+  // client の再起動を想定し、runs は空である。
+  const { calls, bridge, logs } = setup({ defs: [definition({ name: "a" })] });
 
+  bridge.onEvent(running(`d:sched:${RUN1}:a`));
   bridge.onEvent(triggered("d:a"));
   await wait();
 
   assert.equal(calls.length, 0);
+  assert.ok(logs().some((log) => log.severityText === "WARN"));
+});
+
+test("再現の approval.requested と question.requested だけで知った実行も、同じ名前の発火を止める", async () => {
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "a" }), definition({ name: "b" })],
+  });
+
+  bridge.onEvent({
+    type: "approval.requested",
+    approval: { id: "ap1", conversation: { id: `d:sched:${RUN1}:a` } },
+  } as unknown as ServerEvent);
+  bridge.onEvent({
+    type: "question.requested",
+    question: { id: "q1", conversation: { id: `d:sched:${RUN1}:b` } },
+  } as unknown as ServerEvent);
+  bridge.onEvent(triggered("d:a"));
+  bridge.onEvent(triggered("d:b"));
+  await wait();
+
+  assert.equal(calls.length, 0);
+});
+
+test("別の名前や旧 ID の conversation.running は発火を止めない", async () => {
+  const { calls, bridge } = setup({ defs: [definition({ name: "a" })] });
+
+  bridge.onEvent(running(`d:sched:${RUN1}:other`));
+  bridge.onEvent(running("d:sched:a"));
+  bridge.onEvent(running(`x:sched:${RUN1}:a`));
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(calls.length, 3);
+});
+
+test("2 回目の発火は別の ID で作り、前の実行の会話は DELETE しない", async () => {
+  const { calls, bridge } = setup({ defs: [definition({ name: "a" })] });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  bridge.onEvent(idle(`d:sched:${RUN1}:a`));
+  await wait();
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(summary(calls), [
+    `DELETE /conversations/d:sched:${RUN1}:a`,
+    `PUT /conversations/d:sched:${RUN1}:a`,
+    `POST /conversations/d:sched:${RUN1}:a/inputs`,
+    `DELETE /conversations/d:sched:${RUN1}:a`,
+    `DELETE /conversations/d:sched:${RUN2}:a`,
+    `PUT /conversations/d:sched:${RUN2}:a`,
+    `POST /conversations/d:sched:${RUN2}:a/inputs`,
+  ]);
+});
+
+test("実行中に別の名前の発火が来たら飛ばさない", async () => {
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "a" }), definition({ name: "b" })],
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  bridge.onEvent(triggered("d:b"));
+  await wait();
+
+  assert.equal(calls.length, 6);
 });
 
 test("conversation.idle で DELETE し、その後の発火は飛ばさない", async () => {
@@ -387,9 +473,12 @@ test("conversation.idle で DELETE し、その後の発火は飛ばさない", 
 
   bridge.onEvent(triggered("d:a"));
   await wait();
-  bridge.onEvent(idle("d:sched:a"));
+  bridge.onEvent(idle(`d:sched:${RUN1}:a`));
   await wait();
-  assert.equal(summary(calls).at(-1), "DELETE /conversations/d:sched:a");
+  assert.equal(
+    summary(calls).at(-1),
+    `DELETE /conversations/d:sched:${RUN1}:a`,
+  );
   assert.equal(calls.length, 4);
 
   bridge.onEvent(triggered("d:a"));
@@ -407,7 +496,7 @@ test("ほかの接頭辞や sched でない会話の idle では DELETE しな�
   assert.equal(calls.length, 0);
 });
 
-test("onOpen の後は idle を受けていなくても飛ばさない", async () => {
+test("再接続の後、再現に現れなかった実行は、次の発火で DELETE して新しい実行を始める", async () => {
   const { calls, bridge } = setup({ defs: [definition({ name: "a" })] });
 
   bridge.onEvent(triggered("d:a"));
@@ -416,7 +505,86 @@ test("onOpen の後は idle を受けていなくても飛ばさない", async (
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.equal(calls.length, 6);
+  const sent = summary(calls).slice(3);
+  assert.equal(sent.length, 4);
+  assert.ok(sent.includes(`DELETE /conversations/d:sched:${RUN1}:a`));
+  assert.ok(sent.includes(`DELETE /conversations/d:sched:${RUN2}:a`));
+  assert.ok(sent.includes(`PUT /conversations/d:sched:${RUN2}:a`));
+  assert.ok(sent.includes(`POST /conversations/d:sched:${RUN2}:a/inputs`));
+});
+
+test("idle の後の DELETE が失敗したら、次の発火で DELETE をやり直し、新しい実行も始める", async () => {
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "a" })],
+    replies: { DELETE: [status(204), status(500)] },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  bridge.onEvent(idle(`d:sched:${RUN1}:a`));
+  await wait();
+  assert.equal(calls.length, 4);
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  const sent = summary(calls).slice(4);
+  assert.equal(sent.length, 4);
+  assert.ok(sent.includes(`DELETE /conversations/d:sched:${RUN1}:a`));
+  assert.ok(sent.includes(`DELETE /conversations/d:sched:${RUN2}:a`));
+  assert.ok(sent.includes(`PUT /conversations/d:sched:${RUN2}:a`));
+  assert.ok(sent.includes(`POST /conversations/d:sched:${RUN2}:a/inputs`));
+});
+
+test("掃除の DELETE が失敗したら、その次の発火でやり直す", async () => {
+  // RUN1 の掃除の DELETE だけを 1 回 500 にする。先頭の DELETE と RUN1 の初回は成功させる。
+  let sweeps = 0;
+  const { calls, bridge } = setup({
+    defs: [definition({ name: "a" })],
+    deleteReply: (id) => {
+      if (id !== `d:sched:${RUN1}:a`) {
+        return undefined;
+      }
+      sweeps += 1;
+      // 1 回目は RUN1 の先頭の DELETE、2 回目が掃除。
+      return sweeps === 2 ? status(500) : undefined;
+    },
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  bridge.onOpen();
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  assert.equal(sweeps, 2);
+  assert.equal(calls.length, 7);
+
+  // RUN2 の実行を終わらせてから、もう 1 回発火する。
+  bridge.onEvent(idle(`d:sched:${RUN2}:a`));
+  await wait();
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  // RUN1 の DELETE は、掃除の失敗の後に 3 回目として再送される。
+  assert.equal(sweeps, 3);
+  const retried = summary(calls)
+    .slice(7)
+    .filter((c) => c === `DELETE /conversations/d:sched:${RUN1}:a`);
+  assert.equal(retried.length, 1);
+});
+
+test("再接続の後、再現の conversation.running に現れた実行は DELETE せず、同じ名前の発火を飛ばす", async () => {
+  const { calls, bridge, logs } = setup({ defs: [definition({ name: "a" })] });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+  bridge.onOpen();
+  bridge.onEvent(running(`d:sched:${RUN1}:a`));
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.equal(calls.length, 3);
+  assert.ok(logs().some((log) => log.severityText === "WARN"));
 });
 
 test("POST が失敗したら次の発火は飛ばさない", async () => {
@@ -432,13 +600,13 @@ test("POST が失敗したら次の発火は飛ばさない", async () => {
 
   // 1 回目は失敗して後始末の DELETE が足される。2 回目は成功する。
   assert.deepEqual(summary(calls), [
-    "DELETE /conversations/d:sched:a",
-    "PUT /conversations/d:sched:a",
-    "POST /conversations/d:sched:a/inputs",
-    "DELETE /conversations/d:sched:a",
-    "DELETE /conversations/d:sched:a",
-    "PUT /conversations/d:sched:a",
-    "POST /conversations/d:sched:a/inputs",
+    `DELETE /conversations/d:sched:${RUN1}:a`,
+    `PUT /conversations/d:sched:${RUN1}:a`,
+    `POST /conversations/d:sched:${RUN1}:a/inputs`,
+    `DELETE /conversations/d:sched:${RUN1}:a`,
+    `DELETE /conversations/d:sched:${RUN2}:a`,
+    `PUT /conversations/d:sched:${RUN2}:a`,
+    `POST /conversations/d:sched:${RUN2}:a/inputs`,
   ]);
 });
 
@@ -456,9 +624,9 @@ test("POST が返る前に onOpen が来ても、次の発火は飛ばす", asyn
   await settled();
 
   assert.deepEqual(summary(calls), [
-    "DELETE /conversations/d:sched:a",
-    "PUT /conversations/d:sched:a",
-    "POST /conversations/d:sched:a/inputs",
+    `DELETE /conversations/d:sched:${RUN1}:a`,
+    `PUT /conversations/d:sched:${RUN1}:a`,
+    `POST /conversations/d:sched:${RUN1}:a/inputs`,
   ]);
   assert.ok(logs().some((log) => log.severityText === "WARN"));
 });
@@ -474,10 +642,13 @@ test("POST が返る前に onOpen が来た実行も、受理の後の idle で 
   bridge.onOpen();
   release("POST");
   await settled();
-  bridge.onEvent(idle("d:sched:a"));
+  bridge.onEvent(idle(`d:sched:${RUN1}:a`));
   await settled();
   assert.equal(calls.length, 4);
-  assert.equal(summary(calls).at(-1), "DELETE /conversations/d:sched:a");
+  assert.equal(
+    summary(calls).at(-1),
+    `DELETE /conversations/d:sched:${RUN1}:a`,
+  );
 
   bridge.onEvent(triggered("d:a"));
   await arrived("POST");
@@ -494,7 +665,7 @@ test("idle が POST の完了より先に届いたら、印を作り直さず、
 
   bridge.onEvent(triggered("d:a"));
   await arrived("POST");
-  bridge.onEvent(idle("d:sched:a"));
+  bridge.onEvent(idle(`d:sched:${RUN1}:a`));
   release("POST");
   await settled();
   assert.equal(calls.length, 4);
@@ -516,10 +687,10 @@ test("POST が失敗したら会話を DELETE する", async () => {
   await wait();
 
   assert.deepEqual(summary(calls), [
-    "DELETE /conversations/d:sched:a",
-    "PUT /conversations/d:sched:a",
-    "POST /conversations/d:sched:a/inputs",
-    "DELETE /conversations/d:sched:a",
+    `DELETE /conversations/d:sched:${RUN1}:a`,
+    `PUT /conversations/d:sched:${RUN1}:a`,
+    `POST /conversations/d:sched:${RUN1}:a/inputs`,
+    `DELETE /conversations/d:sched:${RUN1}:a`,
   ]);
 });
 
@@ -533,9 +704,9 @@ test("PUT が失敗しても会話を DELETE する", async () => {
   await wait();
 
   assert.deepEqual(summary(calls), [
-    "DELETE /conversations/d:sched:a",
-    "PUT /conversations/d:sched:a",
-    "DELETE /conversations/d:sched:a",
+    `DELETE /conversations/d:sched:${RUN1}:a`,
+    `PUT /conversations/d:sched:${RUN1}:a`,
+    `DELETE /conversations/d:sched:${RUN1}:a`,
   ]);
 });
 
@@ -555,7 +726,8 @@ test("失敗の後の DELETE が 500 でも、次の発火は飛ばさない", a
 
   bridge.onEvent(triggered("d:a"));
   await wait();
-  assert.equal(calls.length, 7);
+  // 失敗した後始末の DELETE のやり直しが 1 回足される。
+  assert.equal(calls.length, 8);
 });
 
 test("既存の会話へは thread の親で設定を解決し、DELETE せずに送る", async () => {
@@ -821,9 +993,9 @@ test("once は manual の発火では消さない", async () => {
 test("once は飛ばした発火でも消す", async () => {
   const { calls, bridge, removed } = setup({
     defs: [definition({ name: "a", once: true })],
-    busy: () => true,
   });
 
+  bridge.onEvent(running(`d:sched:${RUN1}:a`));
   bridge.onEvent(triggered("d:a", "schedule", "朝の入力", true));
   await wait();
 

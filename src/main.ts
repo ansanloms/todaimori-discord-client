@@ -283,7 +283,6 @@ async function run(config: Config) {
     guildId: config.guildId,
     schedulers: () => settings.schedulers,
     conversations: () => settings.conversations,
-    isBusy: (id) => state.isBusy(id),
     sender,
     lookupPlace: discordPlaces(client),
     queue: createSerialQueue(),
