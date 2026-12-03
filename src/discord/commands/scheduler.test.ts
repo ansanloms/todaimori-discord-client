@@ -42,6 +42,7 @@ function setup(env: {
     listSchedulers:
       env.listSchedulers ?? (async () => ({ status: 200, items: [] })),
     triggerScheduler: env.triggerScheduler ?? (async () => 204),
+    restart: () => {},
   });
   return { handle, byLevel };
 }

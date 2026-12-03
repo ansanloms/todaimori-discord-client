@@ -41,6 +41,7 @@ function setup(resetConversation: (place: any) => Promise<ResetOutcome>) {
     },
     listSchedulers: async () => ({ status: 200, items: [] }),
     triggerScheduler: async () => 204,
+    restart: () => {},
   });
   return { handle };
 }

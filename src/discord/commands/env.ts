@@ -16,4 +16,6 @@ export type Env = {
   listSchedulers: () => Promise<{ status: number; items: SchedulerItem[] }>;
   // server の応答の status を返す。
   triggerScheduler: (id: string) => Promise<number>;
+  // 応答の送信を試みた後 (送信に失敗した場合も含む) に呼ぶ。接続を閉じ、終了コード 1 で終わる。
+  restart: () => void;
 };

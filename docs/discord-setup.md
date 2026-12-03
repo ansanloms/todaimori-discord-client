@@ -93,6 +93,17 @@ mention された発言に、bot のロールへの mention は含まれない�
 
 公式: [Application](https://discord.com/developers/docs/resources/application)
 
+## 再起動
+
+`/todaimori restart` は、client を終了コード 1 で終えるだけである。再び起動するのは docker の restart policy の仕事なので、restart policy が要る。
+
+- 推奨は `restart: unless-stopped` である。終了コードによらず再起動する。
+- `on-failure` も終了コード 1 で再起動する。ただし `on-failure:N` のように再試行の上限を付けると、その回数に達した時点で Docker は再起動をやめる (Compose の restart の仕様: 再起動の再試行回数を任意で制限できる)。`/todaimori restart` のたびに、再試行の回数を 1 回消費するかもしれない。
+- Docker の docs では、restart policy はコンテナの起動が成功した後でないと効かないとされ、起動の成功は 10 秒以上動いたことを指す。
+- 直せないもの: client が固まった、または Discord から切れた (command が届かない) 場合、server の再起動、起動から 10 秒以内に落ちる場合 (上の項)。これらは、ホストで `docker compose restart` などを実行する。
+
+公式: [Compose の restart](https://docs.docker.com/reference/compose-file/services/#restart)・[コンテナの自動起動](https://docs.docker.com/engine/containers/start-containers-automatically/)
+
 ## 機能ごとの一覧
 
 | 機能                             | scope                                      | 権限                                              | intent                                | Developer Portal                                        |
