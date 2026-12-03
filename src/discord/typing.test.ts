@@ -45,6 +45,7 @@ function setup(
   t: TestContext,
   resolve?: (channelId: string) => Promise<ChannelLookup>,
   sendTyping?: (channelId: string) => Promise<void>,
+  schedulerChannel?: (name: string) => string | undefined,
 ) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const sent: string[] = [];
@@ -56,6 +57,7 @@ function setup(
     logger,
     intervalMs: INTERVAL,
     maxMs: MAX,
+    schedulerChannel,
     resolveChannel:
       resolve ??
       (async (channelId) => {
@@ -379,4 +381,15 @@ test("createTyping: 何もしていないときの idle と stopAll はログを
   typing.onEvent(idle("discord:100"));
   typing.stopAll();
   assert.deepEqual(logs(), []);
+});
+
+test("createTyping: schedulerChannel が channel を返す定期実行の会話ではその channel に表示する", async (t) => {
+  const { typing, sent } = setup(t, undefined, undefined, (name) =>
+    name === "daily" ? "555" : undefined,
+  );
+  typing.onEvent(running("discord:sched:daily"));
+  typing.onEvent(running("discord:sched:other"));
+  await flush();
+  assert.deepEqual(sent, ["555"]);
+  typing.stopAll();
 });

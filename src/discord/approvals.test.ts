@@ -46,6 +46,7 @@ type Setup = {
   randomKey?: () => string;
   post?: (message: ComponentMessage) => Promise<string>;
   guildId?: string;
+  schedulerChannel?: (name: string) => string | undefined;
   edit?: (messageId: string, message: ComponentMessage) => Promise<void>;
   answer?: (
     id: string,
@@ -100,6 +101,7 @@ function setup(options: Setup = {}) {
       },
     },
     logger,
+    schedulerChannel: options.schedulerChannel,
   });
   return { approvals, table, posts, edits, answered, logs, poster };
 }
@@ -791,4 +793,73 @@ test("stop: messageId が未設定の項目では編集を呼ばない", async (
   s.approvals.stop();
   await flush();
   assert.deepEqual(s.edits, []);
+});
+
+test("approval.requested: 投稿先の無い定期実行の承認は待たせずに自動で拒否する", async () => {
+  const s = setup();
+  const conv = (id: string) =>
+    approval({ conversation: { id, config: {} as never } });
+  s.approvals.onEvent(requested(conv("discord:sched:daily")), {
+    duplicate: false,
+  });
+  await flush();
+  assert.deepEqual(s.posts, []);
+  assert.deepEqual(s.answered, [
+    {
+      id: "srv-1",
+      json: {
+        answer: "deny",
+        comment: "投稿先の無い定期実行なので、自動で拒否した。",
+      },
+    },
+  ]);
+});
+
+test("approval.requested: 再現の承認でも投稿先の無い定期実行なら自動で拒否する", async () => {
+  const s = setup();
+  s.approvals.onEvent(
+    requested(
+      approval({
+        conversation: { id: "discord:sched:daily", config: {} as never },
+      }),
+    ),
+    { duplicate: true },
+  );
+  await flush();
+  assert.equal(s.answered.length, 1);
+});
+
+test("approval.requested: 自動で拒否するの送信に失敗しても投げずにログへ残す", async () => {
+  const s = setup({
+    answer: async () => {
+      throw new Error("通信失敗");
+    },
+  });
+  s.approvals.onEvent(
+    requested(
+      approval({
+        conversation: { id: "discord:sched:daily", config: {} as never },
+      }),
+    ),
+    { duplicate: false },
+  );
+  await flush();
+  assert.ok(s.logs().some((l) => l.severityText === "ERROR"));
+});
+
+test("approval.requested: schedulerChannel が channel を返す定期実行の承認はその channel へ投稿する", async () => {
+  const s = setup({
+    schedulerChannel: (name) => (name === "daily" ? "555" : undefined),
+  });
+  s.approvals.onEvent(
+    requested(
+      approval({
+        conversation: { id: "discord:sched:daily", config: {} as never },
+      }),
+    ),
+    { duplicate: false },
+  );
+  await flush();
+  assert.equal(s.posts[0]?.channelId, "555");
+  assert.deepEqual(s.answered, []);
 });

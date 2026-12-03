@@ -18,6 +18,7 @@ import { parseCustomId } from "./customId.ts";
 import { interactionTypeName } from "./interactions.ts";
 import type { PendingEntry, PendingTable } from "./pending.ts";
 import {
+  NO_CHANNEL_APPROVAL_COMMENT,
   createOrphanSettlers,
   createRewriter,
   RETRY_NOTICE,
@@ -27,7 +28,8 @@ import {
 } from "./pendingPost.ts";
 import type { InvalidOutcome } from "./pendingPost.ts";
 import type { Poster } from "./post.ts";
-import { channelIdOrSkip } from "./route.ts";
+import { channelIdOrSkip, routeConversation } from "./route.ts";
+import type { SchedulerChannelResolver } from "./route.ts";
 
 export type ApprovalsOptions = {
   idPrefix: string;
@@ -35,6 +37,9 @@ export type ApprovalsOptions = {
   table: PendingTable;
   answers: Pick<AnswerApi, "answerApproval">;
   logger: Logger;
+  // 定期実行の一時的な会話の投稿先を引く。
+  // 投稿先の無い定期実行の承認は、待たせずに自動で拒否する。
+  schedulerChannel?: SchedulerChannelResolver;
 };
 
 export type Approvals = {
@@ -51,7 +56,8 @@ export type Approvals = {
 const BLANK_REASON_NOTICE = "理由が空白だけなので送らない。";
 
 export function createApprovals(options: ApprovalsOptions): Approvals {
-  const { idPrefix, poster, table, answers, logger } = options;
+  const { idPrefix, poster, table, answers, logger, schedulerChannel } =
+    options;
 
   const rewriter = createRewriter<Exclude<ApprovalOutcome, InvalidOutcome>>({
     poster,
@@ -63,15 +69,60 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
         : undefined,
   });
 
+  // 投稿先の無い会話の承認を拒否する。失敗してもログに残すだけで、投げない。
+  const autoDeny = (approvalId: string, conversationId: string): void => {
+    const fields = {
+      "todaimori.conversation.id": conversationId,
+      "todaimori.approval.id": approvalId,
+    };
+    answers
+      .answerApproval(approvalId, {
+        answer: "deny",
+        comment: NO_CHANNEL_APPROVAL_COMMENT,
+      })
+      .then(
+        (result) => {
+          if (result.status === 204) {
+            logger.info("投稿先の無い定期実行の承認を拒否した。", fields);
+          } else {
+            logger.warn("投稿先の無い定期実行の承認を拒否できなかった。", {
+              ...fields,
+              "http.response.status_code": result.status,
+            });
+          }
+        },
+        (error: unknown) => {
+          logger.error("投稿先の無い定期実行の承認を拒否できなかった。", {
+            ...fields,
+            err: error,
+          });
+        },
+      );
+  };
+
   const onRequested = (
     approval: Extract<ServerEvent, { type: "approval.requested" }>["approval"],
     duplicate: boolean,
   ) => {
     const conversationId = approval.conversation.id;
-    const channelId = channelIdOrSkip(logger, idPrefix, conversationId, {
-      dropped: "対象外の会話の承認を捨てた。",
-      invalid: "会話 ID から承認の投稿先を決められない。",
-    });
+    // 再現の承認も server では待ちのままなので、投稿先が無ければ同じく拒否する。
+    if (
+      routeConversation(idPrefix, conversationId, schedulerChannel).kind ===
+      "scheduler"
+    ) {
+      autoDeny(approval.id, conversationId);
+      return;
+    }
+    const channelId = channelIdOrSkip(
+      logger,
+      idPrefix,
+      conversationId,
+      {
+        dropped: "対象外の会話の承認を捨てた。",
+        invalid: "会話 ID から承認の投稿先を決められない。",
+      },
+      schedulerChannel,
+    );
     if (channelId === undefined) {
       return;
     }
