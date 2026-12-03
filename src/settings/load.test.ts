@@ -598,7 +598,7 @@ test("会話の skill の例をそのまま読み込める", async () => {
   assert.equal(exampleNames.length, 3);
   for (const name of exampleNames) {
     assert.ok(
-      skillText.includes(name),
+      skillText.includes(`](examples/${name})`),
       `SKILL.md に examples/${name} へのリンクが無い`,
     );
   }
