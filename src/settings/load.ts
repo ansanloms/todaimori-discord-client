@@ -70,6 +70,7 @@ export type Settings = {
 const EXTENSION = ".md";
 const THREAD_SUFFIX = ".thread";
 const GENERAL_FILE_NAME = "general.md";
+
 // server の ID の上限。
 const MAX_ID_LENGTH = 128;
 

@@ -389,7 +389,8 @@ export function createSchedulerBridge(
 
     const { channel } = definition;
     if (definition.mode === "ephemeral") {
-      // 同じ名前の実行が終わっていなくても飛ばさない。同じ名前の実行は並行して走りうるが、ID が実行ごとに一意なので、それぞれ別の会話になる。
+      // 同じ名前の実行が終わっていなくても飛ばさない。
+      // 同じ名前の実行は並行して走りうるが、ID が実行ごとに一意なので、それぞれ別の会話になる。
       const id = schedulerConversationId(idPrefix, newRunId(), name);
       logger.info("定期実行の入力を送る。", {
         "todaimori.scheduler.id": schedulerId(name),
