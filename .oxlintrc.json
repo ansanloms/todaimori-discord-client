@@ -9,6 +9,26 @@
     "typescript/no-explicit-any": "error",
     "prefer-const": "error",
     "no-console": "error",
+    "no-restricted-globals": [
+      "error",
+      { "name": "Date", "message": "Date は使わない。時刻は Temporal を使う。" }
+    ],
+    "no-restricted-properties": [
+      "error",
+      {
+        "object": "globalThis",
+        "property": "Date",
+        "message": "Date は使わない。時刻は Temporal を使う。"
+      }
+    ],
+    "typescript/no-restricted-types": [
+      "error",
+      {
+        "types": {
+          "Date": { "message": "Date は使わない。時刻は Temporal を使う。" }
+        }
+      }
+    ],
     "no-restricted-imports": [
       "error",
       {

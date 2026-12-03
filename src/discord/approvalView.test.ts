@@ -23,7 +23,8 @@ function approval(overrides: Partial<Approval> = {}): Approval {
 
 test("approvalContent: 見出し・期限・input の順に並ぶ", () => {
   const content = approvalContent(approval());
-  const seconds = Date.parse("2030-01-01T00:10:00Z") / 1000;
+  const seconds =
+    Temporal.Instant.from("2030-01-01T00:10:00Z").epochMilliseconds / 1000;
   const lines = content.split("\n");
   assert.equal(lines[0], "承認を求めている: `Bash`");
   assert.equal(lines[1], `期限: <t:${seconds}:R> (<t:${seconds}:f>)`);
