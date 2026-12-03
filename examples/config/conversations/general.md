@@ -4,6 +4,8 @@ model: example-model
 effort: medium
 # all は全発言に、mention は bot へのメンションだけに反応する。
 trigger: mention
+# true なら、応答の先頭の行で、その応答を引き起こした発言者に mention を付け、その人にだけ通知する。1 件の発言への最初の応答だけに付く。定期実行の注入への応答には付けない。
+mention: true
 # 本文には次の変数を書ける。会話ごとに置き換えて server へ送る。
 # {{discord.guild.id}} {{discord.guild.name}}
 # {{discord.channel.id}} {{discord.channel.name}} {{discord.channel.type}} (text か thread。thread では thread 自身を指す)

@@ -592,3 +592,31 @@ test("isSchedulerName は規則に合う名前だけを真にする", () => {
   assert.equal(isSchedulerName(" "), false);
   assert.equal(isSchedulerName(""), false);
 });
+
+test("loadSettings は mention の真偽値を読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md":
+        "---\nmodel: m\neffort: e\nmention: false\n---\n",
+      "conversations/a.111.md": "---\nmention: true\n---\n",
+    },
+    async (dir) => {
+      const settings = await loadSettings(dir, "discord");
+
+      assert.equal(settings.conversations.general.mention, false);
+      assert.equal(settings.conversations.channels.get("111")?.mention, true);
+    },
+  );
+});
+
+test("loadSettings は mention が真偽値でなければエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md":
+        '---\nmodel: m\neffort: e\nmention: "yes"\n---\n',
+    },
+    async (dir) => {
+      await assert.rejects(() => loadSettings(dir, "discord"), /mention/);
+    },
+  );
+});

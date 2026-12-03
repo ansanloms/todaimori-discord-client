@@ -90,6 +90,7 @@ test("個別ファイルが無い場所は general だけになる", () => {
       model: "m-general",
       effort: "e-general",
       trigger: "mention",
+      mention: true,
       source: "general",
     },
   );
@@ -107,6 +108,7 @@ test("個別ファイルの値はキーごとに general を上書きする", ()
       model: "m-general",
       effort: "e-c1",
       trigger: "mention",
+      mention: true,
       source: "individual",
     },
   );
@@ -240,4 +242,26 @@ test("conversationId: channel は channelId、thread は threadId を使う", ()
 
 test("schedulerId: 接頭辞と名前を : でつなぐ", () => {
   assert.equal(schedulerId("d", "daily"), "d:daily");
+});
+
+test("mention がどちらにも無ければ true になる", () => {
+  const c = conversations({}, { c1: {} });
+
+  assert.equal(
+    resolveConversation(c, { kind: "channel", channelId: "c1" }).mention,
+    true,
+  );
+});
+
+test("mention は general の値を使い、個別ファイルが上書きする", () => {
+  const c = conversations({ mention: false }, { c1: { mention: true } });
+
+  assert.equal(
+    resolveConversation(c, { kind: "channel", channelId: "c1" }).mention,
+    true,
+  );
+  assert.equal(
+    resolveConversation(c, { kind: "channel", channelId: "c2" }).mention,
+    false,
+  );
 });

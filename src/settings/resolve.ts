@@ -37,6 +37,8 @@ export type ResolvedConversation = {
   model: string;
   effort: string;
   trigger: "all" | "mention";
+  // 返信の先頭に発話者への mention を付けるか。
+  mention: boolean;
   // 個別ファイルが在れば individual、無ければ general。ログにだけ使い、server へは送らない。
   source: "general" | "individual";
   systemPrompt?: string;
@@ -67,6 +69,7 @@ export function resolveConversation(
     model: own?.model ?? general.model,
     effort: own?.effort ?? general.effort,
     trigger: own?.trigger ?? general.trigger ?? "mention",
+    mention: own?.mention ?? general.mention ?? true,
     source: own === undefined ? "general" : "individual",
   };
   // body は読み込み時に trim 済みである。空でないものだけを空行でつなぐ。
