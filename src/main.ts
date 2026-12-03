@@ -196,7 +196,7 @@ async function run(config: Config) {
   // 部品と modal の submit は custom_id の種別で承認か質問の処理へ、それ以外は slash command へ渡す。
   // approvals と questions は poster と client の後に作るので、遅延参照する。
   const onInteraction = createInteractionEntry({
-    allowed: { guildId: config.guildId, userId: config.userId },
+    allowed: { guildId: config.guildId, userIds: config.userIds },
     logger,
     handle: (interaction) => {
       if (interaction.isMessageComponent() || interaction.isModalSubmit()) {
@@ -209,7 +209,7 @@ async function run(config: Config) {
     },
   });
   const onMessage = createMessageEntry({
-    allowed: { guildId: config.guildId, userId: config.userId },
+    allowed: { guildId: config.guildId, userIds: config.userIds },
     logger,
     handle: bridge.send,
   });

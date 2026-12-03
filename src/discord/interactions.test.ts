@@ -4,7 +4,7 @@ import { InteractionType, MessageFlags } from "discord.js";
 import { createInteractionEntry } from "./interactions.ts";
 import { collectingLogger } from "../testing/logs.ts";
 
-const allowed = { guildId: "guild-1", userId: "user-1" };
+const allowed = { guildId: "guild-1", userIds: ["user-1"] };
 
 type FakeOptions = {
   userId?: string;
