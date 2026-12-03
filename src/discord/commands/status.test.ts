@@ -49,6 +49,7 @@ function setup(conversationStatus: (place: any) => ConversationStatus) {
     conversationStatus,
     listSchedulers: async () => ({ status: 200, items: [] }),
     triggerScheduler: async () => 204,
+    restart: () => {},
   });
   return { handle, logs };
 }

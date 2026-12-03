@@ -7,7 +7,8 @@ import type { Logger } from "../logger.ts";
 import { placeOf } from "../settings/resolve.ts";
 import type { Place } from "../settings/resolve.ts";
 
-export type Reply = { content: string };
+// after は、応答を送る試行の後に走る。応答の送信に失敗しても走る。
+export type Reply = { content: string; after?: () => void };
 
 // Discord の応答 (content) の上限。
 const MAX_CONTENT_LENGTH = 2000;
@@ -34,7 +35,8 @@ export type Context<Env> = {
   place: Place;
   // 宣言した引数の値を返す。宣言に無い名前は throw する。
   option(name: string): string;
-  text(content: string): Reply;
+  // after を渡すと、応答を送る試行の後に呼ぶ。応答の送信に失敗しても呼ぶ。
+  text(content: string, options?: { after: () => void }): Reply;
 };
 
 export type Handler<Env> = (c: Context<Env>) => Promise<Reply>;
@@ -225,6 +227,7 @@ export function slashCommand<Env extends { logger: Logger }>(
         }
 
         let content: string;
+        let after: (() => void) | undefined;
         try {
           // 宣言した引数だけを読む。引数を持たないコマンドでは getString を呼ばない。
           const values = new Map<string, string>();
@@ -244,9 +247,13 @@ export function slashCommand<Env extends { logger: Logger }>(
               }
               return value;
             },
-            text: (text) => ({ content: text }),
+            text: (text, options) => ({
+              content: text,
+              after: options?.after,
+            }),
           });
           content = reply.content;
+          after = reply.after;
         } catch (error) {
           logger.error("サブコマンドの処理に失敗した。", {
             err: error,
@@ -254,7 +261,19 @@ export function slashCommand<Env extends { logger: Logger }>(
           });
           content = "処理に失敗した。";
         }
-        await interaction.editReply({ content: fitContent(content) });
+        try {
+          await interaction.editReply({ content: fitContent(content) });
+        } finally {
+          // 応答の送信に失敗しても呼ぶ。after の失敗は外へ漏らさない。
+          try {
+            after?.();
+          } catch (error) {
+            logger.error("応答の後の処理に失敗した。", {
+              err: error,
+              "todaimori.discord.command.subcommand": key,
+            });
+          }
+        }
       };
 
       return async (interaction) => {

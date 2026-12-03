@@ -217,6 +217,12 @@ async function run(config: Config) {
       ),
     listSchedulers: () => listAllSchedulers(schedulerApi),
     triggerScheduler: async (id) => (await schedulerApi.trigger(id)).status,
+    // lifecycle は後で作るので遅延参照する。応答の送信を試みた後 (送信に失敗した場合も含む) にだけ呼ばれ、その時には作り終えている。
+    restart: () => {
+      logger.info("slash command で再起動する。");
+      process.exitCode = 1;
+      shutdown();
+    },
   });
   // 部品と modal の submit は custom_id の種別で承認か質問の処理へ、それ以外は slash command へ渡す。
   // approvals と questions は poster と client の後に作るので、遅延参照する。
@@ -392,17 +398,18 @@ async function run(config: Config) {
     logger,
   });
 
-  // どちらのシグナルでも接続を閉じて終了する。二重に走らないことと、login の決着を待つことは lifecycle が持つ。
+  // シグナルでも slash command の再起動でも、接続を閉じて終了する。二重に走らないことと、login の決着を待つことは lifecycle が持つ。
   // process.exit() は呼ばず、接続が閉じてイベントループが空になるのに任せる。
-  // 終了処理の失敗は handler の中で受け、未処理の rejection でプロセスを落とさない。
-  const onSignal = () => {
+  // 終了処理の失敗は中で受け、未処理の rejection でプロセスを落とさない。
+  // function 宣言なので、上の env からも参照できる。
+  function shutdown() {
     lifecycle.shutdown().catch((error: unknown) => {
       logger.error("終了処理に失敗した。", { err: error });
       process.exitCode = 1;
     });
-  };
-  process.once("SIGINT", onSignal);
-  process.once("SIGTERM", onSignal);
+  }
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
 
   // 監視は abort (drain) で止まるまで続く。止まったら設定が反映されなくなるので、終了する。
   void watchConfig({

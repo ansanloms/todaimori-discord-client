@@ -455,3 +455,66 @@ test("c.place: channel なら channel、thread なら親付きの thread、chann
     { kind: "channel", channelId: "t2" },
   ]);
 });
+
+test("after は editReply の後に 1 回だけ呼ばれる", async () => {
+  const order: string[] = [];
+  const app = new Commands<Env>().command("ping", "疎通", async (c) =>
+    c.text("pong", { after: () => order.push("after") }),
+  );
+  const { handle } = setup(app);
+  const { interaction, editReply } = fakeInteraction();
+  editReply.mock.mockImplementation(async () => {
+    order.push("editReply");
+  });
+
+  await handle(interaction);
+
+  assert.deepEqual(order, ["editReply", "after"]);
+});
+
+test("editReply が reject しても after は 1 回呼ばれる", async () => {
+  const after = mock.fn(() => {});
+  const app = new Commands<Env>().command("ping", "疎通", async (c) =>
+    c.text("pong", { after }),
+  );
+  const { handle } = setup(app);
+  const { interaction, editReply } = fakeInteraction();
+  editReply.mock.mockImplementation(async () => {
+    throw new Error("送信失敗");
+  });
+
+  await handle(interaction).catch(() => {});
+
+  assert.equal(after.mock.callCount(), 1);
+});
+
+test("処理が reject したら after は呼ばれない", async () => {
+  const after = mock.fn(() => {});
+  const app = new Commands<Env>().command("ping", "疎通", async (c) => {
+    c.text("pong", { after });
+    throw new Error("失敗");
+  });
+  const { handle } = setup(app);
+  const { interaction } = fakeInteraction();
+
+  await handle(interaction);
+
+  assert.equal(after.mock.callCount(), 0);
+});
+
+test("after が throw したら error を 1 行出し、外へ漏らさない", async () => {
+  const app = new Commands<Env>().command("ping", "疎通", async (c) =>
+    c.text("pong", {
+      after: () => {
+        throw new Error("after の失敗");
+      },
+    }),
+  );
+  const { handle, byLevel } = setup(app);
+  const { interaction, editReply } = fakeInteraction();
+
+  await handle(interaction);
+
+  assert.equal(editReply.mock.callCount(), 1);
+  assert.equal(byLevel("ERROR").length, 1);
+});

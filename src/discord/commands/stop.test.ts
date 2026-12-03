@@ -39,6 +39,7 @@ function setup(stopConversation: (id: string) => Promise<number>) {
     },
     listSchedulers: async () => ({ status: 200, items: [] }),
     triggerScheduler: async () => 204,
+    restart: () => {},
   });
   return { handle, byLevel };
 }
