@@ -857,11 +857,13 @@ function sequentialKeys() {
 }
 
 // 期限 (2030-01-01T00:10:00Z) に猶予の 60 秒を足した時刻。
-const ORPHAN_AT = Date.parse("2030-01-01T00:10:00Z") + 60_000;
+const ORPHAN_AT = Temporal.Instant.from("2030-01-01T00:10:00Z").add({
+  seconds: 60,
+});
 
 test("expire: 期限 + 60 秒を過ぎた項目を「結果を受け取れなかった」に書き換え、部品を外して項目を消す", async () => {
   const s = await posted();
-  s.questions.expire(ORPHAN_AT + 1);
+  s.questions.expire(ORPHAN_AT.add({ milliseconds: 1 }));
   await flush();
   assert.equal(s.edits.length, 1);
   assert.equal(s.edits[0]?.messageId, "msg-1");
@@ -894,7 +896,7 @@ test("expire: 期限 + 60 秒に達していない項目と、期限が読めな
   await flush();
   // ちょうど境界の時刻では、まだ過ぎていない。
   s.questions.expire(ORPHAN_AT);
-  s.questions.expire(Number.MAX_SAFE_INTEGER);
+  s.questions.expire(Temporal.Instant.from("9999-12-31T00:00:00Z"));
   await flush();
   assert.equal(s.edits.length, 1);
   assert.equal(s.edits[0]?.messageId, "msg-1");
@@ -913,7 +915,7 @@ test("expire: 承認の項目は触らない", async () => {
     channelId: "100",
   });
   s.table.setMessageId(key, "msg-a");
-  s.questions.expire(ORPHAN_AT + 1);
+  s.questions.expire(ORPHAN_AT.add({ milliseconds: 1 }));
   await flush();
   assert.deepEqual(
     s.edits.map((edit) => edit.messageId),
@@ -924,7 +926,7 @@ test("expire: 承認の項目は触らない", async () => {
 
 test("expire の後に同じ ID の rejected が届いても、何も起きない", async () => {
   const s = await posted();
-  s.questions.expire(ORPHAN_AT + 1);
+  s.questions.expire(ORPHAN_AT.add({ milliseconds: 1 }));
   await flush();
   s.questions.onEvent(rejected(question(), "expired"), { duplicate: false });
   await flush();

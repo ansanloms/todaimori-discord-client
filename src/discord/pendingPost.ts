@@ -5,6 +5,7 @@ import type {
   StringSelectMenuInteraction,
 } from "discord.js";
 import type { LogAttributes, Logger } from "../logger.ts";
+import { parseInstant } from "../time.ts";
 import type { PendingEntry, PendingTable } from "./pending.ts";
 import type { Poster } from "./post.ts";
 import { staleContent } from "./text.ts";
@@ -142,14 +143,14 @@ export function createRewriter<Result>(
 }
 
 // 期限を過ぎても終了のイベントが届かない投稿を、期限切れとみなすまでの猶予。
-// server の SEEN_GRACE_MS と同じ値にする。server と client の時計のずれと、期限の直後に届くイベントを見込むため。
+// server の SEEN_GRACE と同じ値にする。server と client の時計のずれと、期限の直後に届くイベントを見込むため。
 // src/discord/ は src/server/ を値では import できないので、ここに置く。
-export const ORPHAN_GRACE_MS = 60_000;
+export const ORPHAN_GRACE = Temporal.Duration.from({ seconds: 60 });
 
 export type OrphanSettlers = {
-  // 期限 + ORPHAN_GRACE_MS を過ぎた項目を「結果を受け取れなかった」で閉じる。期限が日時として読めない項目は触らない。
+  // 期限 + ORPHAN_GRACE を過ぎた項目を「結果を受け取れなかった」で閉じる。期限が日時として読めない項目は触らない。
   // 一度閉じに出した項目は、対応表から消えるまで出し直さない。
-  expire(now: number): void;
+  expire(now: Temporal.Instant): void;
   // 全項目を「停止」で閉じる。
   stop(): void;
 };
@@ -194,8 +195,11 @@ export function createOrphanSettlers<
         if (submitted.has(entry.key)) {
           continue;
         }
-        const deadline = Date.parse(expiresAt(entry));
-        if (!Number.isNaN(deadline) && deadline + ORPHAN_GRACE_MS < now) {
+        const deadline = parseInstant(expiresAt(entry));
+        if (
+          deadline !== undefined &&
+          Temporal.Instant.compare(deadline, now.subtract(ORPHAN_GRACE)) < 0
+        ) {
           submitted.add(entry.key);
           // 判定は client の時計による。client の時計が進んでいると、server がまだ待っている投稿も閉じる。
           logger.warn(

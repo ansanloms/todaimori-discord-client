@@ -622,11 +622,13 @@ function sequentialKeys() {
 }
 
 // 期限 (2030-01-01T00:10:00Z) に猶予の 60 秒を足した時刻。
-const ORPHAN_AT = Date.parse("2030-01-01T00:10:00Z") + 60_000;
+const ORPHAN_AT = Temporal.Instant.from("2030-01-01T00:10:00Z").add({
+  seconds: 60,
+});
 
 test("expire: 期限 + 60 秒を過ぎた項目を「結果を受け取れなかった」に書き換え、部品を外して項目を消す", async () => {
   const s = await posted();
-  s.approvals.expire(ORPHAN_AT + 1);
+  s.approvals.expire(ORPHAN_AT.add({ milliseconds: 1 }));
   await flush();
   assert.equal(s.edits.length, 1);
   assert.equal(s.edits[0]?.messageId, "msg-1");
@@ -659,12 +661,27 @@ test("expire: 期限 + 60 秒に達していない項目と、期限が読めな
   await flush();
   // ちょうど境界の時刻では、まだ過ぎていない。
   s.approvals.expire(ORPHAN_AT);
-  s.approvals.expire(Number.MAX_SAFE_INTEGER);
+  s.approvals.expire(Temporal.Instant.from("9999-12-31T00:00:00Z"));
   await flush();
   assert.equal(s.edits.length, 1);
   assert.equal(s.edits[0]?.messageId, "msg-1");
   assert.equal(s.table.get("k1"), undefined);
   assert.notEqual(s.table.get("k2"), undefined);
+});
+
+test("expire: Temporal の上限に近い期限でも投げず、項目を閉じない", async () => {
+  const s = setup({ randomKey: sequentialKeys() });
+  s.approvals.onEvent(
+    requested(approval({ id: "srv-1", expiresAt: "+275760-09-13T00:00:00Z" })),
+    { duplicate: false },
+  );
+  await flush();
+  assert.doesNotThrow(() =>
+    s.approvals.expire(Temporal.Instant.from("+275760-09-13T00:00:00Z")),
+  );
+  await flush();
+  assert.equal(s.edits.length, 0);
+  assert.notEqual(s.table.get("k1"), undefined);
 });
 
 test("expire: 質問の項目は触らない", async () => {
@@ -679,7 +696,7 @@ test("expire: 質問の項目は触らない", async () => {
     channelId: "100",
   });
   s.table.setMessageId(key, "msg-q");
-  s.approvals.expire(ORPHAN_AT + 1);
+  s.approvals.expire(ORPHAN_AT.add({ milliseconds: 1 }));
   await flush();
   assert.deepEqual(
     s.edits.map((edit) => edit.messageId),
@@ -700,8 +717,8 @@ test("expire: 書き換えが終わらない間は、見回りを重ねても書
       await gate;
     },
   });
-  s.approvals.expire(ORPHAN_AT + 1);
-  s.approvals.expire(ORPHAN_AT + 30_001);
+  s.approvals.expire(ORPHAN_AT.add({ milliseconds: 1 }));
+  s.approvals.expire(ORPHAN_AT.add({ milliseconds: 30_001 }));
   await flush();
   assert.equal(editCalls, 1);
   assert.equal(s.logs().filter((l) => l.severityText === "WARN").length, 1);
@@ -717,24 +734,24 @@ test("expire: 対応表から消えた鍵が再び登録されたら、見回り
       editCalls += 1;
     },
   });
-  s.approvals.expire(ORPHAN_AT + 1);
+  s.approvals.expire(ORPHAN_AT.add({ milliseconds: 1 }));
   await flush();
   assert.equal(editCalls, 1);
   assert.equal(s.table.get("k1"), undefined);
   // 鍵が消えたことを見回りで覚え直させる。
-  s.approvals.expire(ORPHAN_AT + 30_001);
+  s.approvals.expire(ORPHAN_AT.add({ milliseconds: 30_001 }));
   s.approvals.onEvent(requested(approval({ id: "srv-2" })), {
     duplicate: false,
   });
   await flush();
-  s.approvals.expire(ORPHAN_AT + 60_001);
+  s.approvals.expire(ORPHAN_AT.add({ milliseconds: 60_001 }));
   await flush();
   assert.equal(editCalls, 2);
 });
 
 test("expire の後に同じ ID の rejected が届いても、何も起きない", async () => {
   const s = await posted();
-  s.approvals.expire(ORPHAN_AT + 1);
+  s.approvals.expire(ORPHAN_AT.add({ milliseconds: 1 }));
   await flush();
   s.approvals.onEvent(rejected(approval(), "expired"), { duplicate: false });
   await flush();

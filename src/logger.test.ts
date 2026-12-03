@@ -5,7 +5,7 @@ import { LoggerProvider } from "@opentelemetry/sdk-logs";
 import { createLogger, LOG_LEVELS, type LogLevel } from "./logger.ts";
 import { parseLogLine } from "./testing/logs.ts";
 
-const FIXED = new Date("2026-12-01T00:00:00.123Z");
+const FIXED = Temporal.Instant.from("2026-12-01T00:00:00.123Z");
 
 // 出た 1 行の生の形。parseLogLine は平たくするので、符号化そのものはこちらで見る。
 type AnyValue = Record<string, unknown>;
@@ -103,7 +103,7 @@ test("Issue #162 の形で出る (resource・scope・時刻・severity・body・
   assert.deepEqual(data.resourceLogs[0]?.scopeLogs[0]?.scope, {
     name: "todaimori-discord-client",
   });
-  const expected = String(BigInt(FIXED.getTime()) * 1_000_000n);
+  const expected = FIXED.epochNanoseconds.toString();
   assert.equal(record?.timeUnixNano, expected);
   assert.equal(record?.observedTimeUnixNano, expected);
   assert.equal(record?.severityNumber, 9);
@@ -178,9 +178,9 @@ test("now を渡さなければ現在時刻を出す", () => {
       lines.push(line);
     },
   });
-  const before = BigInt(Date.now()) * 1_000_000n;
+  const before = Temporal.Now.instant().epochNanoseconds;
   logger.info("m");
-  const after = BigInt(Date.now()) * 1_000_000n;
+  const after = Temporal.Now.instant().epochNanoseconds;
 
   const time = BigInt(raw(lines[0]).record?.timeUnixNano ?? "0");
   assert.ok(time >= before && time <= after);
@@ -654,31 +654,37 @@ test("直列化に失敗したら、ERROR の代わりの行を 1 行出す", ()
     data.resourceLogs[0]?.scopeLogs[0]?.scope.name,
     "todaimori-discord-client",
   );
-  const expected = String(BigInt(FIXED.getTime()) * 1_000_000n);
+  const expected = FIXED.epochNanoseconds.toString();
   assert.equal(record?.timeUnixNano, expected);
   assert.equal(record?.observedTimeUnixNano, expected);
   assert.equal(parseLogLine(lines[1] ?? "").body, "次の行。");
 });
 
 test("emit が失敗する経路でも、文字列でない body は文字列にして代わりの行を 1 行出す", () => {
-  // getTime が 2 回目の呼び出しだけ投げる Date。timeOf の検査は通り、SDK の emit の中で投げ、代わりの行を作るときは読める。
-  class FlakyDate extends Date {
-    calls = 0;
-    override getTime(): number {
-      this.calls += 1;
-      if (this.calls === 2) {
-        throw new Error("getTime failed");
-      }
-      return super.getTime();
-    }
-  }
+  // epochNanoseconds が 1 回目の読み取りだけ投げる Instant。timeOf は読まず、SDK の emit の前の HrTime への変換で投げ、代わりの行を作るときは読める。
+  const flakyInstant = (): Temporal.Instant => {
+    const instant = Temporal.Instant.fromEpochNanoseconds(
+      FIXED.epochNanoseconds,
+    );
+    let calls = 0;
+    Object.defineProperty(instant, "epochNanoseconds", {
+      get(): bigint {
+        calls += 1;
+        if (calls === 1) {
+          throw new Error("epochNanoseconds failed");
+        }
+        return FIXED.epochNanoseconds;
+      },
+    });
+    return instant;
+  };
   const lines: string[] = [];
   const logger = createLogger({
     level: "INFO",
     write: (line) => {
       lines.push(line);
     },
-    now: () => new FlakyDate(FIXED),
+    now: flakyInstant,
   });
   const circular: Record<string, unknown> = { secret: "SECRET-VALUE" };
   circular.self = circular;
@@ -702,11 +708,11 @@ test("emit が失敗する経路でも、文字列でない body は文字列に
   // 代わりの行の時刻は、渡された時刻から取る。
   assert.equal(
     raw(lines[0]).record?.timeUnixNano,
-    String(BigInt(FIXED.getTime()) * 1_000_000n),
+    FIXED.epochNanoseconds.toString(),
   );
   assert.match(
     String(a?.attributes["todaimori.log.failure_message"]),
-    /getTime failed/,
+    /epochNanoseconds failed/,
   );
 });
 
@@ -769,4 +775,30 @@ test("標準出力の読み手が閉じても、プロセスは落ちない", as
   assert.ok(!stderr.includes("Unhandled 'error' event"), stderr);
   assert.equal(signal, null);
   assert.equal(code, 0, stderr);
+});
+
+test("epochNanoseconds が常に投げる時刻でも、代わりの行を 1 行出して投げない", () => {
+  const brokenInstant = (): Temporal.Instant => {
+    const instant = Temporal.Instant.fromEpochNanoseconds(
+      FIXED.epochNanoseconds,
+    );
+    Object.defineProperty(instant, "epochNanoseconds", {
+      get(): bigint {
+        throw new Error("epochNanoseconds failed");
+      },
+    });
+    return instant;
+  };
+  const lines: string[] = [];
+  const logger = createLogger({
+    level: "INFO",
+    write: (line) => {
+      lines.push(line);
+    },
+    now: brokenInstant,
+  });
+
+  assert.doesNotThrow(() => logger.info("x"));
+  assert.equal(lines.length, 1);
+  assert.equal(parseLogLine(lines[0] ?? "")?.body, "x");
 });

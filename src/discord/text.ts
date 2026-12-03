@@ -1,4 +1,5 @@
 import { TimestampStyles, time } from "discord.js";
+import { parseInstant } from "../time.ts";
 
 // 文字数は string.length (UTF-16 code unit) で数える。
 
@@ -46,11 +47,11 @@ export function inline(value: string): string {
 
 // 期限の行。期限が日時として読めなければ undefined。
 export function deadlineLine(expiresAt: string): string | undefined {
-  const parsed = Date.parse(expiresAt);
-  if (Number.isNaN(parsed)) {
+  const instant = parseInstant(expiresAt);
+  if (instant === undefined) {
     return undefined;
   }
-  const seconds = Math.floor(parsed / 1000);
+  const seconds = Math.floor(instant.epochMilliseconds / 1000);
   return `期限: ${time(seconds, TimestampStyles.RelativeTime)} (${time(seconds, TimestampStyles.LongDateShortTime)})`;
 }
 

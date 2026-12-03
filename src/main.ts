@@ -285,7 +285,7 @@ async function run(config: Config) {
   });
   // 期限を過ぎても終了のイベントが届かない投稿を閉じる見回り。server の再起動と、SSE の切断中の解決がこれに当たる。
   const orphanTimer = setInterval(() => {
-    const now = Date.now();
+    const now = Temporal.Now.instant();
     approvals.expire(now);
     questions.expire(now);
   }, ORPHAN_SWEEP_MS);

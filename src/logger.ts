@@ -145,7 +145,7 @@ export type LoggerOptions = {
   // 1 行を受け取る出力先。行末の改行は含まない。省いた場合は標準出力に書く。
   write?: (line: string) => void;
   // 時刻の取得。テストで固定するための差し替え口。
-  now?: () => Date;
+  now?: () => Temporal.Instant;
 };
 
 // service.name の既定。環境変数 OTEL_SERVICE_NAME があればそちらを使う。scope の名前にも使う。
@@ -402,6 +402,13 @@ function nanosOf(hrTime: [number, number]): string {
   return (BigInt(hrTime[0]) * 1_000_000_000n + BigInt(hrTime[1])).toString();
 }
 
+// Temporal.Instant を SDK の HrTime ([秒, ナノ秒]) にする。epochNanoseconds は BigInt。
+function hrTimeOf(time: Temporal.Instant): [number, number] {
+  const nanos = time.epochNanoseconds;
+  const seconds = nanos / 1_000_000_000n;
+  return [Number(seconds), Number(nanos - seconds * 1_000_000_000n)];
+}
+
 // 直列化などに失敗したときの代わりの行。body は文字列でなくても、safeString で文字列にして (長さの上限も掛かる) 載せる。SDK を通さず、Issue #162 の形の最小の行を手で組む。
 // 水準は常に ERROR。元の属性は、失敗の原因になった値を出さないために載せず、失敗の理由だけを載せる。
 function fallbackLine(
@@ -508,11 +515,10 @@ function createResource() {
   }
 }
 
-// 時刻。now が投げる、または不正な Date を返したら undefined にして、SDK に現在時刻を取らせる。
-function timeOf(now: () => Date): Date | undefined {
+// 時刻。now が投げたら undefined にして、SDK に現在時刻を取らせる。
+function timeOf(now: () => Temporal.Instant): Temporal.Instant | undefined {
   try {
-    const time = now();
-    return Number.isFinite(time.getTime()) ? time : undefined;
+    return now();
   } catch {
     return undefined;
   }
@@ -541,7 +547,7 @@ export function createLogger(options: LoggerOptions): Logger {
   }
   const write =
     options.write ?? ((line: string) => process.stdout.write(`${line}\n`));
-  const now = options.now ?? (() => new Date());
+  const now = options.now ?? (() => Temporal.Now.instant());
 
   // resource か LoggerProvider を作れなければ、ロガーは壊れた状態で、以後の全部の呼び出しで代わりの行を出す。
   let sdkLogger: ReturnType<LoggerProvider["getLogger"]> | undefined;
@@ -569,19 +575,18 @@ export function createLogger(options: LoggerOptions): Logger {
   // SDK を通さずに代わりの行を書く。write も投げたら黙る。
   const writeFallback = (
     body: unknown,
-    time: Date | undefined,
+    time: Temporal.Instant | undefined,
     failure: unknown,
   ) => {
     try {
-      const at = time ?? new Date();
-      write(
-        fallbackLine(
-          serviceName,
-          body,
-          (BigInt(at.getTime()) * 1_000_000n).toString(),
-          failure,
-        ),
-      );
+      let nanoseconds: bigint;
+      try {
+        nanoseconds = (time ?? Temporal.Now.instant()).epochNanoseconds;
+      } catch {
+        // 渡された時刻が読めないときは、現在の時刻で代える。
+        nanoseconds = Temporal.Now.instant().epochNanoseconds;
+      }
+      write(fallbackLine(serviceName, body, nanoseconds.toString(), failure));
     } catch {
       // 出力の失敗を、出力する先が無い。
     }
@@ -598,6 +603,8 @@ export function createLogger(options: LoggerOptions): Logger {
       return;
     }
     try {
+      // SDK の timestamp は Temporal を受けないので、HrTime ([秒, ナノ秒]) にして渡す。
+      const hrTime = time === undefined ? undefined : hrTimeOf(time);
       sdkLogger.emit({
         severityNumber: SEVERITY_NUMBERS[level],
         severityText: level,
@@ -605,7 +612,7 @@ export function createLogger(options: LoggerOptions): Logger {
         attributes: attributesOf(attributes),
         ...(time === undefined
           ? {}
-          : { timestamp: time, observedTimestamp: time }),
+          : { timestamp: hrTime, observedTimestamp: hrTime }),
       });
     } catch (failure) {
       writeFallback(body, time, failure);
