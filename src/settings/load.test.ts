@@ -155,7 +155,7 @@ test("loadSettings は設定を読み込む", async () => {
       "conversations/notes.txt": "無視",
       "schedulers/general.md": SCHED_GENERAL,
       "schedulers/朝.morning.md":
-        '---\nschedule: "0 9 * * *"\nonce: true\nconversation: "222"\n---\nおはよう',
+        '---\nschedule: "0 9 * * *"\nonce: true\nmode: conversation\nchannel: "222"\n---\nおはよう',
       "schedulers/daily.md": "---\nschedule: '* * * * *'\n---\n実行",
     },
     async (dir) => {
@@ -172,12 +172,14 @@ test("loadSettings は設定を読み込む", async () => {
       const morning = settings.schedulers.definitions.get("morning");
       assert.equal(morning?.schedule, "0 9 * * *");
       assert.equal(morning?.once, true);
-      assert.equal(morning?.conversation, "222");
+      assert.equal(morning?.mode, "conversation");
+      assert.equal(morning?.channel, "222");
       assert.equal(morning?.path, path.join(dir, "schedulers/朝.morning.md"));
 
       const daily = settings.schedulers.definitions.get("daily");
       assert.equal(daily?.once, false);
-      assert.equal(daily?.conversation, undefined);
+      assert.equal(daily?.mode, "ephemeral");
+      assert.equal(daily?.channel, undefined);
 
       assert.equal(settings.warnings.length, 1);
       assert.ok(settings.warnings[0]?.includes("memo.md"));
@@ -339,32 +341,33 @@ test("loadSettings は schedule が無ければエラーにする", async () => 
   );
 });
 
-test("loadSettings は引用符なしの 19 桁の conversation をエラーにして引用符を促す", async () => {
+test("loadSettings は引用符なしの 19 桁の channel をエラーにして引用符を促す", async () => {
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
       "schedulers/general.md": SCHED_GENERAL,
       "schedulers/a.job.md":
-        "---\nschedule: s\nconversation: 1234567890123456789\n---\n本文",
+        "---\nschedule: s\nmode: conversation\nchannel: 1234567890123456789\n---\n本文",
     },
     async (dir) => {
       await assert.rejects(
         () => loadSettings(dir, "discord"),
-        /conversation.*引用符/,
+        /channel.*引用符/,
       );
     },
   );
 });
 
-test("loadSettings は数字だけでない conversation をエラーにする", async () => {
+test("loadSettings は数字だけでない channel をエラーにする", async () => {
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
       "schedulers/general.md": SCHED_GENERAL,
-      "schedulers/a.job.md": "---\nschedule: s\nconversation: abc\n---\n本文",
+      "schedulers/a.job.md":
+        "---\nschedule: s\nmode: conversation\nchannel: abc\n---\n本文",
     },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), /conversation/);
+      await assert.rejects(() => loadSettings(dir, "discord"), /channel/);
     },
   );
 });
@@ -388,11 +391,12 @@ test("loadSettings は model が決まらない定期実行をエラーにする
   );
 });
 
-test("loadSettings は conversation を持つ定期実行に model を要求しない", async () => {
+test("loadSettings は mode: conversation の定期実行に model を要求しない", async () => {
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "schedulers/a.job.md": '---\nschedule: s\nconversation: "1"\n---\n本文',
+      "schedulers/a.job.md":
+        '---\nschedule: s\nmode: conversation\nchannel: "1"\n---\n本文',
     },
     async (dir) => {
       const settings = await loadSettings(dir, "discord");
@@ -400,6 +404,84 @@ test("loadSettings は conversation を持つ定期実行に model を要求し�
       assert.equal(settings.schedulers.definitions.size, 1);
     },
   );
+});
+
+const rejectsWith = async (
+  frontmatter: string,
+  pattern: RegExp,
+  extra: Record<string, string> = {},
+) => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "schedulers/a.job.md": `---\n${frontmatter}\n---\n本文`,
+      ...extra,
+    },
+    async (dir) => {
+      await assert.rejects(() => loadSettings(dir, "discord"), pattern);
+    },
+  );
+};
+
+test("loadSettings は mode の不正な値をエラーにする", async () => {
+  await rejectsWith("schedule: s\nmode: other", /mode は/);
+});
+
+test("loadSettings は mode を省くと ephemeral にする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "schedulers/a.job.md": '---\nschedule: s\nchannel: "5"\n---\n本文',
+    },
+    async (dir) => {
+      const settings = await loadSettings(dir, "discord");
+      const definition = settings.schedulers.definitions.get("job");
+
+      assert.equal(definition?.mode, "ephemeral");
+      assert.equal(definition?.channel, "5");
+    },
+  );
+});
+
+test("loadSettings は旧キー conversation を置き換え先を示してエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "schedulers/a.job.md": '---\nschedule: s\nconversation: "1"\n---\n本文',
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) => {
+          assert.match(error.message, /mode: conversation と channel/);
+          assert.doesNotMatch(error.message, /未知のキー/);
+          return true;
+        },
+      );
+    },
+  );
+});
+
+test("loadSettings は mode: conversation で channel が無ければエラーにする", async () => {
+  await rejectsWith("schedule: s\nmode: conversation", /channel が必須/);
+});
+
+test("loadSettings は mode: conversation の model・effort をエラーにする", async () => {
+  await rejectsWith(
+    'schedule: s\nmode: conversation\nchannel: "1"\nmodel: x',
+    /mode: conversation では model を書けない/,
+  );
+  await rejectsWith(
+    'schedule: s\nmode: conversation\nchannel: "1"\neffort: x',
+    /mode: conversation では effort を書けない/,
+  );
+});
+
+test("loadSettings は ephemeral の定期実行でも数字だけでない channel をエラーにする", async () => {
+  await rejectsWith("schedule: s\nchannel: abc", /channel は数字/);
 });
 
 test("loadSettings は定期実行の本文が空ならエラーにする", async () => {
@@ -466,7 +548,13 @@ test("examples/config をそのまま読み込める", async () => {
   assert.equal(settings.warnings.length, 0);
   assert.ok(settings.conversations.channels.has("123456789012345678"));
   assert.ok(settings.conversations.threads.has("123456789012345678"));
-  assert.ok(settings.schedulers.definitions.has("morning"));
+  assert.equal(
+    settings.schedulers.definitions.get("morning")?.mode,
+    "conversation",
+  );
+  const report = settings.schedulers.definitions.get("daily-weather");
+  assert.equal(report?.mode, "ephemeral");
+  assert.equal(report?.channel, "123456789012345678");
 });
 
 test("loadSettings はリンク切れの conversations/*.md をそのパスつきで他の不備と一緒に報告する", async () => {
@@ -607,6 +695,48 @@ test("loadSettings は mention が真偽値でなければエラーにする", a
     },
     async (dir) => {
       await assert.rejects(() => loadSettings(dir, "discord"), /mention/);
+    },
+  );
+});
+
+test("loadSettings は mode の不正な値のとき model・effort が決まらないエラーを足さない", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/a.job.md": "---\nschedule: s\nmode: other\n---\n本文",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) => {
+          assert.match(error.message, /mode は/);
+          assert.doesNotMatch(error.message, /が決まらない/);
+          return true;
+        },
+      );
+    },
+  );
+});
+
+test("loadSettings は mode: conversation の空の model には mode のエラーだけを出す", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/a.job.md":
+        '---\nschedule: s\nmode: conversation\nchannel: "1"\nmodel: ""\n---\n本文',
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) => {
+          assert.match(
+            error.message,
+            /mode: conversation では model を書けない/,
+          );
+          assert.equal(error.message.match(/model/g)?.length, 1);
+          return true;
+        },
+      );
     },
   );
 });

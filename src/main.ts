@@ -118,10 +118,20 @@ async function run(config: Config) {
   );
   // 発言と定期実行の送信は、同じ会話への入力が並行に走らないよう 1 本の待ち行列に通す。
   const sender = createSender({ api, logger });
+  // 定期実行の一時的な会話の投稿先。ephemeral で channel を持つ定義だけが答える。
+  // settings は reload で差し替わるので、呼ばれた時点の値を読む。
+  const schedulerChannel = (name: string): string | undefined => {
+    const definition = settings.schedulers.definitions.get(name);
+    return definition?.mode === "ephemeral" ? definition.channel : undefined;
+  };
   // 失敗の通知。その会話の channel へ、poster の直列キューに載せて投稿する。poster は後で作るので遅延参照する。
   // 投稿先が channel でない会話 (foreign・scheduler・invalid) には通知しない。投稿の失敗は poster がログに残す。
   const notifyFailure = (conversationId: string, notice: Notice): void => {
-    const route = routeConversation(config.idPrefix, conversationId);
+    const route = routeConversation(
+      config.idPrefix,
+      conversationId,
+      schedulerChannel,
+    );
     if (route.kind !== "channel") {
       return;
     }
@@ -245,6 +255,7 @@ async function run(config: Config) {
     guildId: config.guildId,
     resolveChannel: discordChannels(client),
     logger,
+    schedulerChannel,
     speaker: (correlationId) => speakers.take(correlationId),
   });
   const typing = createTyping({
@@ -252,6 +263,7 @@ async function run(config: Config) {
     guildId: config.guildId,
     resolveChannel: discordChannels(client),
     logger,
+    schedulerChannel,
   });
   const pendingTable = createPendingTable();
   const answerApi = createAnswerApi(api);
@@ -261,6 +273,7 @@ async function run(config: Config) {
     table: pendingTable,
     answers: answerApi,
     logger,
+    schedulerChannel,
   });
   const questions = createQuestions({
     idPrefix: config.idPrefix,
@@ -268,6 +281,7 @@ async function run(config: Config) {
     table: pendingTable,
     answers: answerApi,
     logger,
+    schedulerChannel,
   });
   // 期限を過ぎても終了のイベントが届かない投稿を閉じる見回り。server の再起動と、SSE の切断中の解決がこれに当たる。
   const orphanTimer = setInterval(() => {
@@ -287,8 +301,7 @@ async function run(config: Config) {
     lookupPlace: discordPlaces(client),
     queue: createSerialQueue(),
     notify: (id, notice) => notifyFailure(id, notice),
-    isSchedulerConversation: (id) =>
-      routeConversation(config.idPrefix, id).kind === "scheduler",
+    isSchedulerConversation: (id) => id.startsWith(`${config.idPrefix}:sched:`),
     logger,
     templateVars,
   });

@@ -1,6 +1,7 @@
 import { unlink } from "node:fs/promises";
 import type { ServerEvent } from "../server/events.ts";
 import type { PlaceLookup } from "../discord/place.ts";
+import type { Place } from "../settings/resolve.ts";
 import type { SerialQueue } from "../discord/queue.ts";
 import type { TemplateVars } from "../discord/template-vars.ts";
 import type { Logger } from "../logger.ts";
@@ -24,7 +25,7 @@ export type SchedulerBridgeOptions = {
   schedulers: () => Settings["schedulers"];
   conversations: () => Settings["conversations"];
   sender: Sender;
-  // 既存の会話への注入の失敗を channel へ通知する。省くと通知しない。
+  // channel を持つ定期実行の失敗を、その channel へ通知する。省くと通知しない。
   notify?: Notify;
   lookupPlace(channelId: string): Promise<PlaceLookup>;
   // 同じ一時的な会話に対する処理 (発火の流れと、idle の後の DELETE) を届いた順に 1 つずつ走らせる。
@@ -36,7 +37,8 @@ export type SchedulerBridgeOptions = {
   // 一時的な会話の実行 ID。既定は crypto.randomUUID()。
   newRunId?(): string;
   logger: Logger;
-  // system prompt のテンプレート変数。一時的な会話は forGuild、既存の会話への注入は forPlace を使う。
+  // system prompt のテンプレート変数。channel を持たない一時的な会話は forGuild、
+  // channel を持つ一時的な会話と既存の会話への注入は forPlace を使う。
   templateVars: TemplateVars;
   // DELETE の打ち切り時間 (ミリ秒)。
   requestTimeoutMs?: number;
@@ -50,8 +52,8 @@ export type SchedulerBridge = {
 type Trigger = "manual" | "schedule";
 
 // 発火を受けて会話へ入力を送る。
-// 定義に conversation が無ければ一時的な会話 (`<接頭辞>:sched:<runId>:<名前>`) を実行ごとに作って送り、
-// 有るなら既存の会話へ入力を足す。
+// mode が ephemeral なら一時的な会話 (`<接頭辞>:sched:<runId>:<名前>`) を実行ごとに作って送り、
+// conversation なら channel の既存の会話へ入力を足す。
 export function createSchedulerBridge(
   options: SchedulerBridgeOptions,
 ): SchedulerBridge {
@@ -155,37 +157,130 @@ export function createSchedulerBridge(
     await deleteConversation(id);
   };
 
+  // 送り先の channel を検査する。通れば場所を返す。通らなければ error のログを出して undefined を返す。
+  const validatePlace = async (
+    id: string,
+    channelId: string,
+    definition: SchedulerDefinition,
+    trigger: Trigger,
+  ): Promise<Place | undefined> => {
+    const attributes = {
+      "todaimori.scheduler.id": schedulerId(definition.name),
+      "todaimori.conversation.id": id,
+      "todaimori.scheduler.trigger": trigger,
+    };
+    let lookup: PlaceLookup;
+    try {
+      lookup = await lookupPlace(channelId);
+    } catch (error) {
+      // 存在しない channel は null ではなく reject になる。
+      logger.error("定期実行の送り先の channel を取得できなかった。", {
+        ...attributes,
+        err: error,
+      });
+      return undefined;
+    }
+    if (lookup.kind === "missing") {
+      logger.error(
+        "定期実行の送り先の channel を取得できなかった。",
+        attributes,
+      );
+      return undefined;
+    }
+    if (lookup.kind === "unsendable") {
+      logger.error("定期実行の送り先の channel に投稿できない。", attributes);
+      return undefined;
+    }
+    if (lookup.guildId !== guildId) {
+      logger.error("定期実行の送り先が対象のギルドにない。", {
+        ...attributes,
+        "todaimori.discord.guild.id": lookup.guildId,
+      });
+      return undefined;
+    }
+    return lookup.place;
+  };
+
+  // 失敗の通知を作る。通知は送り先の channel に投稿できると分かった後の失敗に限る。
+  const failureNotifier = (
+    id: string,
+    definition: SchedulerDefinition,
+    attributes: Record<string, string>,
+  ): ((stage: "send" | "process", cause: string) => void) => {
+    return (stage, cause) => {
+      try {
+        options.notify?.(id, {
+          kind: "scheduler-failure",
+          name: definition.name,
+          stage,
+          cause,
+        });
+      } catch (error) {
+        logger.warn("失敗の通知に失敗した。", { ...attributes, err: error });
+      }
+    };
+  };
+
   // 一時的な会話への発火。ID は新しく作ったものなので、既存の会話とは衝突しない。
+  // 定義に channel があれば、検査を通った場所の変数を使い、失敗を channel へ通知する。
   const runTemporary = async (
     id: string,
     definition: SchedulerDefinition,
     text: string,
     trigger: Trigger,
   ): Promise<void> => {
-    // 一時的な会話は送り先の channel を持たないので、guild の変数だけを渡す。
-    const config = pickConfig(definition, await templateVars.forGuild());
-    if (config === undefined) {
-      logger.error("定期実行の model または effort を決められなかった。", {
-        "todaimori.scheduler.id": schedulerId(definition.name),
-        "todaimori.conversation.id": id,
-        "todaimori.scheduler.trigger": trigger,
-      });
-      await abandon(id);
-      return;
+    const attributes = {
+      "todaimori.scheduler.id": schedulerId(definition.name),
+      "todaimori.conversation.id": id,
+      "todaimori.scheduler.trigger": trigger,
+    };
+    let place: Place | undefined;
+    if (definition.channel !== undefined) {
+      place = await validatePlace(id, definition.channel, definition, trigger);
+      if (place === undefined) {
+        return;
+      }
     }
-    const result = await sender.send({
-      id,
-      config,
-      text,
-      context: {
-        "todaimori.scheduler.id": schedulerId(definition.name),
-        "todaimori.scheduler.trigger": trigger,
-      },
-    });
-    if (!result.ok) {
-      // 実行が始まらないので idle は来ない。
-      await abandon(id);
-      return;
+    const notifyFailure =
+      place === undefined
+        ? undefined
+        : failureNotifier(id, definition, attributes);
+    try {
+      // channel を持たない一時的な会話は guild の変数だけを渡す。
+      const config = pickConfig(
+        definition,
+        place === undefined
+          ? await templateVars.forGuild()
+          : await templateVars.forPlace(place),
+      );
+      if (config === undefined) {
+        logger.error("定期実行の model または effort を決められなかった。", {
+          "todaimori.scheduler.id": schedulerId(definition.name),
+          "todaimori.conversation.id": id,
+          "todaimori.scheduler.trigger": trigger,
+        });
+        notifyFailure?.("process", "model または effort を決められなかった。");
+        await abandon(id);
+        return;
+      }
+      const result = await sender.send({
+        id,
+        config,
+        text,
+        context: {
+          "todaimori.scheduler.id": schedulerId(definition.name),
+          "todaimori.scheduler.trigger": trigger,
+        },
+      });
+      if (!result.ok) {
+        // 実行が始まらないので idle は来ない。
+        notifyFailure?.("send", result.reason);
+        await abandon(id);
+        return;
+      }
+    } catch (error) {
+      notifyFailure?.("process", errorReason(error));
+      throw error;
     }
   };
 
@@ -202,58 +297,19 @@ export function createSchedulerBridge(
       "todaimori.conversation.id": id,
       "todaimori.scheduler.trigger": trigger,
     };
-    let lookup: PlaceLookup;
-    try {
-      lookup = await lookupPlace(channelId);
-    } catch (error) {
-      // 存在しない channel は null ではなく reject になる。
-      logger.error("定期実行の送り先の channel を取得できなかった。", {
-        ...attributes,
-        err: error,
-      });
+    const place = await validatePlace(id, channelId, definition, trigger);
+    if (place === undefined) {
       return;
     }
-    if (lookup.kind === "missing") {
-      logger.error(
-        "定期実行の送り先の channel を取得できなかった。",
-        attributes,
-      );
-      return;
-    }
-    if (lookup.kind === "unsendable") {
-      logger.error("定期実行の送り先の channel に投稿できない。", attributes);
-      return;
-    }
-    if (lookup.guildId !== guildId) {
-      logger.error("定期実行の送り先が対象のギルドにない。", {
-        "todaimori.scheduler.id": schedulerId(definition.name),
-        "todaimori.conversation.id": id,
-        "todaimori.scheduler.trigger": trigger,
-        "todaimori.discord.guild.id": lookup.guildId,
-      });
-      return;
-    }
-    // 通知は送り先の channel に投稿できると分かった後の失敗に限る。
-    const notifyFailure = (stage: "send" | "process", cause: string): void => {
-      try {
-        options.notify?.(id, {
-          kind: "scheduler-failure",
-          name: definition.name,
-          stage,
-          cause,
-        });
-      } catch (error) {
-        logger.warn("失敗の通知に失敗した。", { ...attributes, err: error });
-      }
-    };
+    const notifyFailure = failureNotifier(id, definition, attributes);
     try {
       // trigger は見ない。定期実行側の model・effort と schedulers/general.md も使わない。
-      const resolved = resolveConversation(conversations(), lookup.place);
+      const resolved = resolveConversation(conversations(), place);
       const result = await sender.send({
         id,
         config: conversationConfig(
           resolved,
-          await templateVars.forPlace(lookup.place),
+          await templateVars.forPlace(place),
         ),
         text,
         context: {
@@ -331,8 +387,8 @@ export function createSchedulerBridge(
       "todaimori.message.text": scheduler.input,
     });
 
-    const { conversation } = definition;
-    if (conversation === undefined) {
+    const { channel } = definition;
+    if (definition.mode === "ephemeral") {
       // 同じ名前の実行が終わっていなくても飛ばさない。同じ名前の実行は並行して走りうるが、ID が実行ごとに一意なので、それぞれ別の会話になる。
       const id = schedulerConversationId(idPrefix, newRunId(), name);
       logger.info("定期実行の入力を送る。", {
@@ -356,7 +412,15 @@ export function createSchedulerBridge(
       return;
     }
 
-    const id = `${idPrefix}:${conversation}`;
+    // mode が conversation の定義は load が channel を保証する。
+    if (channel === undefined) {
+      logger.error("mode が conversation の定義に channel が無い。", {
+        "todaimori.scheduler.id": schedulerId(name),
+        "todaimori.scheduler.trigger": trigger,
+      });
+      return;
+    }
+    const id = `${idPrefix}:${channel}`;
     logger.info("定期実行の入力を既存の会話へ送る。", {
       "todaimori.scheduler.id": schedulerId(name),
       "todaimori.conversation.id": id,
@@ -364,7 +428,7 @@ export function createSchedulerBridge(
       "todaimori.message.text_length": scheduler.input.length,
     });
     background("定期実行の処理に失敗した。", () =>
-      runInjection(id, conversation, definition, scheduler.input, trigger),
+      runInjection(id, channel, definition, scheduler.input, trigger),
     );
   };
 
