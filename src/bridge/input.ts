@@ -32,6 +32,8 @@ export type InputBridgeOptions = {
   sender: Sender;
   // 失敗を channel へ通知する。省くと通知しない。
   notify?: Notify;
+  // system prompt のテンプレート変数を会話の場所から作る。投げない。
+  templateVars: (place: Place) => Promise<Record<string, string>>;
 };
 
 // 送れなかったときの通知の見出し。
@@ -102,13 +104,19 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
 
   const deliver = async (
     id: string,
-    config: ConversationConfig,
+    resolved: ResolvedConversation,
+    place: Place,
     rawText: string,
     attachments: IncomingAttachment[],
     messageId: string,
     decision: Pick<ResolvedConversation, "trigger" | "source">,
   ): Promise<void> => {
     try {
+      // 変数の取得もキューの中で行う。enqueue の前に待つと、後の発言が先に積まれて順序が入れ替わる。
+      const config = conversationConfig(
+        resolved,
+        await options.templateVars(place),
+      );
       // 添付の取得と縮小もキューの中で行う。重い発言を、後の発言が追い越さないようにする。
       const { files, dropped } = await prepareFiles(attachments, {
         fetch: fetchFn,
@@ -200,23 +208,35 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
       return;
     }
 
-    const config = conversationConfig(resolved);
     const decision = {
       trigger: resolved.trigger,
       source: resolved.source,
     };
     await enqueue(() =>
-      deliver(id, config, text, attachments, messageId, decision),
+      deliver(id, resolved, place, text, attachments, messageId, decision),
     );
   };
 
   // 実行を止め、会話を消して、いまの設定で作り直す。thread は親 channel の thread 用の設定で作る。
   const reset = async (place: Place): Promise<ResetOutcome> => {
     const id = conversationId(idPrefix, place);
-    const config = conversationConfig(
-      resolveConversation(conversations(), place),
-    );
+    const resolved = resolveConversation(conversations(), place);
     return enqueue(async (): Promise<ResetOutcome> => {
+      // 変数の取得もキューの中で行い、発言との順序を保つ。
+      // 取れなければ、停止も削除もせずに失敗として返す (会話は変わらない)。
+      let config: ConversationConfig;
+      try {
+        config = conversationConfig(
+          resolved,
+          await options.templateVars(place),
+        );
+      } catch (error) {
+        logger.error("テンプレート変数の取得に失敗した。", {
+          "todaimori.conversation.id": id,
+          err: error,
+        });
+        return { kind: "delete-failed" };
+      }
       // 実行を止めると server が conversation.idle を流し、入力中の表示と状態が片付く。
       // stop の結果は reset の成否に数えず、失敗しても DELETE へ進む。
       try {

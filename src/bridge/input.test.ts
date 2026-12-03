@@ -6,6 +6,7 @@ import type { Notice } from "../discord/notice.ts";
 import type { IncomingMessage } from "../discord/messages.ts";
 import { createApi } from "../server/api.ts";
 import type { Settings } from "../settings/load.ts";
+import type { Place } from "../settings/resolve.ts";
 import { collectingLogger } from "../testing/logs.ts";
 
 type Call = { method: string; path: string; body: unknown };
@@ -39,6 +40,9 @@ function setup(
   conv: Settings["conversations"] = conversations,
   requestTimeoutMs?: number,
   attachmentFetch?: typeof fetch,
+  templateVars: (
+    place: Place,
+  ) => Promise<Record<string, string>> = async () => ({}),
 ) {
   let current = conv;
   const calls: Call[] = [];
@@ -79,6 +83,7 @@ function setup(
     logger,
     requestTimeoutMs,
     fetch: attachmentFetch,
+    templateVars,
     sender,
     notify: (id, notice) => {
       notices.push({ id, notice });
@@ -969,6 +974,130 @@ test("添付の取得に時間が掛かる発言を、後の発言が追い越�
     calls.filter((c) => c.method === "POST").map((c) => (c.body as any).text),
     ["1", "2"],
   );
+});
+
+test("systemPrompt のテンプレート変数を置き換えて PUT する", async () => {
+  const conv: Settings["conversations"] = {
+    ...conversations,
+    general: {
+      ...conversations.general,
+      body: "ここは {{discord.channel.id}}。{{unknown}} はそのまま。",
+    },
+  };
+  const places: Place[] = [];
+  const { calls, bridge } = setup({}, conv, undefined, undefined, async (p) => {
+    places.push(p);
+    return { "discord.channel.id": "chan-1" };
+  });
+
+  await bridge.send(message());
+
+  assert.deepEqual(places, [{ kind: "channel", channelId: "chan-1" }]);
+  assert.deepEqual(calls[0]?.body, {
+    config: {
+      model: "m",
+      effort: "e",
+      systemPrompt: "ここは chan-1。{{unknown}} はそのまま。",
+    },
+  });
+});
+
+test("reset: systemPrompt のテンプレート変数を置き換えて PUT する", async () => {
+  const conv: Settings["conversations"] = {
+    ...conversations,
+    general: {
+      ...conversations.general,
+      body: "ここは {{discord.channel.id}}。",
+    },
+  };
+  const { calls, bridge } = setup({}, conv, undefined, undefined, async () => ({
+    "discord.channel.id": "chan-1",
+  }));
+
+  await bridge.reset({ kind: "channel", channelId: "chan-1" });
+
+  const put = calls.find((c) => c.method === "PUT");
+  assert.deepEqual(put?.body, {
+    config: { model: "m", effort: "e", systemPrompt: "ここは chan-1。" },
+  });
+});
+
+test("最初の変数の取得に時間が掛かっても、後の発言が追い越さない", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let count = 0;
+  const { calls, bridge } = setup(
+    {},
+    conversations,
+    undefined,
+    undefined,
+    async () => {
+      count += 1;
+      if (count === 1) {
+        await gate;
+      }
+      return {};
+    },
+  );
+
+  const first = bridge.send(message({ messageId: "a", text: "1" }));
+  const second = bridge.send(message({ messageId: "b", text: "2" }));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 0);
+  release();
+  await Promise.all([first, second]);
+
+  assert.deepEqual(
+    calls.filter((c) => c.method === "POST").map((c) => (c.body as any).text),
+    ["1", "2"],
+  );
+});
+
+test("変数の取得が reject したら、error を出して失敗を通知し、何も送らず、次の発言は送られる", async () => {
+  let count = 0;
+  const { calls, bridge, notices, logs } = setup(
+    {},
+    conversations,
+    undefined,
+    undefined,
+    async () => {
+      count += 1;
+      if (count === 1) {
+        throw new Error("lookup failed");
+      }
+      return {};
+    },
+  );
+
+  await bridge.send(message({ messageId: "a", text: "1" }));
+  await bridge.send(message({ messageId: "b", text: "2" }));
+
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0]?.notice.kind, "failure");
+  assert.ok(logs().some((l) => l.body === "発言の処理に失敗した。"));
+  assert.deepEqual(
+    calls.filter((c) => c.method === "POST").map((c) => (c.body as any).text),
+    ["2"],
+  );
+});
+
+test("reset: 変数の取得が reject したら、停止も削除もせず status 無しの delete-failed を返す", async () => {
+  const { calls, bridge } = setup(
+    {},
+    conversations,
+    undefined,
+    undefined,
+    async () => {
+      throw new Error("lookup failed");
+    },
+  );
+
+  const outcome = await bridge.reset({ kind: "channel", channelId: "chan-1" });
+
+  assert.deepEqual(outcome, { kind: "delete-failed" });
+  assert.equal(calls.length, 0);
 });
 
 test("stop: POST /conversations/{id}/stop を 1 回打ち、204 を返す", async () => {

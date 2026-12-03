@@ -4,6 +4,7 @@ import type { Api } from "../server/api.ts";
 import { DEFAULT_REQUEST_TIMEOUT_MS, readDetail } from "../server/http.ts";
 import type { ResolvedConversation } from "../settings/resolve.ts";
 import type { PreparedFile } from "./files.ts";
+import { replaceTemplateVariables } from "../settings/template.ts";
 
 export type ConversationConfig = {
   model: string;
@@ -12,15 +13,17 @@ export type ConversationConfig = {
 };
 
 // PUT の config を作る。trigger は server に送らない。systemPrompt が無ければキーごと省く。
+// systemPrompt のテンプレート変数は vars で置き換える。
 export function conversationConfig(
   resolved: Pick<ResolvedConversation, "model" | "effort" | "systemPrompt">,
+  vars: Record<string, string>,
 ): ConversationConfig {
   const config: ConversationConfig = {
     model: resolved.model,
     effort: resolved.effort,
   };
   if (resolved.systemPrompt !== undefined) {
-    config.systemPrompt = resolved.systemPrompt;
+    config.systemPrompt = replaceTemplateVariables(resolved.systemPrompt, vars);
   }
   return config;
 }
