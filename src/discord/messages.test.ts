@@ -4,7 +4,7 @@ import { createMessageEntry } from "./messages.ts";
 import type { IncomingMessage } from "./messages.ts";
 import { collectingLogger } from "../testing/logs.ts";
 
-const allowed = { guildId: "guild-1", userId: "user-1" };
+const allowed = { guildId: "guild-1", userIds: ["user-1"] };
 const BOT_ID = "bot-1";
 
 type FakeOptions = {
@@ -137,7 +137,7 @@ test("発言者が自分 (BOT_ID) なら handle に渡さず、debug を出す",
 test("許可するユーザが BOT_ID と同じ設定でも、自分の発言は handle に渡さない", async () => {
   const { handle, byLevel } = await run(
     { userId: BOT_ID, bot: true },
-    { guildId: "guild-1", userId: BOT_ID },
+    { guildId: "guild-1", userIds: [BOT_ID] },
   );
 
   assert.equal(handle.mock.callCount(), 0);

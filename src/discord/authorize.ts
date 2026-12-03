@@ -1,4 +1,4 @@
-export type Allowed = { guildId: string; userId: string };
+export type Allowed = { guildId: string; userIds: readonly string[] };
 export type Actor = { userId: string; guildId: string | null };
 export type Denial = "guild" | "user";
 
@@ -9,7 +9,7 @@ export function authorize(allowed: Allowed, actor: Actor): Denial | null {
   if (actor.guildId !== allowed.guildId) {
     return "guild";
   }
-  if (actor.userId !== allowed.userId) {
+  if (!allowed.userIds.includes(actor.userId)) {
     return "user";
   }
   return null;

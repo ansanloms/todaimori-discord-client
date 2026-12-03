@@ -171,10 +171,37 @@ test("DISCORD_USER_ID が数字だけでなければ変数名を含むエラー�
   );
 });
 
-test("DISCORD_USER_ID は文字列のまま userId に入る", () => {
+test("DISCORD_USER_ID は文字列のまま userIds に入る", () => {
   const config = loadConfig({ ...BASE_ENV });
 
-  assert.equal(config.userId, "987654321098765432");
+  assert.deepEqual(config.userIds, ["987654321098765432"]);
+});
+
+test("DISCORD_USER_ID はカンマ区切りで複数指定できる", () => {
+  const config = loadConfig({ ...BASE_ENV, DISCORD_USER_ID: "111,222" });
+
+  assert.deepEqual(config.userIds, ["111", "222"]);
+});
+
+test("DISCORD_USER_ID の各要素の前後の空白は除く", () => {
+  const config = loadConfig({ ...BASE_ENV, DISCORD_USER_ID: "111, 222" });
+
+  assert.deepEqual(config.userIds, ["111", "222"]);
+});
+
+test("DISCORD_USER_ID の重複は 1 つにまとめる", () => {
+  const config = loadConfig({ ...BASE_ENV, DISCORD_USER_ID: "111,111" });
+
+  assert.deepEqual(config.userIds, ["111"]);
+});
+
+test("DISCORD_USER_ID に空の要素や数字だけでない要素があれば変数名を含むエラーを投げる", () => {
+  for (const value of ["111,,222", "111,", "111,user"]) {
+    assert.throws(
+      () => loadConfig({ ...BASE_ENV, DISCORD_USER_ID: value }),
+      /DISCORD_USER_ID/,
+    );
+  }
 });
 
 test("LOG_LEVEL が未設定なら INFO になる", () => {

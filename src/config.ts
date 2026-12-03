@@ -8,7 +8,7 @@ export type Config = {
   configDir: string; // TODAIMORI_CONFIG_DIR
   idPrefix: string; // TODAIMORI_ID_PREFIX
   guildId: string; // DISCORD_GUILD_ID
-  userId: string; // DISCORD_USER_ID
+  userIds: readonly string[]; // DISCORD_USER_ID
   logLevel: LogLevel; // LOG_LEVEL
 };
 
@@ -74,15 +74,18 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     );
   }
 
-  const userId = env.DISCORD_USER_ID;
-  if (!userId) {
+  const rawUserIds = env.DISCORD_USER_ID;
+  if (!rawUserIds) {
     throw new Error("環境変数 DISCORD_USER_ID は必須である。");
   }
-  if (!DISCORD_ID_PATTERN.test(userId)) {
+  const parsedUserIds = rawUserIds.split(",").map((id) => id.trim());
+  if (parsedUserIds.some((id) => !DISCORD_ID_PATTERN.test(id))) {
     throw new Error(
-      "環境変数 DISCORD_USER_ID は数字だけの文字列である必要がある。",
+      "環境変数 DISCORD_USER_ID はカンマ区切りの、数字だけの文字列である必要がある。",
     );
   }
+  // 重複は最初に現れた順を残して除く。
+  const userIds = [...new Set(parsedUserIds)];
 
   // 値そのものはメッセージに含めない。
   // 大文字と小文字を区別せずに受け付け、内部では大文字に直す。
@@ -103,7 +106,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     configDir,
     idPrefix,
     guildId,
-    userId,
+    userIds,
     logLevel,
   };
 }
