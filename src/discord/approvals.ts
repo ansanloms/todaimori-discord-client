@@ -29,7 +29,6 @@ import {
 import type { InvalidOutcome } from "./pendingPost.ts";
 import type { Poster } from "./post.ts";
 import { channelIdOrSkip, routeConversation } from "./route.ts";
-import type { SchedulerChannelResolver } from "./route.ts";
 
 export type ApprovalsOptions = {
   idPrefix: string;
@@ -37,9 +36,6 @@ export type ApprovalsOptions = {
   table: PendingTable;
   answers: Pick<AnswerApi, "answerApproval">;
   logger: Logger;
-  // 定期実行の一時的な会話の投稿先を引く。
-  // 投稿先の無い定期実行の承認は、待たせずに自動で拒否する。
-  schedulerChannel?: SchedulerChannelResolver;
 };
 
 export type Approvals = {
@@ -56,8 +52,7 @@ export type Approvals = {
 const BLANK_REASON_NOTICE = "理由が空白だけなので送らない。";
 
 export function createApprovals(options: ApprovalsOptions): Approvals {
-  const { idPrefix, poster, table, answers, logger, schedulerChannel } =
-    options;
+  const { idPrefix, poster, table, answers, logger } = options;
 
   const rewriter = createRewriter<Exclude<ApprovalOutcome, InvalidOutcome>>({
     poster,
@@ -106,23 +101,14 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
   ) => {
     const conversationId = approval.conversation.id;
     // 再現の承認も server では待ちのままなので、投稿先が無ければ同じく拒否する。
-    if (
-      routeConversation(idPrefix, conversationId, schedulerChannel).kind ===
-      "scheduler"
-    ) {
+    if (routeConversation(idPrefix, conversationId).kind === "scheduler") {
       autoDeny(approval.id, conversationId);
       return;
     }
-    const channelId = channelIdOrSkip(
-      logger,
-      idPrefix,
-      conversationId,
-      {
-        dropped: "対象外の会話の承認を捨てた。",
-        invalid: "会話 ID から承認の投稿先を決められない。",
-      },
-      schedulerChannel,
-    );
+    const channelId = channelIdOrSkip(logger, idPrefix, conversationId, {
+      dropped: "対象外の会話の承認を捨てた。",
+      invalid: "会話 ID から承認の投稿先を決められない。",
+    });
     if (channelId === undefined) {
       return;
     }

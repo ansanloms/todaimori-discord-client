@@ -52,7 +52,7 @@ export type SchedulerBridge = {
 type Trigger = "manual" | "schedule";
 
 // 発火を受けて会話へ入力を送る。
-// mode が ephemeral なら一時的な会話 (`<接頭辞>:sched:<runId>:<名前>`) を実行ごとに作って送り、
+// mode が ephemeral なら一時的な会話 (`<接頭辞>:sched:<runId>:<channel>:<名前>`) を実行ごとに作って送り、
 // conversation なら channel の既存の会話へ入力を足す。
 export function createSchedulerBridge(
   options: SchedulerBridgeOptions,
@@ -391,7 +391,7 @@ export function createSchedulerBridge(
     if (definition.mode === "ephemeral") {
       // 同じ名前の実行が終わっていなくても飛ばさない。
       // 同じ名前の実行は並行して走りうるが、ID が実行ごとに一意なので、それぞれ別の会話になる。
-      const id = schedulerConversationId(idPrefix, newRunId(), name);
+      const id = schedulerConversationId(idPrefix, newRunId(), channel, name);
       logger.info("定期実行の入力を送る。", {
         "todaimori.scheduler.id": schedulerId(name),
         "todaimori.conversation.id": id,

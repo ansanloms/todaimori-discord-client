@@ -9,7 +9,6 @@ import { fetchSendable } from "./place.ts";
 import { createSerialQueue } from "./queue.ts";
 import { formatFailure } from "./notice.ts";
 import { channelIdOrSkip, routeConversation } from "./route.ts";
-import type { SchedulerChannelResolver } from "./route.ts";
 import { splitMessage } from "./split.ts";
 
 // 部品付きのメッセージの部品。
@@ -49,8 +48,6 @@ export type PosterOptions = {
   speaker?: (correlationId: string | undefined) => string | undefined;
   // drain() が送信待ちを待つ上限 (ミリ秒)。
   drainMs?: number;
-  // 定期実行の一時的な会話の投稿先を引く。省くと一時的な会話には投稿しない。
-  schedulerChannel?: SchedulerChannelResolver;
 };
 
 export type Poster = {
@@ -267,7 +264,6 @@ export function createPoster(options: PosterOptions): Poster {
         dropped: "対象外の会話の応答を捨てた。",
         invalid: "会話 ID から投稿先を決められない。",
       },
-      options.schedulerChannel,
     );
     if (channelId === undefined) {
       return;
@@ -310,11 +306,7 @@ export function createPoster(options: PosterOptions): Poster {
       logger.error("server が応答の生成の失敗を伝えた。", failureAttributes);
       return;
     }
-    const route = routeConversation(
-      options.idPrefix,
-      conversationId,
-      options.schedulerChannel,
-    );
+    const route = routeConversation(options.idPrefix, conversationId);
     if (route.kind === "foreign") {
       logger.debug("対象外の会話の失敗を捨てた。", {
         "todaimori.conversation.id": conversationId,

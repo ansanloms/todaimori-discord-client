@@ -268,8 +268,8 @@ test("一時的な会話は PUT、POST の順で送り、DELETE しない", asyn
   await wait();
 
   assert.deepEqual(summary(calls), [
-    `PUT /conversations/d:sched:${RUN1}:morning`,
-    `POST /conversations/d:sched:${RUN1}:morning/inputs`,
+    `PUT /conversations/d:sched:${RUN1}::morning`,
+    `POST /conversations/d:sched:${RUN1}::morning/inputs`,
   ]);
   assert.deepEqual(calls[0]?.body, {
     config: {
@@ -319,7 +319,9 @@ test("model と effort を決められなければ、PUT も POST もせず、�
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(summary(calls), [`DELETE /conversations/d:sched:${RUN1}:a`]);
+  assert.deepEqual(summary(calls), [
+    `DELETE /conversations/d:sched:${RUN1}::a`,
+  ]);
   assert.ok(logs().some((log) => log.severityText === "ERROR"));
 });
 
@@ -341,10 +343,10 @@ test("実行中に同じ名前の発火が来ても飛ばさず、別の ID で�
   await wait();
 
   assert.deepEqual(summary(calls), [
-    `PUT /conversations/d:sched:${RUN1}:a`,
-    `POST /conversations/d:sched:${RUN1}:a/inputs`,
-    `PUT /conversations/d:sched:${RUN2}:a`,
-    `POST /conversations/d:sched:${RUN2}:a/inputs`,
+    `PUT /conversations/d:sched:${RUN1}::a`,
+    `POST /conversations/d:sched:${RUN1}::a/inputs`,
+    `PUT /conversations/d:sched:${RUN2}::a`,
+    `POST /conversations/d:sched:${RUN2}::a/inputs`,
   ]);
   assert.equal(
     logs().some((log) => log.severityText === "WARN"),
@@ -359,13 +361,13 @@ test("conversation.idle でその ID を DELETE し、ほかの実行の会話�
   await wait();
   bridge.onEvent(triggered("d:a"));
   await wait();
-  bridge.onEvent(idle(`d:sched:${RUN1}:a`));
+  bridge.onEvent(idle(`d:sched:${RUN1}::a`));
   await wait();
 
   assert.equal(calls.length, 5);
   assert.equal(
     summary(calls).at(-1),
-    `DELETE /conversations/d:sched:${RUN1}:a`,
+    `DELETE /conversations/d:sched:${RUN1}::a`,
   );
 });
 
@@ -377,14 +379,14 @@ test("idle が POST の完了より先に届いても、DELETE は POST の後�
 
   bridge.onEvent(triggered("d:a"));
   await arrived("POST");
-  bridge.onEvent(idle(`d:sched:${RUN1}:a`));
+  bridge.onEvent(idle(`d:sched:${RUN1}::a`));
   release("POST");
   await settled();
 
   assert.deepEqual(summary(calls), [
-    `PUT /conversations/d:sched:${RUN1}:a`,
-    `POST /conversations/d:sched:${RUN1}:a/inputs`,
-    `DELETE /conversations/d:sched:${RUN1}:a`,
+    `PUT /conversations/d:sched:${RUN1}::a`,
+    `POST /conversations/d:sched:${RUN1}::a/inputs`,
+    `DELETE /conversations/d:sched:${RUN1}::a`,
   ]);
 });
 
@@ -396,7 +398,7 @@ test("idle の DELETE が失敗しても error を出すだけで、次の発火
 
   bridge.onEvent(triggered("d:a"));
   await wait();
-  bridge.onEvent(idle(`d:sched:${RUN1}:a`));
+  bridge.onEvent(idle(`d:sched:${RUN1}::a`));
   await wait();
   assert.ok(logs().some((log) => log.severityText === "ERROR"));
 
@@ -425,9 +427,9 @@ test("POST が失敗したら会話を DELETE する", async () => {
   await wait();
 
   assert.deepEqual(summary(calls), [
-    `PUT /conversations/d:sched:${RUN1}:a`,
-    `POST /conversations/d:sched:${RUN1}:a/inputs`,
-    `DELETE /conversations/d:sched:${RUN1}:a`,
+    `PUT /conversations/d:sched:${RUN1}::a`,
+    `POST /conversations/d:sched:${RUN1}::a/inputs`,
+    `DELETE /conversations/d:sched:${RUN1}::a`,
   ]);
 });
 
@@ -441,8 +443,8 @@ test("PUT が失敗しても会話を DELETE する", async () => {
   await wait();
 
   assert.deepEqual(summary(calls), [
-    `PUT /conversations/d:sched:${RUN1}:a`,
-    `DELETE /conversations/d:sched:${RUN1}:a`,
+    `PUT /conversations/d:sched:${RUN1}::a`,
+    `DELETE /conversations/d:sched:${RUN1}::a`,
   ]);
 });
 
@@ -864,8 +866,8 @@ test("channel を持つ一時的な会話は検査を通れば forPlace の変�
   await wait();
 
   assert.deepEqual(summary(calls), [
-    `PUT /conversations/d:sched:${RUN1}:a`,
-    `POST /conversations/d:sched:${RUN1}:a/inputs`,
+    `PUT /conversations/d:sched:${RUN1}:chan-1:a`,
+    `POST /conversations/d:sched:${RUN1}:chan-1:a/inputs`,
   ]);
   assert.deepEqual(places, [{ kind: "channel", channelId: "chan-1" }]);
   assert.deepEqual(guildCalls, []);
@@ -954,8 +956,8 @@ test("検査で捨てた発火は DELETE せず、次の発火は始まる", asy
   await wait();
 
   assert.deepEqual(summary(calls), [
-    `PUT /conversations/d:sched:${RUN2}:a`,
-    `POST /conversations/d:sched:${RUN2}:a/inputs`,
+    `PUT /conversations/d:sched:${RUN2}:chan-1:a`,
+    `POST /conversations/d:sched:${RUN2}:chan-1:a/inputs`,
   ]);
 });
 
@@ -969,7 +971,7 @@ test("channel を持つ一時的な会話で POST が失敗したら、原因を
   await wait();
 
   assert.equal(notices.length, 1);
-  assert.equal(notices[0]?.id, `d:sched:${RUN1}:a`);
+  assert.equal(notices[0]?.id, `d:sched:${RUN1}:chan-1:a`);
   assert.equal(notices[0]?.notice.kind, "scheduler-failure");
   assert.equal(
     notices[0]?.notice.kind === "scheduler-failure" && notices[0].notice.stage,

@@ -40,7 +40,6 @@ import {
 } from "./questionView.ts";
 import type { QuestionOutcome } from "./questionView.ts";
 import { channelIdOrSkip, routeConversation } from "./route.ts";
-import type { SchedulerChannelResolver } from "./route.ts";
 
 export type QuestionsOptions = {
   idPrefix: string;
@@ -48,9 +47,6 @@ export type QuestionsOptions = {
   table: PendingTable;
   answers: Pick<AnswerApi, "answerQuestion">;
   logger: Logger;
-  // 定期実行の一時的な会話の投稿先を引く。
-  // 投稿先の無い定期実行の質問は、待たせずに自動で断る。
-  schedulerChannel?: SchedulerChannelResolver;
 };
 
 export type Questions = {
@@ -67,8 +63,7 @@ export type Questions = {
 type QuestionEntry = Extract<PendingEntry, { kind: "question" }>;
 
 export function createQuestions(options: QuestionsOptions): Questions {
-  const { idPrefix, poster, table, answers, logger, schedulerChannel } =
-    options;
+  const { idPrefix, poster, table, answers, logger } = options;
 
   const rewriter = createRewriter<Exclude<QuestionOutcome, InvalidOutcome>>({
     poster,
@@ -114,23 +109,14 @@ export function createQuestions(options: QuestionsOptions): Questions {
   const onRequested = (question: Question, duplicate: boolean) => {
     const conversationId = question.conversation.id;
     // 再現の質問も server では待ちのままなので、投稿先が無ければ同じく断る。
-    if (
-      routeConversation(idPrefix, conversationId, schedulerChannel).kind ===
-      "scheduler"
-    ) {
+    if (routeConversation(idPrefix, conversationId).kind === "scheduler") {
       autoDecline(question.id, conversationId);
       return;
     }
-    const channelId = channelIdOrSkip(
-      logger,
-      idPrefix,
-      conversationId,
-      {
-        dropped: "対象外の会話の質問を捨てた。",
-        invalid: "会話 ID から質問の投稿先を決められない。",
-      },
-      schedulerChannel,
-    );
+    const channelId = channelIdOrSkip(logger, idPrefix, conversationId, {
+      dropped: "対象外の会話の質問を捨てた。",
+      invalid: "会話 ID から質問の投稿先を決められない。",
+    });
     if (channelId === undefined) {
       return;
     }

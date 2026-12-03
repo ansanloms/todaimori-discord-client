@@ -60,7 +60,6 @@ type Setup = {
   randomKey?: () => string;
   post?: (message: ComponentMessage) => Promise<string>;
   guildId?: string;
-  schedulerChannel?: (name: string) => string | undefined;
   edit?: (messageId: string, message: ComponentMessage) => Promise<void>;
   answer?: (
     id: string,
@@ -115,7 +114,6 @@ function setup(options: Setup = {}) {
       },
     },
     logger,
-    schedulerChannel: options.schedulerChannel,
   });
   return { questions, table, posts, edits, answered, logs };
 }
@@ -245,7 +243,9 @@ test("question.requested: 重複・対象外・定期実行は投稿しない", 
   s.questions.onEvent(requested(question()), { duplicate: true });
   s.questions.onEvent(requested(conv("other:100")), { duplicate: false });
   s.questions.onEvent(
-    requested(conv("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily")),
+    requested(
+      conv("discord:sched:123e4567-e89b-12d3-a456-426614174000::daily"),
+    ),
     {
       duplicate: false,
     },
@@ -979,7 +979,9 @@ test("question.requested: 投稿先の無い定期実行の質問は待たせず
   const conv = (id: string) =>
     question({ conversation: { id, config: {} as never } });
   s.questions.onEvent(
-    requested(conv("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily")),
+    requested(
+      conv("discord:sched:123e4567-e89b-12d3-a456-426614174000::daily"),
+    ),
     {
       duplicate: false,
     },
@@ -1003,7 +1005,7 @@ test("question.requested: 再現の質問でも投稿先の無い定期実行な
     requested(
       question({
         conversation: {
-          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000::daily",
           config: {} as never,
         },
       }),
@@ -1024,7 +1026,7 @@ test("question.requested: 自動で断るの送信に失敗しても投げずに
     requested(
       question({
         conversation: {
-          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000::daily",
           config: {} as never,
         },
       }),
@@ -1035,15 +1037,13 @@ test("question.requested: 自動で断るの送信に失敗しても投げずに
   assert.ok(s.logs().some((l) => l.severityText === "ERROR"));
 });
 
-test("question.requested: schedulerChannel が channel を返す定期実行の質問はその channel へ投稿する", async () => {
-  const s = setup({
-    schedulerChannel: (name) => (name === "daily" ? "555" : undefined),
-  });
+test("question.requested: ID に channel を持つ定期実行の質問はその channel へ投稿する", async () => {
+  const s = setup();
   s.questions.onEvent(
     requested(
       question({
         conversation: {
-          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000:555:daily",
           config: {} as never,
         },
       }),

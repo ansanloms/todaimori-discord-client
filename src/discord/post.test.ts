@@ -56,7 +56,6 @@ function setup(
   resolve?: (channelId: string) => Promise<ChannelLookup>,
   sendImpl?: (content: string) => Promise<void>,
   speaker?: (correlationId: string | undefined) => string | undefined,
-  schedulerChannel?: (name: string) => string | undefined,
 ) {
   const sent: { channelId: string; content: string; mentionUser?: string }[] =
     [];
@@ -67,7 +66,6 @@ function setup(
     guildId: "g1",
     logger,
     speaker,
-    schedulerChannel,
     resolveChannel:
       resolve ??
       (async (channelId) => {
@@ -371,7 +369,7 @@ test("createPoster: conversation.id が数値の failure は送らず、detail �
 test("createPoster: scheduler の failure は送らず detail をログに残す", async () => {
   const { poster, resolved, logs } = setup();
   poster.onEvent(
-    failure("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily", "why"),
+    failure("discord:sched:123e4567-e89b-12d3-a456-426614174000::daily", "why"),
   );
   await poster.drain();
   assert.deepEqual(resolved, []);
@@ -389,7 +387,7 @@ test("createPoster: foreign と scheduler の応答では resolveChannel を呼�
   poster.onEvent(messageCreated("slack:100", "hi"));
   poster.onEvent(
     messageCreated(
-      "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000::daily",
       "hi",
     ),
   );
@@ -779,19 +777,18 @@ test("createPoster: 空白だけの message.created は mention を消費せず�
   );
 });
 
-test("createPoster: schedulerChannel が channel を返す定期実行の応答はその channel へ送る", async () => {
-  const { poster, sent } = setup(undefined, undefined, undefined, (name) =>
-    name === "daily" ? "555" : undefined,
-  );
+// #110: once の定義は md が消えた後でも、ID に入った channel だけで投稿先が決まる。
+test("createPoster: ID に channel を持つ定期実行の応答はその channel へ送る", async () => {
+  const { poster, sent } = setup();
   poster.onEvent(
     messageCreated(
-      "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000:555:daily",
       "hi",
     ),
   );
   poster.onEvent(
     messageCreated(
-      "discord:sched:123e4567-e89b-12d3-a456-426614174000:other",
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000::other",
       "hi",
     ),
   );
@@ -802,10 +799,13 @@ test("createPoster: schedulerChannel が channel を返す定期実行の応答�
   );
 });
 
-test("createPoster: schedulerChannel が channel を返す定期実行の失敗はその channel へ送る", async () => {
-  const { poster, sent } = setup(undefined, undefined, undefined, () => "555");
+test("createPoster: ID に channel を持つ定期実行の失敗はその channel へ送る", async () => {
+  const { poster, sent } = setup();
   poster.onEvent(
-    failure("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily", "why"),
+    failure(
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000:555:daily",
+      "why",
+    ),
   );
   await poster.drain();
   assert.equal(sent[0]?.channelId, "555");

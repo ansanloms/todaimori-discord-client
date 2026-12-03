@@ -46,7 +46,6 @@ type Setup = {
   randomKey?: () => string;
   post?: (message: ComponentMessage) => Promise<string>;
   guildId?: string;
-  schedulerChannel?: (name: string) => string | undefined;
   edit?: (messageId: string, message: ComponentMessage) => Promise<void>;
   answer?: (
     id: string,
@@ -101,7 +100,6 @@ function setup(options: Setup = {}) {
       },
     },
     logger,
-    schedulerChannel: options.schedulerChannel,
   });
   return { approvals, table, posts, edits, answered, logs, poster };
 }
@@ -193,7 +191,9 @@ test("approval.requested: 重複・対象外・定期実行は投稿しない", 
   s.approvals.onEvent(requested(approval()), { duplicate: true });
   s.approvals.onEvent(requested(conv("other:100")), { duplicate: false });
   s.approvals.onEvent(
-    requested(conv("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily")),
+    requested(
+      conv("discord:sched:123e4567-e89b-12d3-a456-426614174000::daily"),
+    ),
     {
       duplicate: false,
     },
@@ -803,7 +803,9 @@ test("approval.requested: 投稿先の無い定期実行の承認は待たせず
   const conv = (id: string) =>
     approval({ conversation: { id, config: {} as never } });
   s.approvals.onEvent(
-    requested(conv("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily")),
+    requested(
+      conv("discord:sched:123e4567-e89b-12d3-a456-426614174000::daily"),
+    ),
     {
       duplicate: false,
     },
@@ -827,7 +829,7 @@ test("approval.requested: 再現の承認でも投稿先の無い定期実行な
     requested(
       approval({
         conversation: {
-          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000::daily",
           config: {} as never,
         },
       }),
@@ -848,7 +850,7 @@ test("approval.requested: 自動で拒否するの送信に失敗しても投げ
     requested(
       approval({
         conversation: {
-          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000::daily",
           config: {} as never,
         },
       }),
@@ -859,15 +861,13 @@ test("approval.requested: 自動で拒否するの送信に失敗しても投げ
   assert.ok(s.logs().some((l) => l.severityText === "ERROR"));
 });
 
-test("approval.requested: schedulerChannel が channel を返す定期実行の承認はその channel へ投稿する", async () => {
-  const s = setup({
-    schedulerChannel: (name) => (name === "daily" ? "555" : undefined),
-  });
+test("approval.requested: ID に channel を持つ定期実行の承認はその channel へ投稿する", async () => {
+  const s = setup();
   s.approvals.onEvent(
     requested(
       approval({
         conversation: {
-          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000:555:daily",
           config: {} as never,
         },
       }),

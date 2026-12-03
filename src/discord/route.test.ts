@@ -25,22 +25,6 @@ test("routeConversation: 前方一致するだけの別の接頭辞は foreign",
   });
 });
 
-test("routeConversation: 新しい形式の sched: は名前つきの scheduler", () => {
-  assert.deepEqual(
-    routeConversation(
-      "discord",
-      "discord:sched:123e4567-e89b-12d3-a456-426614174000:a:b",
-    ),
-    { kind: "scheduler", name: "a:b" },
-  );
-});
-
-test("routeConversation: 旧 ID の sched: は名前なしの scheduler", () => {
-  assert.deepEqual(routeConversation("discord", "discord:sched:daily"), {
-    kind: "scheduler",
-  });
-});
-
 test("routeConversation: 数字でない残りは invalid", () => {
   assert.deepEqual(routeConversation("discord", "discord:abc"), {
     kind: "invalid",
@@ -109,78 +93,61 @@ test("channelIdOrSkip: foreign・scheduler は debug に route 付きで出し�
   );
 });
 
-test("routeConversation: 新しい ID の名前を resolver に渡し、channel を返せば channel", () => {
+test("routeConversation: sched: の ID に入った channel へ投稿する", () => {
   assert.deepEqual(
     routeConversation(
       "discord",
-      "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
-      (name) => (name === "daily" ? "555" : undefined),
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000:555:daily",
+    ),
+    { kind: "channel", channelId: "555" },
+  );
+  assert.deepEqual(
+    routeConversation(
+      "discord",
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000:555:a:b:c",
     ),
     { kind: "channel", channelId: "555" },
   );
 });
 
-test("routeConversation: resolver が undefined を返す sched: は名前つきの scheduler", () => {
+test("routeConversation: channel が空の sched: は scheduler", () => {
+  assert.deepEqual(
+    routeConversation(
+      "discord",
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000::daily",
+    ),
+    { kind: "scheduler" },
+  );
+});
+
+test("routeConversation: 旧 ID と channel が数字でない sched: は scheduler", () => {
+  assert.deepEqual(routeConversation("discord", "discord:sched:daily"), {
+    kind: "scheduler",
+  });
   assert.deepEqual(
     routeConversation(
       "discord",
       "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
-      () => undefined,
     ),
-    { kind: "scheduler", name: "daily" },
-  );
-});
-
-test("routeConversation: runId より後ろすべてを名前として resolver に渡す", () => {
-  const names: string[] = [];
-  routeConversation(
-    "discord",
-    "discord:sched:123e4567-e89b-12d3-a456-426614174000:a:b:c",
-    (name) => {
-      names.push(name);
-      return undefined;
-    },
-  );
-  assert.deepEqual(names, ["a:b:c"]);
-});
-
-test("routeConversation: 旧 ID は resolver を呼ばず scheduler になる", () => {
-  let called = false;
-  const resolver = () => {
-    called = true;
-    return "1";
-  };
-  assert.deepEqual(
-    routeConversation("discord", "discord:sched:daily", resolver),
     { kind: "scheduler" },
   );
-  assert.equal(called, false);
-});
-
-test("routeConversation: resolver は sched: 以外では呼ばれない", () => {
-  let called = false;
-  const resolver = () => {
-    called = true;
-    return "1";
-  };
-  routeConversation("discord", "discord:123", resolver);
-  routeConversation(
-    "discord",
-    "slack:sched:123e4567-e89b-12d3-a456-426614174000:a",
-    resolver,
+  assert.deepEqual(
+    routeConversation(
+      "discord",
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000:abc:daily",
+    ),
+    { kind: "scheduler" },
   );
-  assert.equal(called, false);
 });
 
-test("channelIdOrSkip: resolver が ID を返す sched: はその ID を返す", () => {
+test("channelIdOrSkip: ID に channel を持つ sched: はその channel を返す", () => {
   const { logger, lines } = collectingLogger("DEBUG");
   assert.equal(
     channelIdOrSkip(
       logger,
       "discord",
-      "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000:555:daily",
       { dropped: "捨てた", invalid: "決められない" },
-      () => "555",
     ),
     "555",
   );

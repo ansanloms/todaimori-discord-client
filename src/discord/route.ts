@@ -5,21 +5,16 @@ import { parseSchedulerConversationId } from "../settings/schedulerId.ts";
 export type Route =
   | { kind: "channel"; channelId: string }
   | { kind: "foreign" }
-  // name は新しい形式の ID から分解できたときだけ入る。移行前の固定 ID には入らない。
-  | { kind: "scheduler"; name?: string }
+  | { kind: "scheduler" }
   | { kind: "invalid" };
-
-// 定期実行の名前から、一時的な会話の投稿先の channel ID を引く。無ければ undefined。
-export type SchedulerChannelResolver = (name: string) => string | undefined;
 
 // 会話 ID `<prefix>:<channelId>` から投稿先を決める。
 // 数字でない ID を API へ送ると 4xx になり、無効な要求に数えられるので、ここで弾く。
-// `<prefix>:sched:<runId>:<名前>` は schedulerChannel が名前から channel を返せばその channel へ、返さなければ scheduler にする。
-// 名前は runId の後ろすべてで、":" を含みうる。分解できない ID (旧形式) は resolver を呼ばず scheduler にする。
+// `<prefix>:sched:<runId>:<channel>:<名前>` は ID に入った channel へ投稿する。
+// channel が空の ID と、分解できない ID (旧形式) は scheduler にする。
 export function routeConversation(
   idPrefix: string,
   conversationId: string,
-  schedulerChannel?: SchedulerChannelResolver,
 ): Route {
   const head = `${idPrefix}:`;
   if (!conversationId.startsWith(head)) {
@@ -28,14 +23,10 @@ export function routeConversation(
   const rest = conversationId.slice(head.length);
   if (rest.startsWith("sched:")) {
     const parsed = parseSchedulerConversationId(idPrefix, conversationId);
-    if (parsed === undefined) {
+    if (parsed?.channel === undefined) {
       return { kind: "scheduler" };
     }
-    const channelId = schedulerChannel?.(parsed.name);
-    if (channelId !== undefined) {
-      return { kind: "channel", channelId };
-    }
-    return { kind: "scheduler", name: parsed.name };
+    return { kind: "channel", channelId: parsed.channel };
   }
   if (DISCORD_ID_PATTERN.test(rest)) {
     return { kind: "channel", channelId: rest };
@@ -50,9 +41,8 @@ export function channelIdOrSkip(
   idPrefix: string,
   conversationId: string,
   messages: { dropped: string; invalid: string },
-  schedulerChannel?: SchedulerChannelResolver,
 ): string | undefined {
-  const route = routeConversation(idPrefix, conversationId, schedulerChannel);
+  const route = routeConversation(idPrefix, conversationId);
   if (route.kind === "foreign" || route.kind === "scheduler") {
     logger.debug(messages.dropped, {
       "todaimori.conversation.id": conversationId,

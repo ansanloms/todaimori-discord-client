@@ -16,28 +16,55 @@ test("newRunId は RUN_ID_LENGTH 文字で、実行ごとに異なる", () => {
   assert.notEqual(a, newRunId());
 });
 
-test("組み立てた ID を分解すると runId と名前が戻る", () => {
-  const id = schedulerConversationId("discord", RUN_ID, "daily");
-  assert.equal(id, `discord:sched:${RUN_ID}:daily`);
+test("channel なしで組み立てた ID を分解すると runId と名前が戻り、channel は undefined", () => {
+  const id = schedulerConversationId("discord", RUN_ID, undefined, "daily");
+  assert.equal(id, `discord:sched:${RUN_ID}::daily`);
   assert.deepEqual(parseSchedulerConversationId("discord", id), {
     runId: RUN_ID,
+    channel: undefined,
+    name: "daily",
+  });
+});
+
+test("channel ありで組み立てた ID を分解すると channel も戻る", () => {
+  const id = schedulerConversationId("discord", RUN_ID, "555", "daily");
+  assert.equal(id, `discord:sched:${RUN_ID}:555:daily`);
+  assert.deepEqual(parseSchedulerConversationId("discord", id), {
+    runId: RUN_ID,
+    channel: "555",
     name: "daily",
   });
 });
 
 test("名前が : を含んでも分解できる", () => {
-  const id = schedulerConversationId("discord", RUN_ID, "a:b:c");
-  assert.deepEqual(parseSchedulerConversationId("discord", id), {
-    runId: RUN_ID,
-    name: "a:b:c",
-  });
+  for (const channel of [undefined, "555"]) {
+    const id = schedulerConversationId("discord", RUN_ID, channel, "a:b:c");
+    assert.deepEqual(parseSchedulerConversationId("discord", id), {
+      runId: RUN_ID,
+      channel,
+      name: "a:b:c",
+    });
+  }
 });
 
 test("newRunId で作った ID も分解できる", () => {
   const runId = newRunId();
   assert.deepEqual(
-    parseSchedulerConversationId("d", schedulerConversationId("d", runId, "x")),
-    { runId, name: "x" },
+    parseSchedulerConversationId(
+      "d",
+      schedulerConversationId("d", runId, "7", "x"),
+    ),
+    { runId, channel: "7", name: "x" },
+  );
+});
+
+test("channel が数字だけでなければ undefined を返す", () => {
+  assert.equal(
+    parseSchedulerConversationId(
+      "discord",
+      `discord:sched:${RUN_ID}:abc:daily`,
+    ),
+    undefined,
   );
 });
 
@@ -47,14 +74,19 @@ test("旧 ID は undefined を返す", () => {
     undefined,
   );
   assert.equal(
-    parseSchedulerConversationId("discord", "discord:sched:a:b"),
+    parseSchedulerConversationId("discord", `discord:sched:${RUN_ID}:daily`),
     undefined,
+  );
+  // 名前の先頭の区切りが数字だけだと channel と読まれる。これは許容している。
+  assert.deepEqual(
+    parseSchedulerConversationId("discord", `discord:sched:${RUN_ID}:1:a`),
+    { runId: RUN_ID, channel: "1", name: "a" },
   );
 });
 
 test("ほかの接頭辞と sched でない ID は undefined を返す", () => {
   assert.equal(
-    parseSchedulerConversationId("discord", `x:sched:${RUN_ID}:daily`),
+    parseSchedulerConversationId("discord", `x:sched:${RUN_ID}::daily`),
     undefined,
   );
   assert.equal(
@@ -66,22 +98,22 @@ test("ほかの接頭辞と sched でない ID は undefined を返す", () => {
 test("runId の形が不正なら undefined を返す", () => {
   const upper = RUN_ID.toUpperCase();
   assert.equal(
-    parseSchedulerConversationId("discord", `discord:sched:${upper}:daily`),
+    parseSchedulerConversationId("discord", `discord:sched:${upper}::daily`),
     undefined,
   );
   assert.equal(
-    parseSchedulerConversationId("discord", "discord:sched:abc:daily"),
+    parseSchedulerConversationId("discord", "discord:sched:abc::daily"),
     undefined,
   );
 });
 
 test("名前が不正なら undefined を返す", () => {
   assert.equal(
-    parseSchedulerConversationId("discord", `discord:sched:${RUN_ID}:`),
+    parseSchedulerConversationId("discord", `discord:sched:${RUN_ID}::`),
     undefined,
   );
   assert.equal(
-    parseSchedulerConversationId("discord", `discord:sched:${RUN_ID}:-a`),
+    parseSchedulerConversationId("discord", `discord:sched:${RUN_ID}::-a`),
     undefined,
   );
 });

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { DISCORD_ID_PATTERN } from "./discordId.ts";
 
 const SCHEDULER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_:-]*$/;
 
@@ -19,34 +20,48 @@ export function newRunId(): string {
   return randomUUID();
 }
 
-// 一時的な会話の ID `<接頭辞>:sched:<runId>:<名前>`。
+// 一時的な会話の ID `<接頭辞>:sched:<runId>:<channel>:<名前>`。
+// channel は投稿先の channel ID で、無ければ空にする。名前は ":" を含みうるので最後に置く。
 export function schedulerConversationId(
   idPrefix: string,
   runId: string,
+  channel: string | undefined,
   name: string,
 ): string {
-  return `${idPrefix}:sched:${runId}:${name}`;
+  return `${idPrefix}:sched:${runId}:${channel ?? ""}:${name}`;
 }
 
 // schedulerConversationId の逆。新しい形式に分解できるときだけ値を返す。
-// 移行前の固定 ID `<接頭辞>:sched:<名前>` と、ほかの形は undefined を返す。
+// channel が空なら undefined を入れる。旧形式 (channel を持たない ID) とほかの形は、分解できなければ undefined を返す。
 export function parseSchedulerConversationId(
   idPrefix: string,
   id: string,
-): { runId: string; name: string } | undefined {
+): { runId: string; channel: string | undefined; name: string } | undefined {
   const head = `${idPrefix}:sched:`;
   if (!id.startsWith(head)) {
     return undefined;
   }
   const rest = id.slice(head.length);
-  const separator = rest.indexOf(":");
-  if (separator === -1) {
+  const first = rest.indexOf(":");
+  if (first === -1) {
     return undefined;
   }
-  const runId = rest.slice(0, separator);
-  const name = rest.slice(separator + 1);
+  const runId = rest.slice(0, first);
+  const afterRunId = rest.slice(first + 1);
+  const second = afterRunId.indexOf(":");
+  if (second === -1) {
+    return undefined;
+  }
+  const channelPart = afterRunId.slice(0, second);
+  const name = afterRunId.slice(second + 1);
   if (!RUN_ID_PATTERN.test(runId) || !isSchedulerName(name)) {
     return undefined;
   }
-  return { runId, name };
+  if (channelPart === "") {
+    return { runId, channel: undefined, name };
+  }
+  if (!DISCORD_ID_PATTERN.test(channelPart)) {
+    return undefined;
+  }
+  return { runId, channel: channelPart, name };
 }
