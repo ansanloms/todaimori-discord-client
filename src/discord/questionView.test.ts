@@ -41,7 +41,8 @@ const json = (row: { toJSON(): unknown }) => row.toJSON() as any;
 test("questionContent: 見出し・期限・各問いの順に並び、未回答を示す", () => {
   const q = question([item(), item({ header: "二つ目" })]);
   const lines = questionContent(q, emptyDraft(q)).split("\n");
-  const seconds = Date.parse("2030-01-01T00:10:00Z") / 1000;
+  const seconds =
+    Temporal.Instant.from("2030-01-01T00:10:00Z").epochMilliseconds / 1000;
   assert.equal(lines[0], "質問がある");
   assert.equal(lines[1], `期限: <t:${seconds}:R> (<t:${seconds}:f>)`);
   assert.ok(lines.includes("Q1. 方針"));

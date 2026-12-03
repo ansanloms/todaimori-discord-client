@@ -58,7 +58,8 @@ test("inline: ` と改行を置き換えてインラインコードにする", (
 });
 
 test("deadlineLine: 読める期限は相対と絶対の時刻を出し、読めなければ undefined", () => {
-  const seconds = Date.parse("2030-01-01T00:10:00Z") / 1000;
+  const seconds =
+    Temporal.Instant.from("2030-01-01T00:10:00Z").epochMilliseconds / 1000;
   assert.equal(
     deadlineLine("2030-01-01T00:10:00Z"),
     `期限: <t:${seconds}:R> (<t:${seconds}:f>)`,

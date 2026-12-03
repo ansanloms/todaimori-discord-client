@@ -54,7 +54,7 @@ export type Questions = {
   // select・ボタン・modal の submit を扱う。応答の失敗は呼び出し側 (入口) が受ける。
   handle(interaction: Interaction): Promise<void>;
   // 期限 + 猶予を過ぎても終了のイベントが届かない投稿を「期限を過ぎた。結果は受け取れなかった。」に書き換える。
-  expire(now: number): void;
+  expire(now: Temporal.Instant): void;
   // 待ちの投稿をすべて「client を止めた」旨に書き換える。poster を閉じる前に呼ぶ。
   stop(): void;
 };

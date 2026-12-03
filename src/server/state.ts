@@ -1,4 +1,5 @@
 import type { ServerEvent } from "@ansanloms/todaimori-server";
+import { parseInstant } from "../time.ts";
 
 export type Approval = Extract<
   ServerEvent,
@@ -10,8 +11,8 @@ export type Question = Extract<
 >["question"];
 
 export type EventStateOptions = {
-  // 現在時刻 (ミリ秒)。既定は Date.now。テストで差し替える。
-  now?: () => number;
+  // 現在時刻。既定は Temporal.Now.instant。テストで差し替える。
+  now?: () => Temporal.Instant;
 };
 
 export type ApplyResult = { duplicate: boolean };
@@ -26,42 +27,45 @@ export type EventState = {
 };
 
 // server と client の時計のずれへの余裕。期限を過ぎてもこの間は ID を覚えておく。
-const SEEN_GRACE_MS = 60_000;
+const SEEN_GRACE = Temporal.Duration.from({ seconds: 60 });
 
 // イベントから導く手元の状態を持つ。
 // 待っている状態 (running・承認・質問) は接続ごとに捨て、扱い済みの ID は接続をまたいで残す。
 // subscribeEvents は handler の Promise を待たないので、届いた順に当てるため同期だけで書く。
 export function createEventState(options: EventStateOptions = {}): EventState {
-  const now = options.now ?? Date.now;
+  const now = options.now ?? (() => Temporal.Now.instant());
 
   const running = new Set<string>();
   const approvals = new Map<string, Approval>();
   const questions = new Map<string, Question>();
-  // 扱い済みの ID -> 期限 (ミリ秒)。承認と質問で ID の名前空間を分ける。
-  const seenApprovals = new Map<string, number>();
-  const seenQuestions = new Map<string, number>();
+  // 扱い済みの ID -> 期限。読めない期限は undefined。承認と質問で ID の名前空間を分ける。
+  const seenApprovals = new Map<string, Temporal.Instant | undefined>();
+  const seenQuestions = new Map<string, Temporal.Instant | undefined>();
 
   // 切断中に resolved / rejected を取りこぼすと ID が残り続ける。
   // 期限を過ぎた要求は server に残らず再現されないので、覚えておく必要が無い。
-  // 期限が NaN の ID は比較が偽になるので、時刻では消えない。
-  const sweep = (seen: Map<string, number>) => {
+  // 期限が読めない (undefined の) ID は、時刻では消えない。
+  const sweep = (seen: Map<string, Temporal.Instant | undefined>) => {
     const current = now();
     for (const [id, expiresAt] of seen) {
-      if (current > expiresAt + SEEN_GRACE_MS) {
+      if (
+        expiresAt !== undefined &&
+        Temporal.Instant.compare(current.subtract(SEEN_GRACE), expiresAt) > 0
+      ) {
         seen.delete(id);
       }
     }
   };
 
   const markSeen = (
-    seen: Map<string, number>,
+    seen: Map<string, Temporal.Instant | undefined>,
     id: string,
     expiresAt: string,
   ) => {
     sweep(seen);
     const duplicate = seen.has(id);
     if (!duplicate) {
-      seen.set(id, Date.parse(expiresAt));
+      seen.set(id, parseInstant(expiresAt));
     }
     return { duplicate };
   };
