@@ -26,6 +26,7 @@ import { createMessageEntry } from "./discord/messages.ts";
 import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
 import { createReloader } from "./reload.ts";
+import { writeReloadStatus } from "./reload-status.ts";
 import { createAnswerApi } from "./server/answers.ts";
 import {
   createSchedulerApi,
@@ -34,10 +35,13 @@ import {
 } from "./server/schedulers.ts";
 import { createEventState } from "./server/state.ts";
 import { loadSettings } from "./settings/load.ts";
+import { watchConfig } from "./settings/watch.ts";
 import type { Settings } from "./settings/load.ts";
 import { usesTriggerAll } from "./settings/resolve.ts";
 import { conversationStatus } from "./status.ts";
 
+// 設定ディレクトリの変更を読み直すまでに待つ時間。連続した書き込みを 1 回にまとめる。
+const WATCH_DEBOUNCE_MS = 500;
 // 期限を過ぎた承認・質問の投稿を見回る間隔。
 const ORPHAN_SWEEP_MS = 30_000;
 
@@ -69,7 +73,7 @@ async function run(config: Config) {
   logger.info("イベントの購読先を決めた。", {
     "url.full": `${eventsUrl.origin}${eventsUrl.pathname}`,
   });
-  // 本文を受け取る intent は Client を作る時点で決まる。reload では付け直せない。
+  // 本文を受け取る intent は Client を作る時点で決まる。ファイル監視の読み直しでは付け直せない。
   const messageContent = usesTriggerAll(settings.conversations);
   const schedulerApi = createSchedulerApi(api, { logger });
   const reloader = createReloader({
@@ -84,6 +88,7 @@ async function run(config: Config) {
       }
       return [];
     },
+    current: () => settings,
     sync: (target) =>
       syncSchedulers({
         api: schedulerApi,
@@ -106,21 +111,59 @@ async function run(config: Config) {
       });
     }
   };
-  // 揃えは login を待たせない。失敗しても動き続け、server が戻ったら reload で揃え直す。
-  reloader.sync(settings).then(
-    (result) => {
-      if (result !== undefined) {
-        logSync("定期実行を server と揃えた。", result);
-      }
-    },
-    (error: unknown) => {
-      logger.error("定期実行を server と揃えられなかった。", { err: error });
-    },
-  );
+  // 手元の設定を server と揃える。待たず、失敗しても動き続ける。
+  const syncToServer = () => {
+    reloader.sync().then(
+      (result) => logSync("定期実行を server と揃えた。", result),
+      (error: unknown) => {
+        logger.error("定期実行を server と揃えられなかった。", { err: error });
+      },
+    );
+  };
+  // 起動時に 1 回揃える。購読は login の後に始まるので、login が失敗または停滞しても揃うようにする。
+  syncToServer();
+  // 読み直し。設定ディレクトリの変更を監視して呼ぶ。種類ごとのログを出し、結果を status ファイルへ書く。
+  const runReload = async () => {
+    const outcome = await reloader.reload();
+    switch (outcome.kind) {
+      case "load-failed":
+        logger.error("設定の読み直しに失敗した。", {
+          "todaimori.error.message": outcome.message,
+        });
+        break;
+      case "sync-failed":
+        logger.error("定期実行を server と揃えられなかった。", {
+          "todaimori.error.message": outcome.message,
+        });
+        break;
+      case "done":
+        for (const warning of outcome.settings.warnings) {
+          logger.warn("設定の読み込みで警告が出た。", {
+            "todaimori.warning.message": warning,
+          });
+        }
+        logger.info("設定を読み直した。", {
+          "todaimori.settings.channel_count":
+            outcome.settings.conversations.channels.size,
+          "todaimori.settings.thread_count":
+            outcome.settings.conversations.threads.size,
+          "todaimori.settings.scheduler_count":
+            outcome.settings.schedulers.definitions.size,
+        });
+        logSync("定期実行を server と揃えた。", outcome.sync);
+        break;
+    }
+    await writeReloadStatus(
+      config.configDir,
+      outcome,
+      Temporal.Now.instant(),
+      logger,
+    );
+  };
   // 発言と定期実行の送信は、同じ会話への入力が並行に走らないよう 1 本の待ち行列に通す。
   const sender = createSender({ api, logger });
   // 定期実行の一時的な会話と command の投稿先。ephemeral と command で channel を持つ定義だけが答える。
-  // settings は reload で差し替わるので、呼ばれた時点の値を読む。
+  // settings は読み直しで差し替わるので、呼ばれた時点の値を読む。
   const schedulerChannel = (name: string): string | undefined => {
     const definition = settings.schedulers.definitions.get(name);
     return definition?.mode === "ephemeral" || definition?.mode === "command"
@@ -189,40 +232,6 @@ async function run(config: Config) {
     idPrefix: config.idPrefix,
     stopConversation: (id) => bridge.stop(id),
     resetConversation: (place) => bridge.reset(place),
-    reload: async () => {
-      const outcome = await reloader.reload();
-      switch (outcome.kind) {
-        case "busy":
-          break;
-        case "load-failed":
-          logger.error("設定の読み直しに失敗した。", {
-            "todaimori.error.message": outcome.message,
-          });
-          break;
-        case "sync-failed":
-          logger.error("定期実行を server と揃えられなかった。", {
-            "todaimori.error.message": outcome.message,
-          });
-          break;
-        case "done":
-          for (const warning of outcome.settings.warnings) {
-            logger.warn("設定の読み込みで警告が出た。", {
-              "todaimori.warning.message": warning,
-            });
-          }
-          logger.info("設定を読み直した。", {
-            "todaimori.settings.channel_count":
-              outcome.settings.conversations.channels.size,
-            "todaimori.settings.thread_count":
-              outcome.settings.conversations.threads.size,
-            "todaimori.settings.scheduler_count":
-              outcome.settings.schedulers.definitions.size,
-          });
-          logSync("定期実行を server と揃えた。", outcome.sync);
-          break;
-      }
-      return outcome;
-    },
     conversationStatus: (place) =>
       conversationStatus(
         {
@@ -337,6 +346,8 @@ async function run(config: Config) {
     postText: postCommandOutput,
   });
 
+  const watchAbort = new AbortController();
+
   const lifecycle = createLifecycle({
     // token はコンストラクタの自動読み取りに頼らず、引数で明示して渡す。
     login: () => loginAndWaitReady(client, config.discordToken),
@@ -348,6 +359,8 @@ async function run(config: Config) {
           onOpen: () => {
             // 待っている状態は接続ごとに捨てる。server が接続の直後に流し直す。
             state.reset();
+            // 再接続のたびにも、手元の設定を server と揃え直す (起動時の 1 回とは別)。
+            syncToServer();
             logger.info("イベントを購読した。");
           },
           onClose: () => typing.stopAll(),
@@ -399,6 +412,7 @@ async function run(config: Config) {
       }),
     drain: () => {
       clearInterval(orphanTimer);
+      watchAbort.abort();
       typing.stopAll();
       // poster.drain() は待ち行列を閉じるので、待ちの投稿の書き換えは閉じる前に積む。
       approvals.stop();
@@ -423,11 +437,35 @@ async function run(config: Config) {
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
 
+  // 監視は abort (drain) で止まるまで続く。止まったら設定が反映されなくなるので、終了する。
+  void watchConfig({
+    dir: config.configDir,
+    signal: watchAbort.signal,
+    debounceMs: WATCH_DEBOUNCE_MS,
+    onChange: runReload,
+    logger,
+  }).then((stopped) => {
+    if (stopped === undefined) {
+      return;
+    }
+    logger.error("設定の監視が止まった。", { err: stopped.err });
+    process.exitCode = 1;
+    lifecycle.shutdown().catch((error: unknown) => {
+      logger.error("終了処理に失敗した。", { err: error });
+      process.exitCode = 1;
+    });
+  });
+
   try {
     await lifecycle.start();
   } catch (error) {
     logger.error("Discord へのログインに失敗した。", { err: error });
     process.exitCode = 1;
+    // 先に始めたファイル監視がイベントループを保つので、止めないとプロセスが終わらない。
+    lifecycle.shutdown().catch((shutdownError: unknown) => {
+      logger.error("終了処理に失敗した。", { err: shutdownError });
+      process.exitCode = 1;
+    });
   }
 }
 

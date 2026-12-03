@@ -11,6 +11,7 @@ function setup(
   overrides: {
     load?: () => Promise<Settings>;
     sync?: () => Promise<SyncResult>;
+    current?: () => Settings;
   } = {},
 ) {
   const calls: string[] = [];
@@ -22,6 +23,10 @@ function setup(
     apply: () => {
       calls.push("apply");
       return ["注意"];
+    },
+    current: () => {
+      calls.push("current");
+      return overrides.current ? overrides.current() : settings;
     },
     sync: async () => {
       calls.push("sync");
@@ -86,20 +91,116 @@ test("sync が reject しても apply は済んでおり、失敗の種別を返
   });
 });
 
-test("揃えている最中の 2 回目の reload は busy を返し、終われば次は実行される", async () => {
+test("実行中の 2 回目の reload は、終わった後に 1 回だけ走る", async () => {
   const gate = deferred<SyncResult>();
-  const { calls, reloader } = setup({ sync: () => gate.promise });
+  let n = 0;
+  const { calls, reloader } = setup({
+    sync: () => (n++ === 0 ? gate.promise : Promise.resolve(syncResult)),
+  });
 
   const first = reloader.reload();
   await new Promise((resolve) => setImmediate(resolve));
-  const second = await reloader.reload();
-  assert.deepEqual(second, { kind: "busy" });
+  const second = reloader.reload();
   assert.equal(calls.filter((c) => c === "load").length, 1);
 
   gate.resolve(syncResult);
+  assert.equal((await first).kind, "done");
+  assert.equal((await second).kind, "done");
+  assert.equal(calls.filter((c) => c === "load").length, 2);
+});
+
+test("実行中の複数の reload は 1 回の追い実行にまとまり、全員が同じ結果を受け取る", async () => {
+  const gate = deferred<SyncResult>();
+  let n = 0;
+  const { calls, reloader } = setup({
+    sync: () => (n++ === 0 ? gate.promise : Promise.resolve(syncResult)),
+  });
+
+  const first = reloader.reload();
+  await new Promise((resolve) => setImmediate(resolve));
+  const a = reloader.reload();
+  const b = reloader.reload();
+  const c = reloader.reload();
+
+  gate.resolve(syncResult);
   await first;
-  const third = await reloader.reload();
-  assert.equal(third.kind, "done");
+  const [ra, rb, rc] = await Promise.all([a, b, c]);
+  assert.equal(ra, rb);
+  assert.equal(rb, rc);
+  assert.equal(calls.filter((x) => x === "load").length, 2);
+});
+
+test("reload 中の sync は、終わった後に current() の最新値で走る", async () => {
+  const gate = deferred<SyncResult>();
+  const latest = { warnings: ["新しい"] } as unknown as Settings;
+  let current = settings;
+  const synced: Settings[] = [];
+  const reloader = createReloader({
+    load: async () => settings,
+    apply: () => {
+      current = latest;
+      return [];
+    },
+    current: () => current,
+    sync: (target) => {
+      synced.push(target);
+      return synced.length === 1 ? gate.promise : Promise.resolve(syncResult);
+    },
+  });
+
+  const running = reloader.reload();
+  await new Promise((resolve) => setImmediate(resolve));
+  const queued = reloader.sync();
+  assert.equal(synced.length, 1);
+
+  gate.resolve(syncResult);
+  await running;
+  assert.deepEqual(await queued, syncResult);
+  assert.equal(synced.length, 2);
+  assert.equal(synced[1], latest);
+});
+
+test("実行中の reload と sync が 1 つずつ溜まったら、reload、sync の順に走る", async () => {
+  const gate = deferred<SyncResult>();
+  let n = 0;
+  const { calls, reloader } = setup({
+    sync: () => (n++ === 0 ? gate.promise : Promise.resolve(syncResult)),
+  });
+
+  const first = reloader.reload();
+  await new Promise((resolve) => setImmediate(resolve));
+  const s = reloader.sync();
+  const r = reloader.reload();
+
+  gate.resolve(syncResult);
+  await Promise.all([first, s, r]);
+  assert.deepEqual(calls, [
+    "load",
+    "apply",
+    "sync",
+    "load",
+    "apply",
+    "sync",
+    "current",
+    "sync",
+  ]);
+});
+
+test("sync が reject したら呼び出し元に伝わり、キューは止まらない", async () => {
+  let fail = true;
+  const { reloader } = setup({
+    sync: async () => {
+      if (fail) {
+        throw new Error("x");
+      }
+      return syncResult;
+    },
+  });
+
+  await assert.rejects(reloader.sync(), /x/);
+  fail = false;
+  assert.equal((await reloader.reload()).kind, "done");
+  assert.deepEqual(await reloader.sync(), syncResult);
 });
 
 test("失敗で終わった後も、次の reload は実行される", async () => {
@@ -114,48 +215,6 @@ test("失敗で終わった後も、次の reload は実行される", async () 
   });
 
   assert.equal((await reloader.reload()).kind, "sync-failed");
-  fail = false;
-  assert.equal((await reloader.reload()).kind, "done");
-});
-
-test("起動時の sync の最中の reload は busy を返す", async () => {
-  const gate = deferred<SyncResult>();
-  const { calls, reloader } = setup({ sync: () => gate.promise });
-
-  const startup = reloader.sync(settings);
-  const outcome = await reloader.reload();
-  assert.deepEqual(outcome, { kind: "busy" });
-  assert.deepEqual(calls, ["sync"]);
-
-  gate.resolve(syncResult);
-  assert.deepEqual(await startup, syncResult);
-});
-
-test("reload の最中の起動時 sync は何もせず undefined を返す", async () => {
-  const gate = deferred<SyncResult>();
-  const { calls, reloader } = setup({ sync: () => gate.promise });
-
-  const running = reloader.reload();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(await reloader.sync(settings), undefined);
-  assert.equal(calls.filter((c) => c === "sync").length, 1);
-
-  gate.resolve(syncResult);
-  await running;
-});
-
-test("起動時の sync が reject しても印は下りる", async () => {
-  let fail = true;
-  const { reloader } = setup({
-    sync: async () => {
-      if (fail) {
-        throw new Error("x");
-      }
-      return syncResult;
-    },
-  });
-
-  await assert.rejects(reloader.sync(settings), /x/);
   fail = false;
   assert.equal((await reloader.reload()).kind, "done");
 });
