@@ -370,7 +370,9 @@ test("createPoster: conversation.id が数値の failure は送らず、detail �
 
 test("createPoster: scheduler の failure は送らず detail をログに残す", async () => {
   const { poster, resolved, logs } = setup();
-  poster.onEvent(failure("discord:sched:daily", "why"));
+  poster.onEvent(
+    failure("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily", "why"),
+  );
   await poster.drain();
   assert.deepEqual(resolved, []);
   assert.ok(
@@ -385,7 +387,12 @@ test("createPoster: scheduler の failure は送らず detail をログに残す
 test("createPoster: foreign と scheduler の応答では resolveChannel を呼ばない", async () => {
   const { poster, resolved } = setup();
   poster.onEvent(messageCreated("slack:100", "hi"));
-  poster.onEvent(messageCreated("discord:sched:daily", "hi"));
+  poster.onEvent(
+    messageCreated(
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+      "hi",
+    ),
+  );
   poster.onEvent(messageCreated("discord:abc", "hi"));
   await poster.drain();
   assert.deepEqual(resolved, []);
@@ -776,8 +783,18 @@ test("createPoster: schedulerChannel が channel を返す定期実行の応答�
   const { poster, sent } = setup(undefined, undefined, undefined, (name) =>
     name === "daily" ? "555" : undefined,
   );
-  poster.onEvent(messageCreated("discord:sched:daily", "hi"));
-  poster.onEvent(messageCreated("discord:sched:other", "hi"));
+  poster.onEvent(
+    messageCreated(
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+      "hi",
+    ),
+  );
+  poster.onEvent(
+    messageCreated(
+      "discord:sched:123e4567-e89b-12d3-a456-426614174000:other",
+      "hi",
+    ),
+  );
   await poster.drain();
   assert.deepEqual(
     sent.map((s) => [s.channelId, s.content]),
@@ -787,7 +804,9 @@ test("createPoster: schedulerChannel が channel を返す定期実行の応答�
 
 test("createPoster: schedulerChannel が channel を返す定期実行の失敗はその channel へ送る", async () => {
   const { poster, sent } = setup(undefined, undefined, undefined, () => "555");
-  poster.onEvent(failure("discord:sched:daily", "why"));
+  poster.onEvent(
+    failure("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily", "why"),
+  );
   await poster.drain();
   assert.equal(sent[0]?.channelId, "555");
 });

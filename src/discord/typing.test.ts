@@ -280,7 +280,9 @@ test("createTyping: resolveChannel を待つ間に idle と running が続けて
 test("createTyping: foreign・scheduler・invalid の会話では resolveChannel を呼ばない", async (t) => {
   const { typing, resolved } = setup(t);
   typing.onEvent(running("other:100"));
-  typing.onEvent(running("discord:sched:daily"));
+  typing.onEvent(
+    running("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily"),
+  );
   typing.onEvent(running("discord:abc"));
   await flush();
   assert.deepEqual(resolved, []);
@@ -387,8 +389,12 @@ test("createTyping: schedulerChannel が channel を返す定期実行の会話�
   const { typing, sent } = setup(t, undefined, undefined, (name) =>
     name === "daily" ? "555" : undefined,
   );
-  typing.onEvent(running("discord:sched:daily"));
-  typing.onEvent(running("discord:sched:other"));
+  typing.onEvent(
+    running("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily"),
+  );
+  typing.onEvent(
+    running("discord:sched:123e4567-e89b-12d3-a456-426614174000:other"),
+  );
   await flush();
   assert.deepEqual(sent, ["555"]);
   typing.stopAll();

@@ -1,5 +1,5 @@
 import { Commands } from "../slash.ts";
-import { isSchedulerName } from "../../settings/load.ts";
+import { isSchedulerName } from "../../settings/schedulerId.ts";
 import { schedulerId } from "../../settings/resolve.ts";
 import type { Env } from "./env.ts";
 

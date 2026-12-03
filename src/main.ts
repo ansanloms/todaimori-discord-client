@@ -297,7 +297,6 @@ async function run(config: Config) {
     guildId: config.guildId,
     schedulers: () => settings.schedulers,
     conversations: () => settings.conversations,
-    isBusy: (id) => state.isBusy(id),
     sender,
     lookupPlace: discordPlaces(client),
     queue: createSerialQueue(),
@@ -318,7 +317,6 @@ async function run(config: Config) {
           onOpen: () => {
             // 待っている状態は接続ごとに捨てる。server が接続の直後に流し直す。
             state.reset();
-            schedulerBridge.onOpen();
             logger.info("イベントを購読した。");
           },
           onClose: () => typing.stopAll(),

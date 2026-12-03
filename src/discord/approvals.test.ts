@@ -192,9 +192,12 @@ test("approval.requested: 重複・対象外・定期実行は投稿しない", 
     approval({ conversation: { id, config: {} as never } });
   s.approvals.onEvent(requested(approval()), { duplicate: true });
   s.approvals.onEvent(requested(conv("other:100")), { duplicate: false });
-  s.approvals.onEvent(requested(conv("discord:sched:daily")), {
-    duplicate: false,
-  });
+  s.approvals.onEvent(
+    requested(conv("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily")),
+    {
+      duplicate: false,
+    },
+  );
   await flush();
   assert.deepEqual(s.posts, []);
   assert.equal(s.table.get("k1"), undefined);
@@ -799,9 +802,12 @@ test("approval.requested: 投稿先の無い定期実行の承認は待たせず
   const s = setup();
   const conv = (id: string) =>
     approval({ conversation: { id, config: {} as never } });
-  s.approvals.onEvent(requested(conv("discord:sched:daily")), {
-    duplicate: false,
-  });
+  s.approvals.onEvent(
+    requested(conv("discord:sched:123e4567-e89b-12d3-a456-426614174000:daily")),
+    {
+      duplicate: false,
+    },
+  );
   await flush();
   assert.deepEqual(s.posts, []);
   assert.deepEqual(s.answered, [
@@ -820,7 +826,10 @@ test("approval.requested: 再現の承認でも投稿先の無い定期実行な
   s.approvals.onEvent(
     requested(
       approval({
-        conversation: { id: "discord:sched:daily", config: {} as never },
+        conversation: {
+          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+          config: {} as never,
+        },
       }),
     ),
     { duplicate: true },
@@ -838,7 +847,10 @@ test("approval.requested: 自動で拒否するの送信に失敗しても投げ
   s.approvals.onEvent(
     requested(
       approval({
-        conversation: { id: "discord:sched:daily", config: {} as never },
+        conversation: {
+          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+          config: {} as never,
+        },
       }),
     ),
     { duplicate: false },
@@ -854,7 +866,10 @@ test("approval.requested: schedulerChannel が channel を返す定期実行の�
   s.approvals.onEvent(
     requested(
       approval({
-        conversation: { id: "discord:sched:daily", config: {} as never },
+        conversation: {
+          id: "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
+          config: {} as never,
+        },
       }),
     ),
     { duplicate: false },
