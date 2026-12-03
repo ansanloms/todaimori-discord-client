@@ -5,7 +5,7 @@ import { createEventState } from "./state.ts";
 
 const config = {} as never;
 const EXPIRES = "2026-01-01T00:10:00.000Z";
-const EXPIRES_MS = Date.parse(EXPIRES);
+const EXPIRES_AT = Temporal.Instant.from(EXPIRES);
 
 function running(id: string): ServerEvent {
   return {
@@ -126,7 +126,9 @@ test("requested 以外のイベントは duplicate: false を返す", () => {
 });
 
 test("reset をまたいだ同じ ID の requested は duplicate: true で、待ちに復元される", () => {
-  const state = createEventState({ now: () => EXPIRES_MS - 1000 });
+  const state = createEventState({
+    now: () => EXPIRES_AT.subtract({ milliseconds: 1000 }),
+  });
   state.apply(approval("requested", "a1"));
   state.apply(question("requested", "q1"));
   state.reset();
@@ -142,7 +144,9 @@ test("reset をまたいだ同じ ID の requested は duplicate: true で、待
 });
 
 test("resolved と rejected の後の同じ ID の requested は duplicate: false", () => {
-  const state = createEventState({ now: () => EXPIRES_MS - 1000 });
+  const state = createEventState({
+    now: () => EXPIRES_AT.subtract({ milliseconds: 1000 }),
+  });
   state.apply(approval("requested", "a1"));
   state.apply(approval("resolved", "a1"));
   assert.equal(state.apply(approval("requested", "a1")).duplicate, false);
@@ -156,21 +160,39 @@ test("resolved と rejected の後の同じ ID の requested は duplicate: fals
 });
 
 test("期限と余裕を過ぎた ID は reset で忘れ、余裕の内側では覚えている", () => {
-  let current = EXPIRES_MS - 1000;
+  let current = EXPIRES_AT.subtract({ milliseconds: 1000 });
   const state = createEventState({ now: () => current });
   state.apply(approval("requested", "a1"));
 
-  current = EXPIRES_MS + 60_000;
+  current = EXPIRES_AT.add({ milliseconds: 60_000 });
   state.reset();
   assert.equal(state.apply(approval("requested", "a1")).duplicate, true);
 
-  current = EXPIRES_MS + 60_001;
+  current = EXPIRES_AT.add({ milliseconds: 60_001 });
   state.reset();
   assert.equal(state.apply(approval("requested", "a1")).duplicate, false);
 });
 
+test("Temporal の上限に近い期限でも、sweep は投げず ID を忘れない", () => {
+  const limit = "+275760-09-13T00:00:00Z";
+  const state = createEventState({ now: () => Temporal.Instant.from(limit) });
+  const event = {
+    type: "approval.requested",
+    approval: {
+      id: "a1",
+      conversation: { id: "c1", config },
+      expiresAt: limit,
+    },
+  } as unknown as ServerEvent;
+  assert.doesNotThrow(() => state.apply(event));
+  assert.doesNotThrow(() => state.reset());
+  assert.equal(state.apply(event).duplicate, true);
+});
+
 test("承認と質問は同じ ID でも互いに重複としない", () => {
-  const state = createEventState({ now: () => EXPIRES_MS - 1000 });
+  const state = createEventState({
+    now: () => EXPIRES_AT.subtract({ milliseconds: 1000 }),
+  });
   assert.equal(state.apply(approval("requested", "x")).duplicate, false);
   assert.equal(state.apply(question("requested", "x")).duplicate, false);
 });
