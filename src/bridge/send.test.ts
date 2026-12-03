@@ -60,5 +60,82 @@ test("send: detail が無く title がある失敗応答は、title を原因の
   assert.deepEqual(result, {
     ok: false,
     reason: "server が 502 を返した。Bad Gateway",
+    rejected: true,
   });
+});
+
+test("send: correlationId があれば POST の json に入れ、無ければキーごと送らない", async () => {
+  const { logger } = collectingLogger("DEBUG");
+  const bodies: Record<string, unknown>[] = [];
+  const fetchFn = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    const request = new Request(input, init);
+    if (request.method === "POST") {
+      bodies.push(JSON.parse(await request.text()));
+      return new Response(null, { status: 202 });
+    }
+    return new Response(null, { status: 201 });
+  }) as typeof fetch;
+  const sender = createSender({
+    api: createApi("http://server.test", { fetch: fetchFn }),
+    logger,
+  });
+  const base = {
+    id: "d:100",
+    config: { model: "m", effort: "e" },
+    text: "hi",
+    context: {},
+  };
+
+  await sender.send({ ...base, correlationId: "c-1" });
+  await sender.send(base);
+
+  assert.deepEqual(bodies, [
+    { text: "hi", correlationId: "c-1" },
+    { text: "hi" },
+  ]);
+});
+
+test("send: rejected は入力の POST が 2xx 以外の応答のときだけ付く (通信の失敗には付かない)", async () => {
+  const { logger } = collectingLogger("DEBUG");
+  const request = {
+    id: "d:100",
+    config: { model: "m", effort: "e" },
+    text: "hi",
+    context: {},
+  };
+  const senderFor = (fetchFn: typeof fetch) =>
+    createSender({
+      api: createApi("http://server.test", { fetch: fetchFn }),
+      logger,
+    });
+
+  const postRejected = await senderFor(
+    (async (input: string | URL | Request, init?: RequestInit) =>
+      new Response(null, {
+        status: new Request(input, init).method === "POST" ? 500 : 201,
+      })) as typeof fetch,
+  ).send(request);
+  assert.equal(postRejected.ok, false);
+  assert.equal("rejected" in postRejected && postRejected.rejected, true);
+
+  const putRejected = await senderFor(
+    (async () => new Response(null, { status: 500 })) as typeof fetch,
+  ).send(request);
+  assert.equal(putRejected.ok, false);
+  assert.equal("rejected" in putRejected && putRejected.rejected, true);
+
+  const postThrew = await senderFor((async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    if (new Request(input, init).method === "POST") {
+      throw new Error("切れた");
+    }
+    return new Response(null, { status: 201 });
+  }) as typeof fetch).send(request);
+  assert.equal(postThrew.ok, false);
+  assert.equal("rejected" in postThrew, false);
 });

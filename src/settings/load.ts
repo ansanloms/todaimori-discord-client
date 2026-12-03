@@ -18,6 +18,7 @@ export type ConversationSettings = {
   model?: string;
   effort?: string;
   trigger?: "all" | "mention";
+  mention?: boolean;
   body: string; // 無ければ ""
 };
 
@@ -215,6 +216,18 @@ class Checker {
     return value;
   }
 
+  mention(): boolean | undefined {
+    const value = this.frontmatter.mention;
+    if (value === undefined) {
+      return undefined;
+    }
+    if (typeof value !== "boolean") {
+      this.fail("mention は真偽値である必要がある。");
+      return undefined;
+    }
+    return value;
+  }
+
   once(): boolean {
     const value = this.frontmatter.once;
     if (value === undefined) {
@@ -247,7 +260,7 @@ class Checker {
   }
 }
 
-const CONVERSATION_KEYS = ["model", "effort", "trigger"] as const;
+const CONVERSATION_KEYS = ["model", "effort", "trigger", "mention"] as const;
 const SCHEDULER_GENERAL_KEYS = ["model", "effort"] as const;
 const SCHEDULER_KEYS = [
   "schedule",
@@ -332,6 +345,7 @@ export async function loadSettings(
     const model = checker.string("model");
     const effort = checker.string("effort");
     const trigger = checker.trigger();
+    const mention = checker.mention();
     if (model !== undefined) {
       settings.model = model;
     }
@@ -340,6 +354,9 @@ export async function loadSettings(
     }
     if (trigger !== undefined) {
       settings.trigger = trigger;
+    }
+    if (mention !== undefined) {
+      settings.mention = mention;
     }
     errors.push(...checker.problems);
 

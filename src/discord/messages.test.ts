@@ -80,6 +80,7 @@ test("通る発言は handle に渡る", async () => {
   assert.deepEqual(handle.mock.calls[0].arguments[0], {
     place: { kind: "channel", channelId: "chan-1" },
     messageId: "msg-1",
+    authorId: "user-1",
     text: "こんにちは",
     mentioned: false,
     attachments: [],
@@ -118,6 +119,13 @@ test("別ギルド・別ユーザー・DM は handle に渡さず、debug に理
       reason,
     );
   }
+});
+
+test("発言者の ID が handle に渡る", async () => {
+  const { handle } = await run({ bot: true, userId: "user-1" });
+
+  const message = handle.mock.calls[0].arguments[0];
+  assert.equal(message.authorId, "user-1");
 });
 
 test("発言者が bot でも、ギルドとユーザーが許可と一致すれば handle に渡る", async () => {

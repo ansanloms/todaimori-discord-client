@@ -32,6 +32,11 @@ export type InputBridgeOptions = {
   sender: Sender;
   // 失敗を channel へ通知する。省くと通知しない。
   notify?: Notify;
+  // 返信の宛先にする発話者を会話ごとに覚える。省くと覚えない。
+  speakers?: {
+    register(conversationId: string, userId: string): string;
+    cancel(correlationId: string): void;
+  };
   // system prompt のテンプレート変数を会話の場所から作る。投げない。
   templateVars: (place: Place) => Promise<Record<string, string>>;
 };
@@ -110,6 +115,7 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
     attachments: IncomingAttachment[],
     messageId: string,
     decision: Pick<ResolvedConversation, "trigger" | "source">,
+    speakerId: string | undefined,
   ): Promise<void> => {
     try {
       // 変数の取得もキューの中で行う。enqueue の前に待つと、後の発言が先に積まれて順序が入れ替わる。
@@ -155,14 +161,25 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
         "todaimori.discord.attachment.dropped_count": dropped.length,
       });
 
+      // 返信の宛先は、server へ送る直前にここで登録する。宛先のある入力 (mention が有効) だけ correlationId を送る。
+      const correlationId =
+        speakerId === undefined
+          ? undefined
+          : options.speakers?.register(id, speakerId);
+      // 投げたとき (通信の失敗・打ち切り) は取り除かない。server が受理しているかもしれず、宛先が無いと返信の mention が付かない。
       const result = await sender.deliver({
         id,
         config,
         text,
         files,
+        correlationId,
         context: { "todaimori.discord.message.id": messageId },
       });
       if (!result.ok) {
+        // server が入力を拒否したと確定した (POST が 2xx 以外) ときだけ、登録した宛先を取り除く。
+        if (result.rejected === true && correlationId !== undefined) {
+          options.speakers?.cancel(correlationId);
+        }
         notify(id, {
           kind: "failure",
           heading: SEND_FAILURE_HEADING,
@@ -212,8 +229,19 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
       trigger: resolved.trigger,
       source: resolved.source,
     };
+    // 返信の宛先は、mention が有効なときだけ発言者にする。登録するのは server へ送る直前 (deliver)。
+    const speakerId = resolved.mention ? message.authorId : undefined;
     await enqueue(() =>
-      deliver(id, resolved, place, text, attachments, messageId, decision),
+      deliver(
+        id,
+        resolved,
+        place,
+        text,
+        attachments,
+        messageId,
+        decision,
+        speakerId,
+      ),
     );
   };
 
@@ -303,6 +331,7 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
   };
 
   // 実行を止める。直列キューを通さず、送信を追い越して届く。
+  // 宛先は消さない。実行中の入力と、POST が飛んでいる入力の返信には、まだ宛先が要る。宛先は conversation.idle で消える。
   const stop = async (id: string): Promise<number> =>
     (await postStop(id)).status;
 

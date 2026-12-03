@@ -12,6 +12,7 @@ import { discordPlaces } from "./discord/place.ts";
 import { discordTemplateVars } from "./discord/template-vars.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
 import { createSerialQueue } from "./discord/queue.ts";
+import { createSpeakers } from "./discord/speakers.ts";
 import { routeConversation } from "./discord/route.ts";
 import { createQuestions } from "./discord/questions.ts";
 import { createTyping } from "./discord/typing.ts";
@@ -131,12 +132,14 @@ async function run(config: Config) {
       "失敗の通知の投稿に失敗した。",
     );
   };
+  const speakers = createSpeakers();
   const bridge = createInputBridge({
     api,
     idPrefix: config.idPrefix,
     conversations: () => settings.conversations,
     logger,
     sender,
+    speakers,
     notify: (id, notice) => notifyFailure(id, notice),
     // client は後で作るので遅延参照する。
     templateVars: (place) => templateVars.forPlace(place),
@@ -242,6 +245,7 @@ async function run(config: Config) {
     guildId: config.guildId,
     resolveChannel: discordChannels(client),
     logger,
+    speaker: (correlationId) => speakers.take(correlationId),
   });
   const typing = createTyping({
     idPrefix: config.idPrefix,
@@ -345,6 +349,7 @@ async function run(config: Config) {
             // 状態に idle を当ててから bridge に渡す。
             schedulerBridge.onEvent(event);
             poster.onEvent(event);
+            speakers.onEvent(event);
             approvals.onEvent(event, { duplicate });
             questions.onEvent(event, { duplicate });
           },

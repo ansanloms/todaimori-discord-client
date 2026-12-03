@@ -46,6 +46,7 @@ function setup(
 ) {
   let current = conv;
   const calls: Call[] = [];
+  const inputs: { text: string; correlationId?: string }[] = [];
   const rawBodies: string[] = [];
   const signals: (AbortSignal | undefined)[] = [];
   const { logger, lines, logs } = collectingLogger("DEBUG");
@@ -59,10 +60,17 @@ function setup(
     const text = await request.text();
     rawBodies.push(text);
     signals.push(init?.signal ?? undefined);
+    const path = new URL(request.url).pathname;
+    const parsed = text === "" ? undefined : JSON.parse(text);
+    if (method === "POST" && path.endsWith("/inputs")) {
+      inputs.push(parsed);
+    }
+    // correlationId は宛先の試験でだけ見る。ほかの試験の body 比較には載せない。
+    const { correlationId: _omit, ...rest } = parsed ?? {};
     calls.push({
       method,
-      path: new URL(request.url).pathname,
-      body: text === "" ? undefined : JSON.parse(text),
+      path,
+      body: parsed === undefined ? undefined : rest,
     });
     const key =
       method === "POST" && new URL(request.url).pathname.endsWith("/stop")
@@ -76,6 +84,25 @@ function setup(
   }) as typeof fetch;
   const api = createApi("http://server.test", { fetch: fetchFn });
   const sender = createSender({ api, logger, requestTimeoutMs });
+  // src/bridge/ は src/discord/ を値で import できないので、Map で代用する。
+  const map = new Map<string, { conversationId: string; userId: string }>();
+  let nextId = 0;
+  const speakers = {
+    register: (conversationId: string, userId: string) => {
+      const correlationId = `c${nextId++}`;
+      map.set(correlationId, { conversationId, userId });
+      return correlationId;
+    },
+    cancel: (correlationId: string) => void map.delete(correlationId),
+    // 登録中の宛先を、登録順に返す。
+    all: (conversationId: string) =>
+      [...map.values()]
+        .filter((entry) => entry.conversationId === conversationId)
+        .map((entry) => entry.userId),
+    // 他の会話の分を直接足す。
+    add: (conversationId: string, userId: string) =>
+      speakers.register(conversationId, userId),
+  };
   const bridge = createInputBridge({
     api,
     idPrefix: "d",
@@ -85,6 +112,7 @@ function setup(
     fetch: attachmentFetch,
     templateVars,
     sender,
+    speakers,
     notify: (id, notice) => {
       notices.push({ id, notice });
     },
@@ -94,12 +122,14 @@ function setup(
   };
   return {
     calls,
+    inputs,
     rawBodies,
     signals,
     bridge,
     lines,
     logs,
     notices,
+    speakers,
     setConversations,
   };
 }
@@ -107,6 +137,7 @@ function setup(
 const message = (values: Partial<IncomingMessage> = {}): IncomingMessage => ({
   place: { kind: "channel", channelId: "chan-1" },
   messageId: "msg-1",
+  authorId: "user-1",
   text: "こんにちは",
   mentioned: false,
   attachments: [],
@@ -1198,4 +1229,151 @@ test("送信より前の処理が例外で落ちたら、処理の失敗の見�
       },
     },
   ]);
+});
+
+test("mention が有効なら、発言者の宛先を登録して correlationId を送る", async () => {
+  const { bridge, speakers, inputs } = setup();
+
+  await bridge.send(message({ authorId: "user-7" }));
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-7"]);
+  assert.deepEqual(
+    inputs.map((b) => b.correlationId),
+    ["c0"],
+  );
+});
+
+test("発言を送るたびに宛先を 1 つずつ登録し、correlationId は発言ごとに変わる", async () => {
+  const { bridge, speakers, inputs } = setup();
+
+  await bridge.send(message({ authorId: "user-7" }));
+  await bridge.send(message({ authorId: "user-8" }));
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-7", "user-8"]);
+  assert.deepEqual(
+    inputs.map((b) => b.correlationId),
+    ["c0", "c1"],
+  );
+});
+
+test("mention: false の会話では、登録せず correlationId も送らない", async () => {
+  const off: Settings["conversations"] = {
+    ...conversations,
+    channels: new Map([
+      ["chan-off", { path: "/off.md", mention: false, body: "" }],
+    ]),
+  };
+  const { bridge, speakers, inputs } = setup({}, off);
+
+  await bridge.send(
+    message({ place: { kind: "channel", channelId: "chan-off" } }),
+  );
+
+  assert.deepEqual(speakers.all("d:chan-off"), []);
+  assert.equal("correlationId" in inputs[0], false);
+});
+
+test("trigger で送らない発言は何も登録しない", async () => {
+  const { bridge, speakers, inputs } = setup();
+
+  await bridge.send(
+    message({
+      place: { kind: "channel", channelId: "chan-m" },
+      authorId: "user-9",
+    }),
+  );
+
+  assert.deepEqual(speakers.all("d:chan-m"), []);
+  assert.equal(inputs.length, 0);
+});
+
+test("入力の POST が 2xx 以外を返したら、登録した宛先を取り除く", async () => {
+  const { bridge, speakers } = setup({ POST: [failure(500, "壊れた")] });
+
+  await bridge.send(message({ authorId: "user-7" }));
+  await bridge.send(message({ authorId: "user-8" }));
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-8"]);
+});
+
+test("会話の PUT が 2xx 以外を返したら、入力は送られていないので登録した宛先を取り除く", async () => {
+  const { bridge, speakers } = setup({ PUT: [failure(500, "壊れた")] });
+
+  await bridge.send(message({ authorId: "user-7" }));
+
+  assert.deepEqual(speakers.all("d:chan-1"), []);
+});
+
+test("入力の POST が投げても、server が受理したかもしれないので宛先は残す", async () => {
+  const { bridge, speakers } = setup({
+    POST: [() => Promise.reject(new Error("切れた"))],
+  });
+
+  await bridge.send(message({ authorId: "user-7" }));
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-7"]);
+});
+
+test("reset は宛先を消さない", async () => {
+  const { bridge, speakers } = setup();
+  await bridge.send(message({ authorId: "user-7" }));
+  speakers.add("d:other", "user-1");
+
+  await bridge.reset(channelPlace);
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-7"]);
+  assert.deepEqual(speakers.all("d:other"), ["user-1"]);
+});
+
+test("stop は宛先を消さない", async () => {
+  const { bridge, speakers } = setup();
+  await bridge.send(message({ authorId: "user-7" }));
+  speakers.add("d:other", "user-1");
+
+  await bridge.stop("d:chan-1");
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-7"]);
+  assert.deepEqual(speakers.all("d:other"), ["user-1"]);
+});
+
+// 最初の templateVars の呼び出しを release まで止める。キューの先頭の入力を待たせるために使う。
+function gatedTemplateVars() {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let first = true;
+  return {
+    release: () => release(),
+    templateVars: async (): Promise<Record<string, string>> => {
+      if (first) {
+        first = false;
+        await gate;
+      }
+      return {};
+    },
+  };
+}
+
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+test("キューで待つ入力は、server へ送るまで宛先を登録しない", async () => {
+  const gated = gatedTemplateVars();
+  const { bridge, speakers } = setup(
+    {},
+    conversations,
+    undefined,
+    undefined,
+    gated.templateVars,
+  );
+
+  const first = bridge.send(message({ authorId: "user-7" }));
+  const second = bridge.send(message({ authorId: "user-8" }));
+  await flush();
+  assert.deepEqual(speakers.all("d:chan-1"), []);
+
+  gated.release();
+  await Promise.all([first, second]);
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["user-7", "user-8"]);
 });

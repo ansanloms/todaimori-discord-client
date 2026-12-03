@@ -23,7 +23,8 @@ export type ComponentMessage = {
 export type OkChannel = {
   kind: "ok";
   guildId: string | null;
-  send(content: string): Promise<void>;
+  // mentionUser があれば、その 1 人だけを通知の対象にする。
+  send(content: string, options?: { mentionUser?: string }): Promise<void>;
   sendTyping(): Promise<void>;
   // 部品付きで投稿してメッセージ ID を返す。
   post(message: ComponentMessage): Promise<string>;
@@ -43,6 +44,8 @@ export type PosterOptions = {
   guildId: string;
   resolveChannel(channelId: string): Promise<ChannelLookup>;
   logger: Logger;
+  // correlationId から発話者 (返信の先頭で mention する相手) を引く。入力 1 件の最初の返信だけが相手を受け取る想定で、2 回目以降は undefined を返す。省くと mention を付けない。
+  speaker?: (correlationId: string | undefined) => string | undefined;
   // drain() が送信待ちを待つ上限 (ミリ秒)。
   drainMs?: number;
 };
@@ -65,6 +68,9 @@ export type Poster = {
 
 type MessageCreated = Extract<ServerEvent, { type: "message.created" }>;
 type Failure = Extract<ServerEvent, { type: "failure" }>;
+
+// Discord の 1 メッセージの上限。
+const MAX_MESSAGE_LENGTH = 2000;
 
 const FAILURE_TEXT = "応答の生成に失敗した。";
 
@@ -179,6 +185,7 @@ export function createPoster(options: PosterOptions): Poster {
     conversationId: string,
     channelId: string,
     pieces: string[],
+    mentionUser?: string,
   ) => {
     await withChannel(
       conversationId,
@@ -193,7 +200,13 @@ export function createPoster(options: PosterOptions): Poster {
             });
             return;
           }
-          await channel.send(piece);
+          // mention は先頭の断片だけに付ける。
+          await channel.send(
+            piece,
+            index === 0 && mentionUser !== undefined
+              ? { mentionUser }
+              : undefined,
+          );
         }
         logger.debug("投稿した。", {
           "todaimori.conversation.id": conversationId,
@@ -229,9 +242,10 @@ export function createPoster(options: PosterOptions): Poster {
     conversationId: string,
     channelId: string,
     pieces: string[],
+    mentionUser?: string,
   ) => {
     const accepted = queue.push(conversationId, () =>
-      deliver(conversationId, channelId, pieces),
+      deliver(conversationId, channelId, pieces, mentionUser),
     );
     if (!accepted) {
       logger.warn("終了処理に入っているため投稿を受け付けない。", {
@@ -255,7 +269,7 @@ export function createPoster(options: PosterOptions): Poster {
       return;
     }
     const text = event.message.text;
-    const pieces = splitMessage(text);
+    let pieces = splitMessage(text, MAX_MESSAGE_LENGTH);
     logger.debug("応答を受け取った。", {
       "todaimori.conversation.id": conversationId,
       "todaimori.message.text": text,
@@ -268,7 +282,15 @@ export function createPoster(options: PosterOptions): Poster {
       });
       return;
     }
-    enqueue(conversationId, channelId, pieces);
+    // 発話者は idle で消えるので、非同期の投稿ではなく受け取った時点で引く。
+    // 空白だけの応答では引かない (引くと、次の実際の応答に mention が付かない)。
+    const speaker = options.speaker?.(event.correlationId);
+    if (speaker !== undefined) {
+      const prefix = `<@${speaker}>\n`;
+      pieces = splitMessage(text, MAX_MESSAGE_LENGTH - prefix.length);
+      pieces[0] = prefix + pieces[0];
+    }
+    enqueue(conversationId, channelId, pieces, speaker);
   };
 
   const onFailure = (event: Failure) => {
@@ -349,8 +371,16 @@ export function discordChannels(
     return {
       kind: "ok",
       guildId: channel.isDMBased() ? null : channel.guildId,
-      send: async (content) => {
-        await channel.send({ content, allowedMentions: { parse: [] } });
+      send: async (content, sendOptions) => {
+        // parse に users を入れると users 配列と併用できない。parse は空のまま、通知する 1 人だけを users に渡す。
+        const mentionUser = sendOptions?.mentionUser;
+        await channel.send({
+          content,
+          allowedMentions:
+            mentionUser === undefined
+              ? { parse: [] }
+              : { parse: [], users: [mentionUser] },
+        });
       },
       sendTyping: () => channel.sendTyping(),
       post: async (message) => {

@@ -34,12 +34,18 @@ export type SendRequest = {
   text: string;
   // 添付。省く、または空ならキーごと送らない。
   files?: PreparedFile[];
+  // 入力が起こす実行のイベントに server が載せて返す印。省けば送らない。
+  correlationId?: string;
   // ログに足す項目 (todaimori.discord.message.id 等)。
   context: LogAttributes;
 };
 
 // 送信の結果。失敗には原因の文を持たせる。
-export type SendResult = { ok: true } | { ok: false; reason: string };
+// rejected は、会話の PUT か入力の POST が 2xx 以外の応答を返した (server が入力を受け取っていないと確定した) ときだけ true になる。
+// 通信の失敗・打ち切りでは付かない。server が受理したかを判断できないため。
+export type SendResult =
+  | { ok: true }
+  | { ok: false; reason: string; rejected?: true };
 
 export type Sender = {
   // 直列キューに通して送る。server が入力を受理 (202) したら ok を返す。失敗はログに残して ok: false を返し、reject しない。
@@ -137,7 +143,7 @@ export function createSender(options: SenderOptions): Sender {
     );
 
   const deliver = async (request: SendRequest): Promise<SendResult> => {
-    const { id, config, text, files = [], context } = request;
+    const { id, config, text, files = [], correlationId, context } = request;
     try {
       const put = await putConversation(id, config);
       if (put.status !== 200 && put.status !== 201) {
@@ -151,13 +157,18 @@ export function createSender(options: SenderOptions): Sender {
         return {
           ok: false,
           reason: statusReason(put.status, detail),
+          rejected: true,
         };
       }
 
       const post = await api.conversations[":id"].inputs.$post(
         {
           param: { id },
-          json: files.length === 0 ? { text } : { text, files },
+          json: {
+            text,
+            ...(files.length === 0 ? {} : { files }),
+            ...(correlationId === undefined ? {} : { correlationId }),
+          },
         },
         { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
       );
@@ -172,6 +183,7 @@ export function createSender(options: SenderOptions): Sender {
         return {
           ok: false,
           reason: statusReason(post.status, detail),
+          rejected: true,
         };
       }
       return { ok: true };
