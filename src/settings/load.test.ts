@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -555,6 +563,57 @@ test("examples/config をそのまま読み込める", async () => {
   const report = settings.schedulers.definitions.get("daily-weather");
   assert.equal(report?.mode, "ephemeral");
   assert.equal(report?.channel, "123456789012345678");
+});
+
+test("skill の例をそのまま読み込める", async () => {
+  const skillDir = path.resolve(
+    import.meta.dirname,
+    "../../skills/todaimori-schedulers",
+  );
+  const exampleDir = path.join(skillDir, "examples");
+  const names = (await readdir(exampleDir)).filter((n) => n.endsWith(".md"));
+  const files: Record<string, string> = { "conversations/general.md": GENERAL };
+  for (const name of names) {
+    files[`schedulers/${name}`] = await readFile(
+      path.join(exampleDir, name),
+      "utf8",
+    );
+  }
+  const skill = await readFile(path.join(skillDir, "SKILL.md"), "utf8");
+
+  await withConfigDir(files, async (dir) => {
+    const settings = await loadSettings(dir, "discord");
+    const { definitions, general } = settings.schedulers;
+
+    assert.equal(settings.warnings.length, 0);
+    assert.equal(general?.model, "example-model");
+    assert.equal(definitions.size, 3);
+
+    const report = definitions.get("daily-weather");
+    assert.equal(report?.mode, "ephemeral");
+    assert.equal(report?.once, false);
+    assert.equal(report?.channel, "123456789012345678");
+    assert.equal(report?.model, "example-model-large");
+    assert.equal(report?.effort, "medium");
+
+    const greeting = definitions.get("morning");
+    assert.equal(greeting?.mode, "conversation");
+    assert.equal(greeting?.once, false);
+    assert.equal(greeting?.channel, "123456789012345678");
+
+    const reminder = definitions.get("reminder-20261205");
+    assert.equal(reminder?.mode, "ephemeral");
+    assert.equal(reminder?.once, true);
+    assert.equal(reminder?.channel, "123456789012345678");
+  });
+
+  assert.equal(names.length, 4);
+  for (const name of names) {
+    assert.ok(
+      skill.includes(`](examples/${name})`),
+      `SKILL.md に examples/${name} へのリンクが無い`,
+    );
+  }
 });
 
 test("loadSettings はリンク切れの conversations/*.md をそのパスつきで他の不備と一緒に報告する", async () => {
