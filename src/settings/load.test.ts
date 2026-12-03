@@ -606,6 +606,45 @@ test("examples/config をそのまま読み込める", async () => {
   assert.equal(report?.channel, "123456789012345678");
 });
 
+test("会話の skill の例をそのまま読み込める", async () => {
+  const skillDir = path.resolve(
+    import.meta.dirname,
+    "../../skills/todaimori-conversations",
+  );
+  const exampleNames = (await readdir(path.join(skillDir, "examples")))
+    .filter((name) => name.endsWith(".md"))
+    .sort();
+  const files: Record<string, string> = {};
+  for (const name of exampleNames) {
+    files[`conversations/${name}`] = await readFile(
+      path.join(skillDir, "examples", name),
+      "utf8",
+    );
+  }
+
+  await withConfigDir(files, async (dir) => {
+    const settings = await loadSettings(dir, "discord");
+
+    assert.equal(settings.warnings.length, 0);
+    assert.equal(settings.conversations.general.model, "example-model");
+    const channel = settings.conversations.channels.get("123456789012345678");
+    assert.equal(channel?.trigger, "all");
+    assert.equal(channel?.mention, false);
+    const thread = settings.conversations.threads.get("123456789012345679");
+    assert.equal(thread?.model, "example-model-large");
+    assert.equal(thread?.effort, "high");
+  });
+
+  const skillText = await readFile(path.join(skillDir, "SKILL.md"), "utf8");
+  assert.equal(exampleNames.length, 3);
+  for (const name of exampleNames) {
+    assert.ok(
+      skillText.includes(`](examples/${name})`),
+      `SKILL.md に examples/${name} へのリンクが無い`,
+    );
+  }
+});
+
 test("skill の例をそのまま読み込める", async () => {
   const skillDir = path.resolve(
     import.meta.dirname,
