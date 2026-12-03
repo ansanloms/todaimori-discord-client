@@ -34,7 +34,6 @@ function setup(stopConversation: (id: string) => Promise<number>) {
     idPrefix: "prefix",
     stopConversation,
     resetConversation: async () => ({ kind: "done", existed: true }),
-    reload: async () => ({ kind: "busy" }),
     conversationStatus: () => {
       throw new Error("未使用である。");
     },

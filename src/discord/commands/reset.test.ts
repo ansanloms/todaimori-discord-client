@@ -36,7 +36,6 @@ function setup(resetConversation: (place: any) => Promise<ResetOutcome>) {
     idPrefix: "prefix",
     stopConversation: async () => 204,
     resetConversation,
-    reload: async () => ({ kind: "busy" }),
     conversationStatus: () => {
       throw new Error("未使用である。");
     },

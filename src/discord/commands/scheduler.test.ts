@@ -36,7 +36,6 @@ function setup(env: {
     idPrefix: "prefix",
     stopConversation: async () => 204,
     resetConversation: async () => ({ kind: "done", existed: true }),
-    reload: async () => ({ kind: "busy" }),
     conversationStatus: () => {
       throw new Error("未使用である。");
     },

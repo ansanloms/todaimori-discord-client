@@ -21,7 +21,7 @@ export type SchedulerBridgeOptions = {
   api: Api;
   idPrefix: string;
   guildId: string;
-  // 発火のたびに引く。reload で差し替えた設定を、次の発火から効かせるため。
+  // 発火のたびに引く。ファイル監視の読み直しで差し替えた設定を、次の発火から効かせるため。
   schedulers: () => Settings["schedulers"];
   conversations: () => Settings["conversations"];
   sender: Sender;

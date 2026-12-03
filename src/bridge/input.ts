@@ -20,7 +20,7 @@ import type { Settings } from "../settings/load.ts";
 export type InputBridgeOptions = {
   api: Api;
   idPrefix: string;
-  // 発言のたびに引く。reload で差し替えた設定を、次の発言から効かせるため。
+  // 発言のたびに引く。ファイル監視の読み直しで差し替えた設定を、次の発言から効かせるため。
   conversations: () => Settings["conversations"];
   logger: Logger;
   // bridge 自身が直接送る要求 (stop の POST、reset の DELETE、添付の取得) 1 回ごとの打ち切り時間 (ミリ秒)。

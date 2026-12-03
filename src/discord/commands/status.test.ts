@@ -46,7 +46,6 @@ function setup(conversationStatus: (place: any) => ConversationStatus) {
     idPrefix: "prefix",
     stopConversation: async () => 204,
     resetConversation: async () => ({ kind: "done", existed: true }),
-    reload: async () => ({ kind: "busy" }),
     conversationStatus,
     listSchedulers: async () => ({ status: 200, items: [] }),
     triggerScheduler: async () => 204,
