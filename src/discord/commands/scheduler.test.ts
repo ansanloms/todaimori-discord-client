@@ -29,6 +29,7 @@ function fakeInteraction(subcommand: string, name?: string) {
 function setup(env: {
   listSchedulers?: () => Promise<{ status: number; items: SchedulerItem[] }>;
   triggerScheduler?: (id: string) => Promise<number>;
+  listSchedulerNames?: () => string[];
 }) {
   const { logger, byLevel } = collectingLogger();
   const handle = slashCommand("todaimori", "説明。", scheduler).handler({
@@ -44,6 +45,7 @@ function setup(env: {
     triggerScheduler: env.triggerScheduler ?? (async () => 204),
     runTask: async () => ({ kind: "ok" }),
     listTasks: () => [],
+    listSchedulerNames: env.listSchedulerNames ?? (() => []),
     restart: () => {},
   });
   return { handle, byLevel };
@@ -222,4 +224,37 @@ test("trigger は規則に合う名前 a_b:c-1 で <接頭辞>:<名前> を呼�
   await handle(interaction);
 
   assert.equal(triggerScheduler.mock.calls[0].arguments[0], "prefix:a_b:c-1");
+});
+
+test("trigger の autocomplete は listSchedulerNames の名前を返し、server へ問い合わせない", async () => {
+  const listSchedulers = mock.fn(async () => ({
+    status: 200,
+    items: [] as SchedulerItem[],
+  }));
+  const { handle } = setup({
+    listSchedulers,
+    listSchedulerNames: () => ["morning", "night"],
+  });
+  const respond = mock.fn(async (_choices: unknown) => {});
+  const interaction: any = {
+    type: InteractionType.ApplicationCommandAutocomplete,
+    commandName: "todaimori",
+    isChatInputCommand: () => false,
+    isAutocomplete: () => true,
+    responded: false,
+    options: {
+      getSubcommandGroup: () => null,
+      getSubcommand: () => "trigger",
+      getFocused: () => ({ name: "name", value: "" }),
+    },
+    respond,
+  };
+
+  await handle(interaction);
+
+  assert.deepEqual(respond.mock.calls[0].arguments[0], [
+    { name: "morning", value: "morning" },
+    { name: "night", value: "night" },
+  ]);
+  assert.equal(listSchedulers.mock.callCount(), 0);
 });

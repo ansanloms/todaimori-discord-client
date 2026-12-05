@@ -9,6 +9,7 @@ type Env = { logger: Logger; label: string };
 
 type FakeOptions = {
   chatInput?: boolean;
+  autocomplete?: boolean;
   commandName?: string;
   subcommand?: string;
   group?: string | null;
@@ -27,6 +28,7 @@ function fakeInteraction(options: FakeOptions = {}) {
     channel: options.channel ?? null,
     commandName: options.commandName ?? "test",
     isChatInputCommand: () => chatInput,
+    isAutocomplete: () => options.autocomplete ?? false,
     options: {
       getSubcommandGroup: () => options.group ?? null,
       getSubcommand: () => options.subcommand ?? "ping",
@@ -517,4 +519,206 @@ test("after が throw したら error を 1 行出し、外へ漏らさない", 
 
   assert.equal(editReply.mock.callCount(), 1);
   assert.equal(byLevel("ERROR").length, 1);
+});
+
+type FakeAutocompleteOptions = {
+  commandName?: string;
+  subcommand?: string;
+  group?: string | null;
+  focused?: { name: string; value: string };
+  respond?: (choices: unknown) => Promise<void>;
+};
+
+function fakeAutocomplete(options: FakeAutocompleteOptions = {}) {
+  const respond = mock.fn(options.respond ?? (async (_choices: unknown) => {}));
+  const deferReply = mock.fn(async (_options: unknown) => {});
+  const interaction: any = {
+    type: InteractionType.ApplicationCommandAutocomplete,
+    commandName: options.commandName ?? "test",
+    isChatInputCommand: () => false,
+    isAutocomplete: () => true,
+    responded: false,
+    options: {
+      getSubcommandGroup: () => options.group ?? null,
+      getSubcommand: () => options.subcommand ?? "find",
+      getFocused: () => options.focused ?? { name: "name", value: "" },
+    },
+    respond,
+    deferReply,
+  };
+  return { interaction, respond, deferReply };
+}
+
+function candidateApp(candidates: (env: Env) => readonly string[]) {
+  return new Commands<Env>().command(
+    "find",
+    "探す。",
+    [{ name: "name", description: "名前。", candidates }],
+    async (c) => c.text("found"),
+  );
+}
+
+const choicesOf = (respond: { mock: { calls: { arguments: unknown[] }[] } }) =>
+  respond.mock.calls[0].arguments[0];
+
+test("candidates を持つ option の定義に autocomplete が出て、持たない option には出ない", () => {
+  const app = new Commands<Env>().command(
+    "find",
+    "探す。",
+    [
+      { name: "with", description: "あり。", candidates: () => [] },
+      { name: "without", description: "なし。" },
+    ],
+    async (c) => c.text("found"),
+  );
+  const definition = slashCommand("test", "テスト用。", app).definition;
+  const options = (
+    (definition.options ?? [])[0] as unknown as {
+      options: { name: string; autocomplete?: boolean }[];
+    }
+  ).options;
+  assert.equal(options.find((o) => o.name === "with")?.autocomplete, true);
+  assert.equal(
+    options.find((o) => o.name === "without")?.autocomplete,
+    undefined,
+  );
+});
+
+test("autocomplete は入力値に部分一致する候補だけを返す (大文字小文字を区別しない)", async () => {
+  const { handle } = setup(candidateApp(() => ["Morning", "night", "mourn"]));
+  const { interaction, respond } = fakeAutocomplete({
+    focused: { name: "name", value: "MOR" },
+  });
+
+  await handle(interaction);
+
+  assert.deepEqual(choicesOf(respond), [{ name: "Morning", value: "Morning" }]);
+});
+
+test("autocomplete は入力が空なら全件を返す", async () => {
+  const { handle } = setup(candidateApp(() => ["b", "a"]));
+  const { interaction, respond } = fakeAutocomplete();
+
+  await handle(interaction);
+
+  assert.deepEqual(choicesOf(respond), [
+    { name: "b", value: "b" },
+    { name: "a", value: "a" },
+  ]);
+});
+
+test("autocomplete は 26 件以上あれば 25 件で切る", async () => {
+  const names = Array.from({ length: 30 }, (_, i) => `n${i}`);
+  const { handle } = setup(candidateApp(() => names));
+  const { interaction, respond } = fakeAutocomplete();
+
+  await handle(interaction);
+
+  const choices = choicesOf(respond) as { name: string }[];
+  assert.equal(choices.length, 25);
+  assert.equal(choices[0].name, "n0");
+  assert.equal(choices[24].name, "n24");
+});
+
+test("autocomplete は 100 文字を超える名前を落とす", async () => {
+  const long = "a".repeat(101);
+  const ok = "a".repeat(100);
+  const { handle } = setup(candidateApp(() => [long, ok]));
+  const { interaction, respond } = fakeAutocomplete();
+
+  await handle(interaction);
+
+  assert.deepEqual(choicesOf(respond), [{ name: ok, value: ok }]);
+});
+
+test("autocomplete はグループ配下のサブコマンドでも解決する", async () => {
+  const app = new Commands<Env>().route(
+    "grp",
+    "グループ。",
+    candidateApp(() => ["x"]),
+  );
+  const { handle } = setup(app);
+  const { interaction, respond } = fakeAutocomplete({ group: "grp" });
+
+  await handle(interaction);
+
+  assert.deepEqual(choicesOf(respond), [{ name: "x", value: "x" }]);
+});
+
+test("autocomplete は表に無いサブコマンドでは空を返す", async () => {
+  const { handle } = setup(candidateApp(() => ["x"]));
+  const { interaction, respond } = fakeAutocomplete({ subcommand: "nothing" });
+
+  await handle(interaction);
+
+  assert.deepEqual(choicesOf(respond), []);
+});
+
+test("autocomplete は candidates を持たない option では空を返す", async () => {
+  const app = new Commands<Env>().command(
+    "find",
+    "探す。",
+    [{ name: "name", description: "名前。" }],
+    async (c) => c.text("found"),
+  );
+  const { handle } = setup(app);
+  const { interaction, respond } = fakeAutocomplete();
+
+  await handle(interaction);
+
+  assert.deepEqual(choicesOf(respond), []);
+});
+
+test("autocomplete は candidates が例外を投げたら ERROR を 1 行出して空を返す", async () => {
+  const { handle, byLevel } = setup(
+    candidateApp(() => {
+      throw new Error("失敗");
+    }),
+  );
+  const { interaction, respond } = fakeAutocomplete({
+    focused: { name: "name", value: "secret" },
+  });
+
+  await handle(interaction);
+
+  assert.deepEqual(choicesOf(respond), []);
+  assert.equal(byLevel("ERROR").length, 1);
+  assert.doesNotMatch(JSON.stringify(byLevel("ERROR")), /secret/);
+});
+
+test("autocomplete は respond が失敗しても握りつぶさず ERROR を 1 行出す", async () => {
+  const { handle, byLevel } = setup(candidateApp(() => ["x"]));
+  let first = true;
+  const { interaction, respond } = fakeAutocomplete({
+    respond: async () => {
+      if (first) {
+        first = false;
+        throw new Error("送れない");
+      }
+    },
+  });
+
+  await handle(interaction);
+
+  assert.equal(respond.mock.callCount(), 2);
+  assert.equal(byLevel("ERROR").length, 1);
+});
+
+test("autocomplete は deferReply を呼ばない", async () => {
+  const { handle } = setup(candidateApp(() => ["x"]));
+  const { interaction, deferReply } = fakeAutocomplete();
+
+  await handle(interaction);
+
+  assert.equal(deferReply.mock.callCount(), 0);
+});
+
+test("別名の command の autocomplete は respond せず、警告を 1 行出す", async () => {
+  const { handle, byLevel } = setup(candidateApp(() => ["x"]));
+  const { interaction, respond } = fakeAutocomplete({ commandName: "other" });
+
+  await handle(interaction);
+
+  assert.equal(respond.mock.callCount(), 0);
+  assert.equal(byLevel("WARN").length, 1);
 });

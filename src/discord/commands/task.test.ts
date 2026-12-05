@@ -45,6 +45,7 @@ function setup(env: {
     triggerScheduler: async () => 204,
     runTask: env.runTask ?? (async () => ({ kind: "ok" })),
     listTasks: env.listTasks ?? (() => []),
+    listSchedulerNames: () => [],
     restart: () => {},
   });
   return { handle };
@@ -171,3 +172,28 @@ for (const name of ["a/b", "a b", "-a", "   ", "a`b"]) {
     assert.equal(content(), "名前が不正である。");
   });
 }
+
+test("run の autocomplete は listTasks の名前を返す", async () => {
+  const { handle } = setup({ listTasks: () => ["daily", "weekly"] });
+  const respond = mock.fn(async (_choices: unknown) => {});
+  const interaction: any = {
+    type: InteractionType.ApplicationCommandAutocomplete,
+    commandName: "todaimori",
+    isChatInputCommand: () => false,
+    isAutocomplete: () => true,
+    responded: false,
+    options: {
+      getSubcommandGroup: () => null,
+      getSubcommand: () => "run",
+      getFocused: () => ({ name: "name", value: "" }),
+    },
+    respond,
+  };
+
+  await handle(interaction);
+
+  assert.deepEqual(respond.mock.calls[0].arguments[0], [
+    { name: "daily", value: "daily" },
+    { name: "weekly", value: "weekly" },
+  ]);
+});
