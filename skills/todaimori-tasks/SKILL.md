@@ -16,11 +16,13 @@ workspace からの相対パスで `config/tasks/` である。無くてもよ�
 
 ## ファイル名
 
-`<label>.<名前>.md` と書く。名前は `.md` を除いた末尾の最後の `.` より後ろである。label は読み捨てる。label には用途の分かる語を自由に選ぶ (例: `review`、`summary`)。名前は command で打つ語なので、内容の分かる短い語にする。
+`<名前>.md` と書く。名前は command で打つ語なので、内容の分かる短い語にする (例: `review-pr`)。
+
+`<label>.<名前>.md` とも書ける。この場合の名前は最後の `.` より後ろで、label は読み捨てる。label を付けても command で打つ語は変わらないので、付けなくてよい。
 
 - 名前は `^[A-Za-z0-9][A-Za-z0-9_:-]*$` に合う必要がある。
 - `general.md` は共通設定用に予約済みである。名前 `general` は使えない (`foo.general.md` は誤りになる)。
-- 同じ名前を別の label で 2 つのファイルに書くと誤りになる。
+- 同じ名前を指すファイルが 2 つあると誤りになる (例: `review-pr.md` と `foo.review-pr.md`)。
 - 実行時の会話の ID は `<prefix>:task:<36 文字の UUID>:<場所の ID>:<名前>` になり、128 文字以内である必要がある。場所の ID は 20 桁として数える。名前は短くする。
 - `.` で始まるファイルと、`.md` 以外のファイルは無視される。
 
@@ -116,8 +118,8 @@ task を無くすには定義ファイルを消す。一時停止のキーは無
 どの例もそのまま `config/tasks/` に置ける。`general.md` の `model`・`effort` を前提にしている。
 
 - [examples/general.md](examples/general.md): 共通の model・effort と追加の指示。
-- [examples/review.pr.md](examples/review.pr.md): 本文で打った場所の変数を使う。
-- [examples/summary.recent.md](examples/summary.recent.md): model・effort・permissionMode を上書きする。
+- [examples/review-pr.md](examples/review-pr.md): 本文で打った場所の変数を使う。
+- [examples/summary-recent.md](examples/summary-recent.md): model・effort・permissionMode を上書きする。
 
 ## 典型的な誤り
 

@@ -606,6 +606,7 @@ test("examples/config をそのまま読み込める", async () => {
   const report = settings.schedulers.definitions.get("daily-weather");
   assert.equal(report?.mode, "ephemeral");
   assert.equal(report?.channel, "123456789012345678");
+  assert.ok(settings.tasks.definitions.has("review-pr"));
 });
 
 test("会話の skill の例をそのまま読み込める", async () => {
@@ -690,6 +691,42 @@ test("skill の例をそのまま読み込める", async () => {
   });
 
   assert.equal(names.length, 4);
+  for (const name of names) {
+    assert.ok(
+      skill.includes(`](examples/${name})`),
+      `SKILL.md に examples/${name} へのリンクが無い`,
+    );
+  }
+});
+
+test("task の skill の例をそのまま読み込める", async () => {
+  const skillDir = path.resolve(
+    import.meta.dirname,
+    "../../skills/todaimori-tasks",
+  );
+  const exampleDir = path.join(skillDir, "examples");
+  const names = (await readdir(exampleDir)).filter((n) => n.endsWith(".md"));
+  const files: Record<string, string> = { "conversations/general.md": GENERAL };
+  for (const name of names) {
+    files[`tasks/${name}`] = await readFile(
+      path.join(exampleDir, name),
+      "utf8",
+    );
+  }
+  const skill = await readFile(path.join(skillDir, "SKILL.md"), "utf8");
+
+  await withConfigDir(files, async (dir) => {
+    const settings = await loadSettings(dir, "discord");
+    const { definitions, general } = settings.tasks;
+
+    assert.equal(settings.warnings.length, 0);
+    assert.equal(general?.model, "example-model");
+    assert.equal(definitions.size, 2);
+    assert.ok(definitions.has("review-pr"));
+    assert.ok(definitions.has("summary-recent"));
+  });
+
+  assert.equal(names.length, 3);
   for (const name of names) {
     assert.ok(
       skill.includes(`](examples/${name})`),
@@ -1073,6 +1110,23 @@ test("loadSettings は tasks/ を読み込む", async () => {
       assert.equal("effort" in (plain ?? {}), false);
       // schedulers/ とは混ざらない。
       assert.equal(schedulers.definitions.size, 0);
+    },
+  );
+});
+
+test("loadSettings は label の無いファイル名の task を名前そのままで読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/review-pr.md": "本文",
+    },
+    async (dir) => {
+      const { tasks } = await loadSettings(dir, "discord");
+
+      const review = tasks.definitions.get("review-pr");
+      assert.equal(review?.body, "本文");
+      assert.equal(review?.path, path.join(dir, "tasks/review-pr.md"));
     },
   );
 });
