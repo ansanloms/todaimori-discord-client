@@ -18,10 +18,23 @@ export type SchedulerFileName =
   | { kind: "general" }
   | { kind: "definition"; name: string };
 
+// permissionMode の取りうる値。server の型との照合は src/bridge/send.ts で型検査に掛ける (settings/ は server/ を import できないため)。
+export const PERMISSION_MODES = [
+  "default",
+  "acceptEdits",
+  "bypassPermissions",
+  "plan",
+  "dontAsk",
+  "auto",
+] as const;
+
+export type PermissionMode = (typeof PERMISSION_MODES)[number];
+
 export type ConversationSettings = {
   path: string; // 絶対パス
   model?: string;
   effort?: string;
+  permissionMode?: PermissionMode;
   trigger?: "all" | "mention";
   mention?: boolean;
   body: string; // 無ければ ""
@@ -37,6 +50,7 @@ export type SchedulerGeneralSettings = {
   path: string;
   model?: string;
   effort?: string;
+  permissionMode?: PermissionMode;
   body: string;
 };
 
@@ -51,6 +65,7 @@ export type SchedulerDefinition = {
   channel?: string;
   model?: string;
   effort?: string;
+  permissionMode?: PermissionMode;
   body: string; // server の input。空は不可
 };
 
@@ -224,6 +239,21 @@ class Checker {
     return value;
   }
 
+  permissionMode(): PermissionMode | undefined {
+    const value = this.frontmatter.permissionMode;
+    if (value === undefined) {
+      return undefined;
+    }
+    const mode = PERMISSION_MODES.find((m) => m === value);
+    if (mode === undefined) {
+      this.fail(
+        `permissionMode は ${PERMISSION_MODES.join("・")} のいずれかである必要がある。`,
+      );
+      return undefined;
+    }
+    return mode;
+  }
+
   mention(): boolean | undefined {
     const value = this.frontmatter.mention;
     if (value === undefined) {
@@ -285,8 +315,14 @@ class Checker {
   }
 }
 
-const CONVERSATION_KEYS = ["model", "effort", "trigger", "mention"] as const;
-const SCHEDULER_GENERAL_KEYS = ["model", "effort"] as const;
+const CONVERSATION_KEYS = [
+  "model",
+  "effort",
+  "permissionMode",
+  "trigger",
+  "mention",
+] as const;
+const SCHEDULER_GENERAL_KEYS = ["model", "effort", "permissionMode"] as const;
 // 旧キー conversation は mode と channel に分かれた。未知のキーとは別の文面で知らせる。
 const OLD_SCHEDULER_KEY = "conversation";
 const SCHEDULER_KEYS = [
@@ -296,6 +332,7 @@ const SCHEDULER_KEYS = [
   "channel",
   "model",
   "effort",
+  "permissionMode",
 ] as const;
 
 function describeError(error: unknown): string {
@@ -372,6 +409,7 @@ export async function loadSettings(
     };
     const model = checker.string("model");
     const effort = checker.string("effort");
+    const permissionMode = checker.permissionMode();
     const trigger = checker.trigger();
     const mention = checker.mention();
     if (model !== undefined) {
@@ -379,6 +417,9 @@ export async function loadSettings(
     }
     if (effort !== undefined) {
       settings.effort = effort;
+    }
+    if (permissionMode !== undefined) {
+      settings.permissionMode = permissionMode;
     }
     if (trigger !== undefined) {
       settings.trigger = trigger;
@@ -451,11 +492,15 @@ export async function loadSettings(
       };
       const model = checker.string("model");
       const effort = checker.string("effort");
+      const permissionMode = checker.permissionMode();
       if (model !== undefined) {
         settings.model = model;
       }
       if (effort !== undefined) {
         settings.effort = effort;
+      }
+      if (permissionMode !== undefined) {
+        settings.permissionMode = permissionMode;
       }
       errors.push(...checker.problems);
       schedulerGeneral = settings;
@@ -477,16 +522,18 @@ export async function loadSettings(
     const channel = checker.channel();
     let model: string | undefined;
     let effort: string | undefined;
+    let permissionMode: PermissionMode | undefined;
     if (mode !== "conversation") {
       model = checker.string("model");
       effort = checker.string("effort");
+      permissionMode = checker.permissionMode();
     }
     if (mode === "conversation") {
-      // 会話の設定は conversations/ から決まるので、定期実行側の model・effort は効かない。
+      // 会話の設定は conversations/ から決まるので、定期実行側の model・effort・permissionMode は効かない。
       if (channel === undefined && !checker.has("channel")) {
         checker.fail("mode: conversation では channel が必須である。");
       }
-      for (const key of ["model", "effort"]) {
+      for (const key of ["model", "effort", "permissionMode"]) {
         if (checker.has(key)) {
           checker.fail(
             `mode: conversation では ${key} を書けない。会話の設定は conversations/ で決まる。`,
@@ -542,6 +589,9 @@ export async function loadSettings(
     }
     if (effort !== undefined) {
       definition.effort = effort;
+    }
+    if (permissionMode !== undefined) {
+      definition.permissionMode = permissionMode;
     }
     definitions.set(parsedName.name, definition);
   }

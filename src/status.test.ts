@@ -195,3 +195,26 @@ test("restartRequired は渡した値のまま返る", () => {
   assert.equal(status({ restartRequired: true }).restartRequired, true);
   assert.equal(status({ restartRequired: false }).restartRequired, false);
 });
+
+test("permissionMode は general の値が出て、個別ファイルが上書きする", () => {
+  const c = conversations(
+    { c2: { permissionMode: "plan" } },
+    {},
+    {
+      permissionMode: "acceptEdits",
+    },
+  );
+
+  assert.equal(status({ conversations: c }).permissionMode, "acceptEdits");
+  assert.equal(
+    status({
+      conversations: c,
+      place: { kind: "channel", channelId: "c2" },
+    }).permissionMode,
+    "plan",
+  );
+});
+
+test("permissionMode がどこにも無ければキーが無い", () => {
+  assert.equal("permissionMode" in status(), false);
+});

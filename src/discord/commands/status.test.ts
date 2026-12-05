@@ -169,3 +169,17 @@ test("ログを 1 行も出さない", async () => {
 
   assert.deepEqual(logs(), []);
 });
+
+test("permissionMode があれば effort の次の行に出す", async () => {
+  const text = await content(base({ permissionMode: "acceptEdits" }));
+  const lines = text.split("\n");
+
+  assert.equal(
+    lines[lines.indexOf("effort: `e`") + 1],
+    "permissionMode: `acceptEdits`",
+  );
+});
+
+test("permissionMode が無ければ行を出さない", async () => {
+  assert.doesNotMatch(await content(base()), /permissionMode/);
+});

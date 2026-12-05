@@ -1,7 +1,9 @@
+import type { InferRequestType } from "hono/client";
 import type { Notice } from "../discord/notice.ts";
 import type { Logger, LogAttributes } from "../logger.ts";
 import type { Api } from "../server/api.ts";
 import { DEFAULT_REQUEST_TIMEOUT_MS, readDetail } from "../server/http.ts";
+import { PERMISSION_MODES, type PermissionMode } from "../settings/load.ts";
 import type { ResolvedConversation } from "../settings/resolve.ts";
 import type { PreparedFile } from "./files.ts";
 import { replaceTemplateVariables } from "../settings/template.ts";
@@ -10,12 +12,16 @@ export type ConversationConfig = {
   model: string;
   effort: string;
   systemPrompt?: string;
+  permissionMode?: PermissionMode;
 };
 
-// PUT の config を作る。trigger は server に送らない。systemPrompt が無ければキーごと省く。
+// PUT の config を作る。trigger は server に送らない。systemPrompt と permissionMode が無ければキーごと省く。
 // systemPrompt のテンプレート変数は vars で置き換える。
 export function conversationConfig(
-  resolved: Pick<ResolvedConversation, "model" | "effort" | "systemPrompt">,
+  resolved: Pick<
+    ResolvedConversation,
+    "model" | "effort" | "systemPrompt" | "permissionMode"
+  >,
   vars: Record<string, string>,
 ): ConversationConfig {
   const config: ConversationConfig = {
@@ -25,8 +31,24 @@ export function conversationConfig(
   if (resolved.systemPrompt !== undefined) {
     config.systemPrompt = replaceTemplateVariables(resolved.systemPrompt, vars);
   }
+  if (resolved.permissionMode !== undefined) {
+    config.permissionMode = resolved.permissionMode;
+  }
   return config;
 }
+
+// server の PUT が受け取る config の型。
+type ServerConversationConfig = InferRequestType<
+  Api["conversations"][":id"]["$put"]
+>["json"]["config"];
+type ServerPermissionMode = NonNullable<
+  ServerConversationConfig["permissionMode"]
+>;
+
+// client の permissionMode の一覧が server の型と合っているかを型検査で確かめる。
+// 一覧に server が受けない値があれば satisfies が、server に一覧に無い値が増えれば下の satisfies が tsc で落ちる。
+PERMISSION_MODES satisfies readonly ServerPermissionMode[];
+true satisfies [ServerPermissionMode] extends [PermissionMode] ? true : never;
 
 export type SendRequest = {
   id: string; // 会話 ID

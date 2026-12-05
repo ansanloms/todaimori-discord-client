@@ -1,12 +1,12 @@
 ---
 name: todaimori-conversations
 description: >-
-  todaimori の会話の設定を、workspace の config/conversations/ に書く手順。チャンネルごと、またはチャンネルの下のスレッド全体の system prompt・model・effort・反応の条件 (trigger、mention) の追加・変更と、書いた設定が反映されたかの確認が対象。ユーザが明示的に頼んだときだけ使う。「このチャンネルの system prompt を変えて」「このチャンネルでは mention なしで反応して」「スレッドでは強いモデルを使って」などで使う。定期実行の定義 (config/schedulers/) は対象外である。
+  todaimori の会話の設定を、workspace の config/conversations/ に書く手順。チャンネルごと、またはチャンネルの下のスレッド全体の system prompt・model・effort・権限モード (permissionMode)・反応の条件 (trigger、mention) の追加・変更と、書いた設定が反映されたかの確認が対象。ユーザが明示的に頼んだときだけ使う。「このチャンネルの system prompt を変えて」「このチャンネルでは mention なしで反応して」「スレッドでは強いモデルを使って」などで使う。定期実行の定義 (config/schedulers/) は対象外である。
 ---
 
 # todaimori 会話の設定
 
-会話の設定は workspace の `config/conversations/` に置く md ファイルで書く。client が読み込み、チャンネルとスレッドの会話ごとに system prompt・model・effort・反応の条件を決める。
+会話の設定は workspace の `config/conversations/` に置く md ファイルで書く。client が読み込み、チャンネルとスレッドの会話ごとに system prompt・model・effort・権限モード (permissionMode)・反応の条件を決める。
 
 ## 置き場所
 
@@ -30,16 +30,19 @@ workspace からの相対パスで `config/conversations/` である。
 
 先頭の `---` で挟んだ YAML。frontmatter ごと省いてもよい。未知のキーは誤りになる。
 
-| キー      | 必須             | 内容                                                                                                                                                                                   |
-| --------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `model`   | general では必須 | 空でない文字列。使うモデル。省くと、個別ファイルは general の値。                                                                                                                      |
-| `effort`  | general では必須 | 空でない文字列。推論の強さ。省くと、個別ファイルは general の値。                                                                                                                      |
-| `trigger` | 任意             | `all` か `mention`。`mention` は bot への mention (ユーザかロール) を含む発言だけに反応する。`all` は許可された人の全発言に反応する。省くと general の値、general も省けば `mention`。 |
-| `mention` | 任意             | `true` か `false`。`true` は応答の先頭で、応答を起こした発言者に mention を付ける。`false` は付けない。省くと general の値、general も省けば `true`。                                  |
+| キー             | 必須             | 内容                                                                                                                                                                                   |
+| ---------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`          | general では必須 | 空でない文字列。使うモデル。省くと、個別ファイルは general の値。                                                                                                                      |
+| `effort`         | general では必須 | 空でない文字列。推論の強さ。省くと、個別ファイルは general の値。                                                                                                                      |
+| `permissionMode` | 任意             | 権限モード。値は次の 6 つのどれか。省くと、個別ファイルは general の値、general も省けば server の既定 (`default`)。                                                                   |
+| `trigger`        | 任意             | `all` か `mention`。`mention` は bot への mention (ユーザかロール) を含む発言だけに反応する。`all` は許可された人の全発言に反応する。省くと general の値、general も省けば `mention`。 |
+| `mention`        | 任意             | `true` か `false`。`true` は応答の先頭で、応答を起こした発言者に mention を付ける。`false` は付けない。省くと general の値、general も省けば `true`。                                  |
 
 個別ファイルは書いたキーだけ general を上書きする。
 
-`model` と `effort` の値は client が検査せず、そのまま server へ渡す。server が受け付けない値だと、その会話の入力が送れず、Discord に送信の失敗が通知される。書く値が分からなければ、`general.md` の値を参考にするか、ユーザに確かめる。
+`model`・`effort` の値は client が検査せず、そのまま server へ渡す。server が受け付けない値だと、その会話の入力が送れず、Discord に送信の失敗が通知される。書く値が分からなければ、`general.md` の値を参考にするか、ユーザに確かめる。`permissionMode` の値は client が検査し、次の 6 つ以外は読み込みの誤りになる。
+
+`permissionMode` は権限モードで、値は `default`・`acceptEdits`・`bypassPermissions`・`plan`・`dontAsk`・`auto` である。省くと `default` になり、許可の規則に当たらない操作は Discord での承認待ちになる。`bypassPermissions` は確認を全部飛ばすので、使うかどうかはユーザが決める。agent がこのキーを自分の判断で足したり変えたりしてはならない。ユーザが明示して頼んだときだけ変える。
 
 ## 本文
 
@@ -80,7 +83,7 @@ frontmatter より後ろの本文が system prompt になる。general の本文
 
 ## 反映の時期
 
-- system prompt・model・effort は、既存の会話にもその会話の次の入力から効き、reset は要らない。理由: client が入力のたびに設定を server へ送り、変わっていれば server が置き換えて、次の実行が新しい設定を使う。
+- system prompt・model・effort・permissionMode は、既存の会話にもその会話の次の入力から効き、reset は要らない。理由: client が入力のたびに設定を server へ送り、変わっていれば server が置き換えて、次の実行が新しい設定を使う。
 - 起動時にどの会話も `all` を使っていない状態から `trigger: all` を初めて使うときは、client の再起動が要る。`notices` にその旨が出る。理由: 発言の本文を受け取る設定 (Discord の MessageContent intent) は起動時に固定される。
 - 再起動はユーザが slash command `/todaimori restart` で行う。agent は slash command を打てないので、ユーザに頼む。
 
@@ -106,6 +109,7 @@ frontmatter より後ろの本文が system prompt になる。general の本文
 - `未知のキー prompt がある。`: キー名を直すか、消す。
 - `trigger は "all" か "mention" である必要がある。`: `trigger` を `all` か `mention` にする。
 - `mention は真偽値である必要がある。`: `mention: false` のように引用符なしの真偽値にする。
+- `permissionMode は default・acceptEdits・bypassPermissions・plan・dontAsk・auto のいずれかである必要がある。`: 6 つの値のどれかに直す。
 - `チャンネル <ID> を指すファイルが重複している: <path1>, <path2>` (スレッドは `スレッド <ID> …`): 片方に統合して、もう片方を消す。
 - `必須のファイルが無い。`: `general.md` を足す。
 - `model は必須である。` (`effort` も同じ): general に書く。

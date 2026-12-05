@@ -13,6 +13,7 @@ import path from "node:path";
 import { test } from "node:test";
 import {
   loadSettings,
+  PERMISSION_MODES,
   parseConversationFileName,
   parseSchedulerFileName,
 } from "./load.ts";
@@ -877,5 +878,130 @@ test("loadSettings は mode: conversation の空の model には mode のエラ�
         },
       );
     },
+  );
+});
+
+test("loadSettings は permissionMode を会話と定期実行に載せ、書かなければ載せない", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md":
+        "---\nmodel: m\neffort: e\npermissionMode: acceptEdits\n---\n",
+      "conversations/a.111.md": "---\npermissionMode: plan\n---\n",
+      "conversations/b.222.md": "---\ntrigger: all\n---\n",
+      "conversations/111.thread.md": "---\npermissionMode: dontAsk\n---\n",
+      "schedulers/general.md":
+        "---\nmodel: sm\neffort: se\npermissionMode: auto\n---\n",
+      "schedulers/own.md":
+        "---\nschedule: s\npermissionMode: default\n---\n本文",
+      "schedulers/plain.md": "---\nschedule: s\n---\n本文",
+    },
+    async (dir) => {
+      const settings = await loadSettings(dir, "discord");
+      const { general, channels, threads } = settings.conversations;
+
+      assert.equal(general.permissionMode, "acceptEdits");
+      assert.equal(channels.get("111")?.permissionMode, "plan");
+      assert.equal("permissionMode" in (channels.get("222") ?? {}), false);
+      assert.equal(threads.get("111")?.permissionMode, "dontAsk");
+      assert.equal(settings.schedulers.general?.permissionMode, "auto");
+      const { definitions } = settings.schedulers;
+      assert.equal(definitions.get("own")?.permissionMode, "default");
+      assert.equal("permissionMode" in (definitions.get("plain") ?? {}), false);
+    },
+  );
+});
+
+test("loadSettings は permissionMode をどこにも書かなくても読み込める", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "schedulers/a.job.md": "---\nschedule: s\n---\n本文",
+    },
+    async (dir) => {
+      const settings = await loadSettings(dir, "discord");
+
+      assert.equal("permissionMode" in settings.conversations.general, false);
+      assert.equal(
+        "permissionMode" in (settings.schedulers.general ?? {}),
+        false,
+      );
+    },
+  );
+});
+
+test("loadSettings は permissionMode の 6 値をすべて受け付ける", async () => {
+  for (const value of PERMISSION_MODES) {
+    await withConfigDir(
+      {
+        "conversations/general.md": `---\nmodel: m\neffort: e\npermissionMode: ${value}\n---\n`,
+        "schedulers/general.md": `---\nmodel: m\neffort: e\npermissionMode: ${value}\n---\n`,
+        "schedulers/own.md": `---\nschedule: s\npermissionMode: ${value}\n---\n本文`,
+      },
+      async (dir) => {
+        const settings = await loadSettings(dir, "discord");
+        assert.equal(settings.conversations.general.permissionMode, value);
+        assert.equal(settings.schedulers.general?.permissionMode, value);
+        assert.equal(
+          settings.schedulers.definitions.get("own")?.permissionMode,
+          value,
+        );
+      },
+    );
+  }
+});
+
+test("loadSettings は一覧に無い permissionMode をエラーにする", async () => {
+  const value = "acceptedits";
+  await withConfigDir(
+    {
+      "conversations/general.md": `---\nmodel: m\neffort: e\npermissionMode: ${value}\n---\n`,
+    },
+    async (dir) => {
+      await assert.rejects(() => loadSettings(dir, "discord"), MODE_ERROR);
+    },
+  );
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": `---\nmodel: m\neffort: e\npermissionMode: ${value}\n---\n`,
+    },
+    async (dir) => {
+      await assert.rejects(() => loadSettings(dir, "discord"), MODE_ERROR);
+    },
+  );
+  await rejectsWith(`schedule: s\npermissionMode: ${value}`, MODE_ERROR);
+});
+
+const MODE_ERROR =
+  /permissionMode は default・acceptEdits・bypassPermissions・plan・dontAsk・auto のいずれかである必要がある。/;
+
+test("loadSettings は空文字と文字列でない permissionMode をエラーにする", async () => {
+  for (const value of ['""', "1", "true"]) {
+    await withConfigDir(
+      {
+        "conversations/general.md": `---\nmodel: m\neffort: e\npermissionMode: ${value}\n---\n`,
+      },
+      async (dir) => {
+        await assert.rejects(() => loadSettings(dir, "discord"), MODE_ERROR);
+      },
+    );
+    await withConfigDir(
+      {
+        "conversations/general.md": GENERAL,
+        "schedulers/general.md": `---\nmodel: m\neffort: e\npermissionMode: ${value}\n---\n`,
+      },
+      async (dir) => {
+        await assert.rejects(() => loadSettings(dir, "discord"), MODE_ERROR);
+      },
+    );
+    await rejectsWith(`schedule: s\npermissionMode: ${value}`, MODE_ERROR);
+  }
+});
+
+test("loadSettings は mode: conversation の permissionMode をエラーにする", async () => {
+  await rejectsWith(
+    'schedule: s\nmode: conversation\nchannel: "1"\npermissionMode: plan',
+    /mode: conversation では permissionMode を書けない/,
   );
 });
