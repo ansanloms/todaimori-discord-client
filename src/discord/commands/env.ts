@@ -21,6 +21,8 @@ export type Env = {
   runTask: (name: string, place: Place) => Promise<TaskRunResult>;
   // 手元の task の名前を辞書順で返す。
   listTasks: () => string[];
+  // 手元の定期実行の名前を辞書順で返す。
+  listSchedulerNames: () => string[];
   // 応答の送信を試みた後 (送信に失敗した場合も含む) に呼ぶ。接続を閉じ、終了コード 1 で終わる。
   restart: () => void;
 };

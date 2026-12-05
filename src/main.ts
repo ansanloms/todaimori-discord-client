@@ -214,6 +214,9 @@ async function run(config: Config) {
     // taskBridge は後で作るので遅延参照する。
     runTask: (name, place) => taskBridge.run(name, place),
     listTasks: () => taskBridge.list(),
+    // 再読み込みで settings が差し替わるので、呼ぶたびに読む。
+    listSchedulerNames: () =>
+      [...settings.schedulers.definitions.keys()].sort(),
     // lifecycle は後で作るので遅延参照する。応答の送信を試みた後 (送信に失敗した場合も含む) にだけ呼ばれ、その時には作り終えている。
     restart: () => {
       logger.info("slash command で再起動する。");
