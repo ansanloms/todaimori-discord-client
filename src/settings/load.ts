@@ -67,6 +67,8 @@ export type SchedulerDefinition = {
   model?: string;
   effort?: string;
   permissionMode?: PermissionMode;
+  // /todaimori scheduler trigger の候補に出す説明。1 行。
+  description?: string;
   body: string; // server の input。空は不可
 };
 
@@ -84,8 +86,28 @@ export type TaskDefinition = {
   model?: string;
   effort?: string;
   permissionMode?: PermissionMode;
+  // /todaimori task run の候補に出す説明。1 行。
+  description?: string;
   body: string; // 入力。空は不可
 };
+
+// 定義の名前と説明。候補の表示と一覧に使う。
+export type DefinitionSummary = { name: string; description?: string };
+
+// 名前をキーにした定義の Map から、名前の辞書順で名前と説明を返す。説明が無い定義では description を省く。
+export function definitionSummaries(
+  definitions: ReadonlyMap<string, { description?: string }>,
+): DefinitionSummary[] {
+  return [...definitions.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, definition]) => {
+      const summary: DefinitionSummary = { name };
+      if (definition.description !== undefined) {
+        summary.description = definition.description;
+      }
+      return summary;
+    });
+}
 
 export type Settings = {
   conversations: {
@@ -277,6 +299,19 @@ class Checker {
     return value;
   }
 
+  // 候補の表示名は 1 行でしか出せないので、行を分ける文字 (CR・LF・VT・FF・NEL・LS・PS) を含む説明は誤りにする。
+  description(): string | undefined {
+    const value = this.string("description");
+    if (value === undefined) {
+      return undefined;
+    }
+    if (/[\r\n\v\f\u0085\u2028\u2029]/.test(value)) {
+      this.fail("description は 1 行である必要がある。");
+      return undefined;
+    }
+    return value;
+  }
+
   requiredString(key: string): string | undefined {
     if (this.frontmatter[key] === undefined) {
       this.fail(`${key} は必須である。`);
@@ -381,7 +416,8 @@ const CONVERSATION_KEYS = [
   "mention",
 ] as const;
 const SCHEDULER_GENERAL_KEYS = ["model", "effort", "permissionMode"] as const;
-const TASK_KEYS = ["model", "effort", "permissionMode"] as const;
+const TASK_GENERAL_KEYS = ["model", "effort", "permissionMode"] as const;
+const TASK_KEYS = [...TASK_GENERAL_KEYS, "description"] as const;
 // 旧キー conversation は mode と channel に分かれた。未知のキーとは別の文面で知らせる。
 const OLD_SCHEDULER_KEY = "conversation";
 const SCHEDULER_KEYS = [
@@ -392,6 +428,7 @@ const SCHEDULER_KEYS = [
   "model",
   "effort",
   "permissionMode",
+  "description",
 ] as const;
 
 function describeError(error: unknown): string {
@@ -592,6 +629,7 @@ export async function loadSettings(
     const once = checker.once();
     const mode = checker.mode();
     const channel = checker.channel();
+    const description = checker.description();
     let model: string | undefined;
     let effort: string | undefined;
     let permissionMode: PermissionMode | undefined;
@@ -656,6 +694,9 @@ export async function loadSettings(
     if (channel !== undefined) {
       definition.channel = channel;
     }
+    if (description !== undefined) {
+      definition.description = description;
+    }
     if (model !== undefined) {
       definition.model = model;
     }
@@ -709,11 +750,18 @@ export async function loadSettings(
       continue;
     }
 
-    // general.md も定義も、使える frontmatter のキーは同じである。
-    const checker = new Checker(filePath, parsed.frontmatter, TASK_KEYS);
+    // description は名前を持つ定義だけに書ける。
+    const checker = new Checker(
+      filePath,
+      parsed.frontmatter,
+      parsedName.kind === "general" ? TASK_GENERAL_KEYS : TASK_KEYS,
+    );
     const model = checker.string("model");
     const effort = checker.string("effort");
     const permissionMode = checker.permissionMode();
+    // general.md の description は未知のキーの誤りだけにするので、検査しない。
+    const description =
+      parsedName.kind === "general" ? undefined : checker.description();
     errors.push(...checker.problems);
 
     if (parsedName.kind === "general") {
@@ -757,6 +805,9 @@ export async function loadSettings(
     }
     if (permissionMode !== undefined) {
       definition.permissionMode = permissionMode;
+    }
+    if (description !== undefined) {
+      definition.description = description;
     }
     taskDefinitions.set(parsedName.name, definition);
   }

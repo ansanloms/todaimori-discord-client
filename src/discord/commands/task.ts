@@ -4,7 +4,7 @@ import type { Env } from "./env.ts";
 
 export const task = new Commands<Env>()
   .command("list", "この client の task を一覧する。", async (c) => {
-    const names = c.env.listTasks();
+    const names = c.env.listTasks().map((t) => t.name);
     if (names.length === 0) {
       return c.text("この client の task は無い。");
     }
@@ -22,7 +22,10 @@ export const task = new Commands<Env>()
       {
         name: "name",
         description: "task の名前。",
-        candidates: (env) => env.listTasks(),
+        candidates: (env) =>
+          env
+            .listTasks()
+            .map(({ name, description }) => ({ value: name, description })),
       },
     ],
     async (c) => {

@@ -32,7 +32,10 @@ export const scheduler = new Commands<Env>()
       {
         name: "name",
         description: "定期実行の名前 (接頭辞を除く)。",
-        candidates: (env) => env.listSchedulerNames(),
+        candidates: (env) =>
+          env
+            .listLocalSchedulers()
+            .map(({ name, description }) => ({ value: name, description })),
       },
     ],
     async (c) => {

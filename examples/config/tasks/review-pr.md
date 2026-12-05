@@ -1,4 +1,6 @@
 ---
+# description は /todaimori task run の候補に出る。1 行で書く。
+description: 打った場所の変更を読み直して報告する
 # model・effort・permissionMode は省ける。省くと general.md の値になる。
 ---
 

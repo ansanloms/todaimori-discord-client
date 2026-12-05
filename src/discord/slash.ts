@@ -26,13 +26,16 @@ function fitContent(content: string): string {
   );
 }
 
+// autocomplete の候補。value は絞り込みと handler に届く値で、description は表示名に添える。
+export type Candidate = { value: string; description?: string };
+
 // 文字列の必須引数。name は Discord の制約 (小文字、1〜32 文字) に従う。検査は builder の setName が行う。
 // candidates を持つ引数は autocomplete になる。3 秒以内に応答する必要があるので、同期の関数に限る。
 // 候補は強制されないので、候補に無い値も handler に届く。
 export type StringOption<Env> = {
   name: string;
   description: string;
-  candidates?: (env: Env) => readonly string[];
+  candidates?: (env: Env) => readonly Candidate[];
 };
 
 export type Context<Env> = {
@@ -75,6 +78,15 @@ export type AutocompleteInteraction = {
 // autocomplete の候補の上限と、1 つの名前の長さの上限 (Discord の制約)。
 const MAX_CHOICES = 25;
 const MAX_CHOICE_LENGTH = 100;
+
+// 候補の表示名。説明があれば添え、上限を超えたら 99 文字に切って … を付ける。
+function choiceName(value: string, description: string | undefined): string {
+  const name = description === undefined ? value : `${value} — ${description}`;
+  if (name.length <= MAX_CHOICE_LENGTH) {
+    return name;
+  }
+  return `${truncate(name, MAX_CHOICE_LENGTH - 1)}…`;
+}
 
 type Entry<Env extends { logger: Logger }> =
   | {
@@ -328,12 +340,15 @@ export function slashCommand<Env extends { logger: Logger }>(
           const typed = focused.value.toLowerCase();
           const choices = candidates(env)
             .filter(
-              (candidate) =>
-                candidate.length <= MAX_CHOICE_LENGTH &&
-                candidate.toLowerCase().includes(typed),
+              ({ value }) =>
+                value.length <= MAX_CHOICE_LENGTH &&
+                value.toLowerCase().includes(typed),
             )
             .slice(0, MAX_CHOICES)
-            .map((candidate) => ({ name: candidate, value: candidate }));
+            .map(({ value, description }) => ({
+              name: choiceName(value, description),
+              value,
+            }));
           await interaction.respond(choices);
         } catch (error) {
           logger.error("候補の応答に失敗した。", {

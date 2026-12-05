@@ -37,6 +37,7 @@ workspace からの相対パスで `config/schedulers/` である。
 | `model`          | ephemeral では実質必須 | ephemeral でだけ書ける。conversation で書くと誤りになる。自身か `schedulers/general.md` のどちらかで決まらないと誤りになる。                                      |
 | `effort`         | ephemeral では実質必須 | `model` と同じ。                                                                                                                                                  |
 | `permissionMode` | 任意                   | ephemeral でだけ書ける。conversation で書くと誤りになる。値は次の 6 つのどれか。省くと `schedulers/general.md` の値、general も省けば server の既定 (`default`)。 |
+| `description`    | 任意                   | 1 行の文字列。`/todaimori scheduler trigger` の候補に `<名前> — <description>` の形で出る。どちらの `mode` でも書ける。server には送らない。                      |
 
 旧キー `conversation` は使えない。未知のキーも誤りになる。
 

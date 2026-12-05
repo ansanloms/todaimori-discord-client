@@ -4,6 +4,7 @@ import { InteractionType } from "discord.js";
 import { slashCommand } from "../slash.ts";
 import { task } from "./task.ts";
 import { collectingLogger } from "../../testing/logs.ts";
+import type { DefinitionSummary } from "../../settings/load.ts";
 import type { TaskRunResult } from "../../bridge/task.ts";
 import type { Place } from "../../settings/resolve.ts";
 
@@ -30,7 +31,7 @@ function fakeInteraction(subcommand: string, name?: string) {
 
 function setup(env: {
   runTask?: (name: string, place: Place) => Promise<TaskRunResult>;
-  listTasks?: () => string[];
+  listTasks?: () => DefinitionSummary[];
 }) {
   const { logger } = collectingLogger();
   const handle = slashCommand("todaimori", "説明。", task).handler({
@@ -45,14 +46,16 @@ function setup(env: {
     triggerScheduler: async () => 204,
     runTask: env.runTask ?? (async () => ({ kind: "ok" })),
     listTasks: env.listTasks ?? (() => []),
-    listSchedulerNames: () => [],
+    listLocalSchedulers: () => [],
     restart: () => {},
   });
   return { handle };
 }
 
 test("list は名前を 1 行ずつ出す", async () => {
-  const { handle } = setup({ listTasks: () => ["a", "b"] });
+  const { handle } = setup({
+    listTasks: () => [{ name: "a" }, { name: "b", description: "説明" }],
+  });
   const { interaction, content } = fakeInteraction("list");
 
   await handle(interaction);
@@ -173,8 +176,13 @@ for (const name of ["a/b", "a b", "-a", "   ", "a`b"]) {
   });
 }
 
-test("run の autocomplete は listTasks の名前を返す", async () => {
-  const { handle } = setup({ listTasks: () => ["daily", "weekly"] });
+test("run の autocomplete は listTasks の名前を返し、説明があれば表示名に添える", async () => {
+  const { handle } = setup({
+    listTasks: () => [
+      { name: "daily", description: "毎日の確認" },
+      { name: "weekly" },
+    ],
+  });
   const respond = mock.fn(async (_choices: unknown) => {});
   const interaction: any = {
     type: InteractionType.ApplicationCommandAutocomplete,
@@ -193,7 +201,7 @@ test("run の autocomplete は listTasks の名前を返す", async () => {
   await handle(interaction);
 
   assert.deepEqual(respond.mock.calls[0].arguments[0], [
-    { name: "daily", value: "daily" },
+    { name: "daily — 毎日の確認", value: "daily" },
     { name: "weekly", value: "weekly" },
   ]);
 });

@@ -5,7 +5,8 @@ import type { TemplateVars } from "../discord/template-vars.ts";
 import type { Logger } from "../logger.ts";
 import type { Api } from "../server/api.ts";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "../server/http.ts";
-import type { Settings } from "../settings/load.ts";
+import { definitionSummaries } from "../settings/load.ts";
+import type { DefinitionSummary, Settings } from "../settings/load.ts";
 import type { Place } from "../settings/resolve.ts";
 import { newRunId as defaultNewRunId } from "../settings/schedulerId.ts";
 import { replaceTemplateVariables } from "../settings/template.ts";
@@ -48,8 +49,8 @@ export type TaskRunResult =
 export type TaskBridge = {
   // 打った場所を届け先にした一時的な会話へ、名前の task の入力を送る。送信の成否まで待つ。例外は投げない。
   run(name: string, place: Place): Promise<TaskRunResult>;
-  // 定義の名前を辞書順で返す。
-  list(): string[];
+  // 定義の名前と説明を、名前の辞書順で返す。
+  list(): DefinitionSummary[];
   // 同期で返す。処理は裏で行い、例外は投げない。
   onEvent(event: ServerEvent): void;
 };
@@ -191,7 +192,7 @@ export function createTaskBridge(options: TaskBridgeOptions): TaskBridge {
 
   return {
     run,
-    list: () => [...tasks().definitions.keys()].sort(),
+    list: () => definitionSummaries(tasks().definitions),
     onEvent(event) {
       try {
         if (event.type === "conversation.idle") {
