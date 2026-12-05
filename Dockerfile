@@ -19,6 +19,15 @@ RUN <<EOF
 	rm -rf /var/lib/apt/lists/*
 EOF
 
+# ベースイメージの node ユーザを todaimori に改名する。アプリと関係のない node という名前を、
+# コンテナの中 (/etc/passwd とホームディレクトリ) に出さないため。
+# uid・gid は 1000 のまま保つ。設定ディレクトリ /config は server も書き換えるので、uid を server のコンテナと揃える。
+RUN <<EOF
+	set -e
+	groupmod --new-name todaimori node
+	usermod --login todaimori --home /home/todaimori --move-home node
+EOF
+
 WORKDIR /app
 
 # 依存の層を cache に乗せるため、manifest を先に置いて npm ci を実行し、src は後で置く。
@@ -40,7 +49,7 @@ COPY src ./src
 # server を指す URL を実行時に渡す。
 ENV NODE_ENV=production TODAIMORI_CONFIG_DIR=/config
 
-# node ユーザ (uid・gid 1000)。hadolint DL3066 のため数値で指定する。
+# todaimori ユーザ (uid・gid 1000)。hadolint DL3066 のため数値で指定する。
 USER 1000:1000
 
 ENTRYPOINT ["tini", "--"]
