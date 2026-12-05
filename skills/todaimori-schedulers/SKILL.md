@@ -14,11 +14,15 @@ workspace からの相対パスで `config/schedulers/` である。
 
 ## ファイル名
 
-`<label>.<名前>.md` と書く。名前は `.md` を除いた末尾の最後の `.` より後ろである。label は読み捨てる。1 回だけ発火する定義は `once.<名前>.md` と書く習慣にする。1 回だけ発火するかを決めるのは `once: true` のキーで、ファイル名の `once.` ではない。それ以外の定義では、label に用途の分かる語を自由に選ぶ (例: `report`、`greeting`)。名前は内容の分かる短い語にし、once では日付を含める (例: `once.meeting-20261205.md`)。
+`<名前>.md` と書く。名前は `/todaimori scheduler trigger` で打つ語にもなるので、内容の分かる短い語にする (例: `daily-weather`)。
+
+`<label>.<名前>.md` とも書ける。この場合の名前は最後の `.` より後ろで、label は読み捨てる。label を付けても名前は変わらないので、付けなくてよい。
+
+1 回だけ発火する定義は、目印として `once.<名前>.md` と書いてもよい (例: `once.meeting-20261205.md`)。1 回だけ発火するかを決めるのは `once: true` のキーで、ファイル名の `once.` ではない。once の名前には日付を含める。
 
 - 名前は `^[A-Za-z0-9][A-Za-z0-9_:-]*$` に合う必要がある。
 - `general.md` は共通設定用に予約済みである。名前 `general` は使えない (`foo.general.md` は誤りになる)。
-- 同じ名前を別の label で 2 つのファイルに書くと誤りになる。
+- 同じ名前を指すファイルが 2 つあると誤りになる (例: `daily-weather.md` と `foo.daily-weather.md`)。
 - 発火時の一時的な会話の ID は `<prefix>:sched:<runId>:<channel>:<名前>` になり、128 文字以内である必要がある。runId は 36 文字の UUID で、channel は投稿先で、省けば空になる。名前は短くする。
 - `.` で始まるファイルと、`.md` 以外のファイルは無視される。
 
@@ -88,8 +92,8 @@ server の `POST /schedulers/<prefix>:<名前>/trigger` で発火できる。pre
 どの例もそのまま `config/schedulers/` に置ける。ただし once の例は `general.md` の `model`・`effort` を前提にしていて、日付は書き換えて使う。
 
 - [examples/general.md](examples/general.md): 共通の model・effort と追加の指示。
-- [examples/report.daily-weather.md](examples/report.daily-weather.md): ephemeral。投稿先を指定し、model・effort を上書きする。
-- [examples/greeting.morning.md](examples/greeting.morning.md): conversation。channel の会話へ入力を足す。
+- [examples/daily-weather.md](examples/daily-weather.md): ephemeral。投稿先を指定し、model・effort を上書きする。
+- [examples/morning.md](examples/morning.md): conversation。channel の会話へ入力を足す。
 - [examples/once.reminder-20261205.md](examples/once.reminder-20261205.md): 1 回だけ発火する。
 
 ## 典型的な誤り
