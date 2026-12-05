@@ -16,6 +16,7 @@ import {
   PERMISSION_MODES,
   parseConversationFileName,
   parseSchedulerFileName,
+  parseTaskFileName,
 } from "./load.ts";
 
 test("conversations の general.md は general になる", () => {
@@ -605,6 +606,7 @@ test("examples/config をそのまま読み込める", async () => {
   const report = settings.schedulers.definitions.get("daily-weather");
   assert.equal(report?.mode, "ephemeral");
   assert.equal(report?.channel, "123456789012345678");
+  assert.ok(settings.tasks.definitions.has("review-pr"));
 });
 
 test("会話の skill の例をそのまま読み込める", async () => {
@@ -689,6 +691,42 @@ test("skill の例をそのまま読み込める", async () => {
   });
 
   assert.equal(names.length, 4);
+  for (const name of names) {
+    assert.ok(
+      skill.includes(`](examples/${name})`),
+      `SKILL.md に examples/${name} へのリンクが無い`,
+    );
+  }
+});
+
+test("task の skill の例をそのまま読み込める", async () => {
+  const skillDir = path.resolve(
+    import.meta.dirname,
+    "../../skills/todaimori-tasks",
+  );
+  const exampleDir = path.join(skillDir, "examples");
+  const names = (await readdir(exampleDir)).filter((n) => n.endsWith(".md"));
+  const files: Record<string, string> = { "conversations/general.md": GENERAL };
+  for (const name of names) {
+    files[`tasks/${name}`] = await readFile(
+      path.join(exampleDir, name),
+      "utf8",
+    );
+  }
+  const skill = await readFile(path.join(skillDir, "SKILL.md"), "utf8");
+
+  await withConfigDir(files, async (dir) => {
+    const settings = await loadSettings(dir, "discord");
+    const { definitions, general } = settings.tasks;
+
+    assert.equal(settings.warnings.length, 0);
+    assert.equal(general?.model, "example-model");
+    assert.equal(definitions.size, 2);
+    assert.ok(definitions.has("review-pr"));
+    assert.ok(definitions.has("summary-recent"));
+  });
+
+  assert.equal(names.length, 3);
   for (const name of names) {
     assert.ok(
       skill.includes(`](examples/${name})`),
@@ -1003,5 +1041,220 @@ test("loadSettings は mode: conversation の permissionMode をエラーにす�
   await rejectsWith(
     'schedule: s\nmode: conversation\nchannel: "1"\npermissionMode: plan',
     /mode: conversation では permissionMode を書けない/,
+  );
+});
+
+test("tasks の general.md は general になる", () => {
+  assert.deepEqual(parseTaskFileName("general.md", "discord"), {
+    kind: "general",
+  });
+});
+
+test("tasks のファイル名の最後の区切りを名前にする", () => {
+  assert.deepEqual(parseTaskFileName("レビュー.review.md", "discord"), {
+    kind: "definition",
+    name: "review",
+  });
+  assert.deepEqual(parseTaskFileName("a:b_c-d.md", "discord"), {
+    kind: "definition",
+    name: "a:b_c-d",
+  });
+});
+
+test("tasks の名前が general なら予約済みとしてエラーを投げる", () => {
+  assert.throws(
+    () => parseTaskFileName("x.general.md", "discord"),
+    /general.*予約済み/,
+  );
+});
+
+test("tasks の名前が不正ならエラーを投げる", () => {
+  assert.throws(() => parseTaskFileName("x.-a.md", "discord"), /英数字/);
+  assert.throws(() => parseTaskFileName("x.a b.md", "discord"), /英数字/);
+});
+
+test("tasks の ID は場所の ID を 20 桁と見て、ちょうど 128 文字なら通り、129 文字ならエラーを投げる", () => {
+  // "discord:task:" は 13 文字、runId は 36 文字、場所の ID は 20 文字、その間と後ろの ":" は 2 文字。
+  const ok = "a".repeat(128 - 13 - 36 - 20 - 2);
+  assert.deepEqual(parseTaskFileName(`${ok}.md`, "discord"), {
+    kind: "definition",
+    name: ok,
+  });
+  assert.throws(() => parseTaskFileName(`${ok}a.md`, "discord"), /128/);
+});
+
+const TASK_GENERAL = "---\nmodel: tm\neffort: te\n---\nタスクの指示";
+
+test("loadSettings は tasks/ を読み込む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/レビュー.review.md":
+        "---\nmodel: own-m\npermissionMode: plan\n---\n{{discord.channel.name}} を見ろ",
+      "tasks/plain.md": "本文",
+    },
+    async (dir) => {
+      const { tasks, schedulers } = await loadSettings(dir, "discord");
+
+      assert.equal(tasks.general?.model, "tm");
+      assert.equal(tasks.general?.effort, "te");
+      assert.equal(tasks.general?.body, "タスクの指示");
+      const review = tasks.definitions.get("review");
+      assert.equal(review?.model, "own-m");
+      assert.equal(review?.permissionMode, "plan");
+      assert.equal(review?.body, "{{discord.channel.name}} を見ろ");
+      assert.equal(review?.path, path.join(dir, "tasks/レビュー.review.md"));
+      const plain = tasks.definitions.get("plain");
+      assert.equal("model" in (plain ?? {}), false);
+      assert.equal("effort" in (plain ?? {}), false);
+      // schedulers/ とは混ざらない。
+      assert.equal(schedulers.definitions.size, 0);
+    },
+  );
+});
+
+test("loadSettings は label の無いファイル名の task を名前そのままで読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/review-pr.md": "本文",
+    },
+    async (dir) => {
+      const { tasks } = await loadSettings(dir, "discord");
+
+      const review = tasks.definitions.get("review-pr");
+      assert.equal(review?.body, "本文");
+      assert.equal(review?.path, path.join(dir, "tasks/review-pr.md"));
+    },
+  );
+});
+
+test("loadSettings は tasks/ が無くても読み込める", async () => {
+  await withConfigDir({ "conversations/general.md": GENERAL }, async (dir) => {
+    const { tasks } = await loadSettings(dir, "discord");
+
+    assert.equal(tasks.general, null);
+    assert.equal(tasks.definitions.size, 0);
+  });
+});
+
+test("loadSettings は task の未知のキーを許さない", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/a.md": "---\nschedule: s\n---\n本文",
+      "tasks/b.md": '---\nchannel: "1"\n---\n本文',
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) =>
+          /tasks\/a\.md.*未知のキー schedule/.test(error.message) &&
+          /tasks\/b\.md.*未知のキー channel/.test(error.message),
+      );
+    },
+  );
+});
+
+test("loadSettings は task の本文が空ならエラーを投げる", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/a.md": "---\nmodel: m\n---\n",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        /tasks\/a\.md.*本文が空/,
+      );
+    },
+  );
+});
+
+test("loadSettings は tasks/general.md の本文が空でも通す", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "tasks/general.md": "---\nmodel: tm\neffort: te\n---\n",
+      "tasks/a.md": "本文",
+    },
+    async (dir) => {
+      const { tasks } = await loadSettings(dir, "discord");
+      assert.equal(tasks.general?.body, "");
+    },
+  );
+});
+
+test("loadSettings は task の名前の誤りと重複をエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/x.general.md": "本文",
+      "tasks/x.-bad.md": "本文",
+      "tasks/a.same.md": "本文",
+      "tasks/b.same.md": "本文",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) =>
+          /x\.general\.md.*予約済み/.test(error.message) &&
+          /x\.-bad\.md.*英数字/.test(error.message) &&
+          /task same を指すファイルが重複している/.test(error.message),
+      );
+    },
+  );
+});
+
+test("loadSettings は task の model と effort が決まらなければエラーを投げる", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "tasks/a.md": "---\nmodel: m\n---\n本文",
+      "tasks/b.md": "---\neffort: e\n---\n本文",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) =>
+          /tasks\/a\.md.*effort が決まらない/.test(error.message) &&
+          /tasks\/b\.md.*model が決まらない/.test(error.message),
+      );
+    },
+  );
+});
+
+test("loadSettings は general.md が model と effort を持てば task は何も書かなくてよい", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/a.md": "本文",
+    },
+    async (dir) => {
+      const { tasks } = await loadSettings(dir, "discord");
+      assert.equal(tasks.definitions.size, 1);
+    },
+  );
+});
+
+test("loadSettings は task の permissionMode の不正な値をエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/a.md": "---\npermissionMode: nope\n---\n本文",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        /tasks\/a\.md.*permissionMode/,
+      );
+    },
   );
 });

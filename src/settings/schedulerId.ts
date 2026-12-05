@@ -20,24 +20,26 @@ export function newRunId(): string {
   return randomUUID();
 }
 
-// 一時的な会話の ID `<接頭辞>:sched:<runId>:<channel>:<名前>`。
+// 一時的な会話の ID `<接頭辞>:<tag>:<runId>:<channel>:<名前>` の組み立て。定期実行 (sched) と task が共有する。
 // channel は投稿先の channel ID で、無ければ空にする。名前は ":" を含みうるので最後に置く。
-export function schedulerConversationId(
+export function buildTemporaryConversationId(
   idPrefix: string,
+  tag: string,
   runId: string,
   channel: string | undefined,
   name: string,
 ): string {
-  return `${idPrefix}:sched:${runId}:${channel ?? ""}:${name}`;
+  return `${idPrefix}:${tag}:${runId}:${channel ?? ""}:${name}`;
 }
 
-// schedulerConversationId の逆。新しい形式に分解できるときだけ値を返す。
-// channel が空なら undefined を入れる。旧形式 (channel を持たない ID) とほかの形は、分解できなければ undefined を返す。
-export function parseSchedulerConversationId(
+// buildTemporaryConversationId の逆。分解できるときだけ値を返す。
+// channel が空なら undefined を入れる。分解できなければ undefined を返す。
+export function parseTemporaryConversationId(
   idPrefix: string,
+  tag: string,
   id: string,
 ): { runId: string; channel: string | undefined; name: string } | undefined {
-  const head = `${idPrefix}:sched:`;
+  const head = `${idPrefix}:${tag}:`;
   if (!id.startsWith(head)) {
     return undefined;
   }
@@ -64,4 +66,24 @@ export function parseSchedulerConversationId(
     return undefined;
   }
   return { runId, channel: channelPart, name };
+}
+
+// 一時的な会話の ID `<接頭辞>:sched:<runId>:<channel>:<名前>`。
+// channel は投稿先の channel ID で、無ければ空にする。名前は ":" を含みうるので最後に置く。
+export function schedulerConversationId(
+  idPrefix: string,
+  runId: string,
+  channel: string | undefined,
+  name: string,
+): string {
+  return buildTemporaryConversationId(idPrefix, "sched", runId, channel, name);
+}
+
+// schedulerConversationId の逆。新しい形式に分解できるときだけ値を返す。
+// channel が空なら undefined を入れる。旧形式 (channel を持たない ID) とほかの形は、分解できなければ undefined を返す。
+export function parseSchedulerConversationId(
+  idPrefix: string,
+  id: string,
+): { runId: string; channel: string | undefined; name: string } | undefined {
+  return parseTemporaryConversationId(idPrefix, "sched", id);
 }

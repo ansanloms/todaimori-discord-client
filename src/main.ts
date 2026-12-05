@@ -1,5 +1,6 @@
 import { createInputBridge } from "./bridge/input.ts";
 import { createSchedulerBridge } from "./bridge/scheduler.ts";
+import { createTaskBridge } from "./bridge/task.ts";
 import { createSender } from "./bridge/send.ts";
 import { createApi } from "./server/api.ts";
 import { createBot, loginAndWaitReady, onceReady } from "./discord/bot.ts";
@@ -64,6 +65,7 @@ async function run(config: Config) {
     "todaimori.settings.channel_count": settings.conversations.channels.size,
     "todaimori.settings.thread_count": settings.conversations.threads.size,
     "todaimori.settings.scheduler_count": settings.schedulers.definitions.size,
+    "todaimori.settings.task_count": settings.tasks.definitions.size,
   });
 
   const api = createApi(config.serverUrl);
@@ -148,6 +150,8 @@ async function run(config: Config) {
             outcome.settings.conversations.threads.size,
           "todaimori.settings.scheduler_count":
             outcome.settings.schedulers.definitions.size,
+          "todaimori.settings.task_count":
+            outcome.settings.tasks.definitions.size,
         });
         logSync("定期実行を server と揃えた。", outcome.sync);
         break;
@@ -207,6 +211,9 @@ async function run(config: Config) {
       ),
     listSchedulers: () => listAllSchedulers(schedulerApi),
     triggerScheduler: async (id) => (await schedulerApi.trigger(id)).status,
+    // taskBridge は後で作るので遅延参照する。
+    runTask: (name, place) => taskBridge.run(name, place),
+    listTasks: () => taskBridge.list(),
     // lifecycle は後で作るので遅延参照する。応答の送信を試みた後 (送信に失敗した場合も含む) にだけ呼ばれ、その時には作り終えている。
     restart: () => {
       logger.info("slash command で再起動する。");
@@ -306,6 +313,17 @@ async function run(config: Config) {
     logger,
     templateVars,
   });
+  const taskBridge = createTaskBridge({
+    api,
+    idPrefix: config.idPrefix,
+    guildId: config.guildId,
+    tasks: () => settings.tasks,
+    sender,
+    lookupPlace: discordPlaces(client),
+    queue: createSerialQueue(),
+    logger,
+    templateVars,
+  });
 
   const watchAbort = new AbortController();
 
@@ -364,6 +382,7 @@ async function run(config: Config) {
             }
             // 状態に idle を当ててから bridge に渡す。
             schedulerBridge.onEvent(event);
+            taskBridge.onEvent(event);
             poster.onEvent(event);
             speakers.onEvent(event);
             approvals.onEvent(event, { duplicate });

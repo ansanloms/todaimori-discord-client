@@ -40,6 +40,8 @@ test("再起動する旨を返し、応答を送り終えた後に restart を 1
     },
     listSchedulers: async () => ({ status: 200, items: [] }),
     triggerScheduler: async () => 204,
+    runTask: async () => ({ kind: "ok" }),
+    listTasks: () => [],
     restart: restartEnv,
   });
 

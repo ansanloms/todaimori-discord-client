@@ -2,6 +2,7 @@ import type { Logger } from "../../logger.ts";
 import type { ResetOutcome } from "../../bridge/input.ts";
 import type { SchedulerItem } from "../../server/schedulers.ts";
 import type { ConversationStatus } from "../../status.ts";
+import type { TaskRunResult } from "../../bridge/task.ts";
 import type { Place } from "../../settings/resolve.ts";
 
 export type Env = {
@@ -16,6 +17,10 @@ export type Env = {
   listSchedulers: () => Promise<{ status: number; items: SchedulerItem[] }>;
   // server の応答の status を返す。
   triggerScheduler: (id: string) => Promise<number>;
+  // task を場所へ流す。reject しない。
+  runTask: (name: string, place: Place) => Promise<TaskRunResult>;
+  // 手元の task の名前を辞書順で返す。
+  listTasks: () => string[];
   // 応答の送信を試みた後 (送信に失敗した場合も含む) に呼ぶ。接続を閉じ、終了コード 1 で終わる。
   restart: () => void;
 };
