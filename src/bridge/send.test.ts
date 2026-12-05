@@ -139,3 +139,35 @@ test("send: rejected は入力の POST が 2xx 以外の応答のときだけ付
   assert.equal(postThrew.ok, false);
   assert.equal("rejected" in postThrew, false);
 });
+
+test("send: permissionMode があれば PUT の config に載せ、無ければキーごと送らない", async () => {
+  const { logger } = collectingLogger("DEBUG");
+  const configs: unknown[] = [];
+  const fetchFn = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    const request = new Request(input, init);
+    if (request.method === "PUT") {
+      configs.push(JSON.parse(await request.text()).config);
+      return new Response(null, { status: 201 });
+    }
+    return new Response(null, { status: 202 });
+  }) as typeof fetch;
+  const sender = createSender({
+    api: createApi("http://server.test", { fetch: fetchFn }),
+    logger,
+  });
+  const base = { id: "d:100", text: "hi", context: {} };
+
+  await sender.send({
+    ...base,
+    config: { model: "m", effort: "e", permissionMode: "plan" },
+  });
+  await sender.send({ ...base, config: { model: "m", effort: "e" } });
+
+  assert.deepEqual(configs, [
+    { model: "m", effort: "e", permissionMode: "plan" },
+    { model: "m", effort: "e" },
+  ]);
+});

@@ -8,7 +8,11 @@ import type { PlaceLookup } from "../discord/place.ts";
 import type { SerialQueue } from "../discord/queue.ts";
 import type { TemplateVars } from "../discord/template-vars.ts";
 import { createApi } from "../server/api.ts";
-import type { SchedulerDefinition, Settings } from "../settings/load.ts";
+import type {
+  PermissionMode,
+  SchedulerDefinition,
+  Settings,
+} from "../settings/load.ts";
 import { collectingLogger } from "../testing/logs.ts";
 
 // キーごとに処理を繋ぐ直列キュー。task が失敗しても次を止めない。
@@ -1014,4 +1018,68 @@ test("channel を持つ一時的な会話で model と effort を決められな
     notices[0]?.notice.kind === "scheduler-failure" && notices[0].notice.stage,
     "process",
   );
+});
+
+test("一時的な会話の permissionMode は、定義の値、general の値、定義が general を上書き、どこにも無ければキーなしの順で決まる", async () => {
+  const general = (permissionMode?: PermissionMode) => ({
+    path: "/schedulers/general.md",
+    model: "sched-model",
+    effort: "sched-effort",
+    body: "",
+    ...(permissionMode === undefined ? {} : { permissionMode }),
+  });
+  const config = async (
+    def: Partial<SchedulerDefinition>,
+    generalMode?: PermissionMode,
+  ) => {
+    const { calls, bridge } = setup({
+      defs: [definition({ name: "a", ...def })],
+      general: general(generalMode),
+    });
+    bridge.onEvent(triggered("d:a"));
+    await wait();
+    const body = calls[0]?.body as { config: Record<string, unknown> };
+    return body.config;
+  };
+
+  assert.equal(
+    (await config({ permissionMode: "plan" })).permissionMode,
+    "plan",
+  );
+  assert.equal((await config({}, "acceptEdits")).permissionMode, "acceptEdits");
+  assert.equal(
+    (await config({ permissionMode: "plan" }, "acceptEdits")).permissionMode,
+    "plan",
+  );
+  const none = await config({});
+  assert.equal("permissionMode" in none, false);
+});
+
+test("既存の会話への注入は会話の側の permissionMode を載せる", async () => {
+  const { calls, bridge } = setup({
+    defs: [
+      definition({ name: "a", mode: "conversation", channel: "thread-1" }),
+    ],
+    conversations: () => ({
+      ...conversations,
+      general: { ...conversations.general, permissionMode: "dontAsk" },
+    }),
+    lookup: async () => ({
+      kind: "ok",
+      guildId: "guild-1",
+      place: { kind: "thread", threadId: "thread-1", parentId: "chan-parent" },
+    }),
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(calls[0]?.body, {
+    config: {
+      model: "thread-model",
+      effort: "conv-effort",
+      systemPrompt: "会話の指示",
+      permissionMode: "dontAsk",
+    },
+  });
 });

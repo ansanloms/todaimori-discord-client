@@ -265,3 +265,24 @@ test("mention は general の値を使い、個別ファイルが上書きする
     false,
   );
 });
+
+test("permissionMode は general の値が出て、個別ファイルが上書きし、どこにも無ければキーが無い", () => {
+  const place = { kind: "channel", channelId: "c1" } as const;
+
+  const fromGeneral = resolveConversation(
+    conversations({ permissionMode: "acceptEdits" }),
+    place,
+  );
+  const overridden = resolveConversation(
+    conversations(
+      { permissionMode: "acceptEdits" },
+      { c1: { permissionMode: "plan" } },
+    ),
+    place,
+  );
+  const none = resolveConversation(conversations(), place);
+
+  assert.equal(fromGeneral.permissionMode, "acceptEdits");
+  assert.equal(overridden.permissionMode, "plan");
+  assert.equal("permissionMode" in none, false);
+});

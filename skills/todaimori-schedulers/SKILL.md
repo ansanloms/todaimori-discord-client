@@ -1,7 +1,7 @@
 ---
 name: todaimori-schedulers
 description: >-
-  todaimori の定期実行 (スケジューラ) の定義を、workspace の config/schedulers/ に書く手順。定期実行・リマインダ・cron 定義の追加・変更・削除、1 回だけ発火する予定の登録、書いた定義が反映されたかの確認、手動での試験発火が対象。「毎朝 9 時に〜して」「明日 10 時に一度だけ知らせて」「この定期実行を止めて」などで使う。会話ごとの設定 (config/conversations/) は対象外である。
+  todaimori の定期実行 (スケジューラ) の定義を、workspace の config/schedulers/ に書く手順。定期実行・リマインダ・cron 定義の追加・変更・削除、1 回だけ発火する予定の登録、権限モード (permissionMode) の指定、書いた定義が反映されたかの確認、手動での試験発火が対象。「毎朝 9 時に〜して」「明日 10 時に一度だけ知らせて」「この定期実行を止めて」などで使う。会話ごとの設定 (config/conversations/) は対象外である。
 ---
 
 # todaimori 定期実行の定義
@@ -24,16 +24,19 @@ workspace からの相対パスで `config/schedulers/` である。
 
 ## frontmatter
 
-| キー       | 必須                   | 内容                                                                                                                         |
-| ---------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `schedule` | 必須                   | 5 フィールドの cron。引用符で囲む。時刻帯は server の TZ である。                                                            |
-| `once`     | 任意                   | 真偽値。`true` なら、定期実行が発火した時点 (agent へ入力を送る前) に client が定義ファイルを消す。                          |
-| `mode`     | 任意                   | `ephemeral` (既定) は毎回新しい一時的な会話で実行する。`conversation` は channel の既存の会話へ入力を足す。                  |
-| `channel`  | conversation では必須  | 数字だけの文字列。必ず引用符で囲む。数値で書くと丸められるので誤りになる。ephemeral では投稿先で、省くと投稿しない。         |
-| `model`    | ephemeral では実質必須 | ephemeral でだけ書ける。conversation で書くと誤りになる。自身か `schedulers/general.md` のどちらかで決まらないと誤りになる。 |
-| `effort`   | ephemeral では実質必須 | `model` と同じ。                                                                                                             |
+| キー             | 必須                   | 内容                                                                                                                                                              |
+| ---------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schedule`       | 必須                   | 5 フィールドの cron。引用符で囲む。時刻帯は server の TZ である。                                                                                                 |
+| `once`           | 任意                   | 真偽値。`true` なら、定期実行が発火した時点 (agent へ入力を送る前) に client が定義ファイルを消す。                                                               |
+| `mode`           | 任意                   | `ephemeral` (既定) は毎回新しい一時的な会話で実行する。`conversation` は channel の既存の会話へ入力を足す。                                                       |
+| `channel`        | conversation では必須  | 数字だけの文字列。必ず引用符で囲む。数値で書くと丸められるので誤りになる。ephemeral では投稿先で、省くと投稿しない。                                              |
+| `model`          | ephemeral では実質必須 | ephemeral でだけ書ける。conversation で書くと誤りになる。自身か `schedulers/general.md` のどちらかで決まらないと誤りになる。                                      |
+| `effort`         | ephemeral では実質必須 | `model` と同じ。                                                                                                                                                  |
+| `permissionMode` | 任意                   | ephemeral でだけ書ける。conversation で書くと誤りになる。値は次の 6 つのどれか。省くと `schedulers/general.md` の値、general も省けば server の既定 (`default`)。 |
 
 旧キー `conversation` は使えない。未知のキーも誤りになる。
+
+`permissionMode` は権限モードで、値は `default`・`acceptEdits`・`bypassPermissions`・`plan`・`dontAsk`・`auto` である。省くと `default` になり、許可の規則に当たらない操作は Discord での承認待ちになる。`bypassPermissions` は確認を全部飛ばすので、使うかどうかはユーザが決める。agent がこのキーを自分の判断で足したり変えたりしてはならない。ユーザが明示して頼んだときだけ変える。値は client が読み込み時に検査し、この 6 つ以外は読み込みの誤りになる。
 
 特定の日時に 1 回だけ発火させるときは、`schedule` に分・時・日・月を書き (例: 12 月 5 日 9 時なら `"0 9 5 12 *"`)、`once: true` を付ける。cron に年は無いので、`once` を付けないと毎年発火する。
 
@@ -43,7 +46,7 @@ workspace からの相対パスで `config/schedulers/` である。
 
 ## general.md
 
-`schedulers/general.md` に書けるキーは `model` と `effort` だけである。本文は ephemeral の実行に足す共通の追加指示になり、ここにはテンプレート変数を書ける。
+`schedulers/general.md` に書けるキーは `model`・`effort`・`permissionMode` だけである。本文は ephemeral の実行に足す共通の追加指示になり、ここにはテンプレート変数を書ける。
 
 ## 書く手順
 
@@ -95,8 +98,9 @@ server の `POST /schedulers/<prefix>:<名前>/trigger` で発火できる。pre
 
 - `channel が数値になっている。丸められている恐れがあるので、引用符で囲んで文字列にする。`: `channel: "123..."` と引用符で囲む。
 - `mode: conversation では channel が必須である。`: channel を足す。
-- `mode: conversation では model を書けない。会話の設定は conversations/ で決まる。`: conversation から model・effort を消す。
+- `mode: conversation では model を書けない。会話の設定は conversations/ で決まる。`: conversation から model・effort・permissionMode を消す。文面の `model` の部分は書いたキーの名前 (`effort`・`permissionMode`) になる。
 - `model が決まらない。自身か .../schedulers/general.md に書く。`: ephemeral に model・effort を足すか、general.md に書く。
+- `permissionMode は default・acceptEdits・bypassPermissions・plan・dontAsk・auto のいずれかである必要がある。`: 6 つの値のどれかに直す。
 - `conversation は使えない。mode: conversation と channel に置き換える。`: 旧キーを置き換える。
 - `ファイル名 foo.general.md の名前 general は予約済みである。`: 別の名前にする。
 - `本文が空である。本文は server への input になる。`: 本文を書く。

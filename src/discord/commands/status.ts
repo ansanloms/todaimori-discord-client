@@ -19,6 +19,9 @@ export const status = new Commands<Env>().command(
       `承認待ち: ${s.approvalCount} 件、質問待ち: ${s.questionCount} 件`,
       `model: \`${s.model}\``,
       `effort: \`${s.effort}\``,
+      ...(s.permissionMode === undefined
+        ? []
+        : [`permissionMode: \`${s.permissionMode}\``]),
       `trigger: \`${s.trigger}\``,
       "設定のファイル:",
       ...s.files.map((file) => `- \`${file}\``),

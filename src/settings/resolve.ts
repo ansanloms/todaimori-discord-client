@@ -1,4 +1,4 @@
-import type { ConversationSettings, Settings } from "./load.ts";
+import type { ConversationSettings, PermissionMode, Settings } from "./load.ts";
 
 export type Place =
   | { kind: "channel"; channelId: string }
@@ -42,6 +42,7 @@ export type ResolvedConversation = {
   // 個別ファイルが在れば individual、無ければ general。ログにだけ使い、server へは送らない。
   source: "general" | "individual";
   systemPrompt?: string;
+  permissionMode?: PermissionMode;
 };
 
 // 場所に対応する個別ファイルを引く。thread は親の channel の thread 用ファイルだけを見る。
@@ -78,6 +79,10 @@ export function resolveConversation(
     .join("\n\n");
   if (systemPrompt !== "") {
     resolved.systemPrompt = systemPrompt;
+  }
+  const permissionMode = own?.permissionMode ?? general.permissionMode;
+  if (permissionMode !== undefined) {
+    resolved.permissionMode = permissionMode;
   }
   return resolved;
 }

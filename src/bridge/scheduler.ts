@@ -147,6 +147,10 @@ export function createSchedulerBridge(
     if (general !== null && general.body !== "") {
       config.systemPrompt = replaceTemplateVariables(general.body, vars);
     }
+    const permissionMode = definition.permissionMode ?? general?.permissionMode;
+    if (permissionMode !== undefined) {
+      config.permissionMode = permissionMode;
+    }
     return config;
   };
 
@@ -303,7 +307,7 @@ export function createSchedulerBridge(
     }
     const notifyFailure = failureNotifier(id, definition, attributes);
     try {
-      // trigger は見ない。定期実行側の model・effort と schedulers/general.md も使わない。
+      // trigger は見ない。定期実行側の model・effort・permissionMode と schedulers/general.md も使わない。
       const resolved = resolveConversation(conversations(), place);
       const result = await sender.send({
         id,

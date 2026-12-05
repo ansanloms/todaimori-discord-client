@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { EventState } from "./server/state.ts";
-import type { Settings } from "./settings/load.ts";
+import type { PermissionMode, Settings } from "./settings/load.ts";
 import {
   conversationId,
   findOwn,
@@ -15,6 +15,7 @@ export type ConversationStatus = {
   questionCount: number;
   model: string;
   effort: string;
+  permissionMode?: PermissionMode;
   trigger: "all" | "mention";
   // 読んだ設定のファイル。設定ディレクトリからの相対パスで、general、個別の順に並べる。
   files: string[];
@@ -53,7 +54,7 @@ export function conversationStatus(
     .filter((p): p is string => p !== undefined)
     .map((p) => path.relative(deps.configDir, p));
 
-  return {
+  const result: ConversationStatus = {
     conversationId: id,
     state,
     approvalCount,
@@ -64,4 +65,8 @@ export function conversationStatus(
     files,
     restartRequired: deps.restartRequired,
   };
+  if (resolved.permissionMode !== undefined) {
+    result.permissionMode = resolved.permissionMode;
+  }
+  return result;
 }
