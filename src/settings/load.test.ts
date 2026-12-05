@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  definitionSummaries,
   loadSettings,
   PERMISSION_MODES,
   parseConversationFileName,
@@ -1257,4 +1258,177 @@ test("loadSettings は task の permissionMode の不正な値をエラーにす
       );
     },
   );
+});
+
+test("loadSettings は task の description を読み込み、書かなければ項目を作らない", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/a.md": "---\ndescription: 変更を読み直す\n---\n本文",
+      "tasks/b.md": "本文",
+    },
+    async (dir) => {
+      const { tasks } = await loadSettings(dir, "discord");
+
+      assert.equal(tasks.definitions.get("a")?.description, "変更を読み直す");
+      assert.equal("description" in (tasks.definitions.get("b") ?? {}), false);
+    },
+  );
+});
+
+test("loadSettings は定期実行の description を ephemeral と conversation の両方で読み込む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "schedulers/a.md": "---\nschedule: s\ndescription: 朝の通知\n---\n本文",
+      "schedulers/b.md":
+        '---\nschedule: s\nmode: conversation\nchannel: "1"\ndescription: 会話への通知\n---\n本文',
+      "schedulers/c.md": "---\nschedule: s\n---\n本文",
+    },
+    async (dir) => {
+      const { schedulers } = await loadSettings(dir, "discord");
+
+      assert.equal(schedulers.definitions.get("a")?.description, "朝の通知");
+      assert.equal(
+        schedulers.definitions.get("b")?.description,
+        "会話への通知",
+      );
+      assert.equal(
+        "description" in (schedulers.definitions.get("c") ?? {}),
+        false,
+      );
+    },
+  );
+});
+
+test("loadSettings は文字列でない・空・複数行の description をエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/a.md": "---\ndescription: 1\n---\n本文",
+      "tasks/b.md": '---\ndescription: "  "\n---\n本文',
+      "tasks/c.md": '---\ndescription: "一行目\\n二行目"\n---\n本文',
+      "schedulers/d.md":
+        "---\nschedule: s\ndescription: |\n  あ\n  い\n---\n本文",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) =>
+          /tasks\/a\.md.*description は空でない文字列/.test(error.message) &&
+          /tasks\/b\.md.*description は空でない文字列/.test(error.message) &&
+          /tasks\/c\.md.*description は 1 行である必要がある。/.test(
+            error.message,
+          ) &&
+          /schedulers\/d\.md.*description は 1 行である必要がある。/.test(
+            error.message,
+          ),
+      );
+    },
+  );
+});
+
+test("loadSettings は行区切りの文字を含む description をエラーにし、tab は通す", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/a.md": '---\ndescription: "a\\rb"\n---\n本文',
+      "tasks/b.md": '---\ndescription: "a\\u2028b"\n---\n本文',
+      "schedulers/c.md": '---\nschedule: s\ndescription: "a\\rb"\n---\n本文',
+      "schedulers/d.md":
+        '---\nschedule: s\ndescription: "a\\u2028b"\n---\n本文',
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) =>
+          /tasks\/a\.md.*description は 1 行である必要がある。/.test(
+            error.message,
+          ) &&
+          /tasks\/b\.md.*description は 1 行である必要がある。/.test(
+            error.message,
+          ) &&
+          /schedulers\/c\.md.*description は 1 行である必要がある。/.test(
+            error.message,
+          ) &&
+          /schedulers\/d\.md.*description は 1 行である必要がある。/.test(
+            error.message,
+          ),
+      );
+    },
+  );
+
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/a.md": '---\ndescription: "a\\tb"\n---\n本文',
+    },
+    async (dir) => {
+      const { tasks } = await loadSettings(dir, "discord");
+
+      assert.equal(tasks.definitions.get("a")?.description, "a\tb");
+    },
+  );
+});
+
+test("loadSettings は tasks/general.md の複数行の description を未知のキーの誤りだけにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "tasks/general.md": "---\ndescription: |\n  あ\n  い\n---\n共通",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) =>
+          /tasks\/general\.md.*未知のキー description/.test(error.message) &&
+          !error.message.includes("1 行である必要がある"),
+      );
+    },
+  );
+});
+
+test("loadSettings は general.md の description を未知のキーとしてエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": "---\ndescription: x\n---\n共通",
+      "tasks/general.md": "---\ndescription: x\n---\n共通",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) =>
+          /schedulers\/general\.md.*未知のキー description/.test(
+            error.message,
+          ) && /tasks\/general\.md.*未知のキー description/.test(error.message),
+      );
+    },
+  );
+});
+
+test("definitionSummaries は名前の辞書順で返し、description が無い定義では項目を省く", () => {
+  const summaries = definitionSummaries(
+    new Map([
+      ["b", { description: "説明" }],
+      ["a1", {}],
+      ["a", {}],
+    ]),
+  );
+
+  assert.deepEqual(summaries, [
+    { name: "a" },
+    { name: "a1" },
+    { name: "b", description: "説明" },
+  ]);
+  assert.equal("description" in summaries[0], false);
 });

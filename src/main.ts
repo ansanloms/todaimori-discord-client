@@ -34,7 +34,7 @@ import {
   syncSchedulers,
 } from "./server/schedulers.ts";
 import { createEventState } from "./server/state.ts";
-import { loadSettings } from "./settings/load.ts";
+import { definitionSummaries, loadSettings } from "./settings/load.ts";
 import { watchConfig } from "./settings/watch.ts";
 import type { Settings } from "./settings/load.ts";
 import { usesTriggerAll } from "./settings/resolve.ts";
@@ -215,8 +215,8 @@ async function run(config: Config) {
     runTask: (name, place) => taskBridge.run(name, place),
     listTasks: () => taskBridge.list(),
     // 再読み込みで settings が差し替わるので、呼ぶたびに読む。
-    listSchedulerNames: () =>
-      [...settings.schedulers.definitions.keys()].sort(),
+    listLocalSchedulers: () =>
+      definitionSummaries(settings.schedulers.definitions),
     // lifecycle は後で作るので遅延参照する。応答の送信を試みた後 (送信に失敗した場合も含む) にだけ呼ばれ、その時には作り終えている。
     restart: () => {
       logger.info("slash command で再起動する。");

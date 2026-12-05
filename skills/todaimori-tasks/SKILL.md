@@ -30,11 +30,12 @@ workspace からの相対パスで `config/tasks/` である。無くてもよ�
 
 どのキーも任意である。
 
-| キー             | 内容                                                                                                             |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `model`          | 自身か `tasks/general.md` のどちらかで決まらないと誤りになる。                                                   |
-| `effort`         | `model` と同じ。                                                                                                 |
-| `permissionMode` | 値は次の 6 つのどれか。省くと `tasks/general.md` の値になり、general も省けば server の既定 (`default`) になる。 |
+| キー             | 内容                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `model`          | 自身か `tasks/general.md` のどちらかで決まらないと誤りになる。                                                                 |
+| `effort`         | `model` と同じ。                                                                                                               |
+| `permissionMode` | 値は次の 6 つのどれか。省くと `tasks/general.md` の値になり、general も省けば server の既定 (`default`) になる。               |
+| `description`    | 1 行の文字列。`/todaimori task run` の候補に `<名前> — <description>` の形で出る。長ければ切り詰められる。実行には影響しない。 |
 
 `schedule`・`once`・`mode`・`channel` は書けない。未知のキーは誤りになる。届け先は定義に書かず、打った場所で決まる。
 
@@ -62,7 +63,7 @@ workspace からの相対パスで `config/tasks/` である。無くてもよ�
 
 ## general.md
 
-`tasks/general.md` に書けるキーは `model`・`effort`・`permissionMode` だけである。本文は task の実行に足す共通の追加指示 (system prompt) になり、ここにもテンプレート変数を書ける。本文は空でもよい。
+`tasks/general.md` に書けるキーは `model`・`effort`・`permissionMode` だけである。`description` は書けない。本文は task の実行に足す共通の追加指示 (system prompt) になり、ここにもテンプレート変数を書ける。本文は空でもよい。
 
 ## 書く手順
 
@@ -125,7 +126,7 @@ task を無くすには定義ファイルを消す。一時停止のキーは無
 
 読み込みの誤りは `config/.reload-status.json` の `message` に出る。
 
-- `未知のキー schedule がある。`: task に書けるのは `model`・`effort`・`permissionMode` だけである。`schedule`・`once`・`mode`・`channel` は消す。
+- `未知のキー schedule がある。`: task に書けるのは `model`・`effort`・`permissionMode`・`description` だけである。`schedule`・`once`・`mode`・`channel` は消す。
 - `model が決まらない。自身か .../tasks/general.md に書く。`: 定義に model・effort を足すか、general.md に書く。`effort` も同じ文面になる。
 - `permissionMode は default・acceptEdits・bypassPermissions・plan・dontAsk・auto のいずれかである必要がある。`: 6 つの値のどれかに直す。
 - `ファイル名 foo.general.md の名前 general は予約済みである。`: 別の名前にする。

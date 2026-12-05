@@ -518,16 +518,20 @@ test("同じ名前を重ねても、別の ID の会話で並行して走る", a
   assert.equal(calls.filter((c) => c.method === "DELETE").length, 0);
 });
 
-test("list は名前を辞書順で返す", () => {
+test("list は名前を辞書順で返し、説明が無い定義では description を省く", () => {
   const { bridge } = setup({
     defs: [
-      definition({ name: "b" }),
+      definition({ name: "b", description: "bの説明" }),
       definition({ name: "a1" }),
       definition({ name: "a" }),
     ],
   });
 
-  assert.deepEqual(bridge.list(), ["a", "a1", "b"]);
+  assert.deepEqual(bridge.list(), [
+    { name: "a" },
+    { name: "a1" },
+    { name: "b", description: "bの説明" },
+  ]);
 });
 
 test("list は定義が無ければ空を返す", () => {

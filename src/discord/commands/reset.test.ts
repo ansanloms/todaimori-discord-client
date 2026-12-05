@@ -43,7 +43,7 @@ function setup(resetConversation: (place: any) => Promise<ResetOutcome>) {
     triggerScheduler: async () => 204,
     runTask: async () => ({ kind: "ok" }),
     listTasks: () => [],
-    listSchedulerNames: () => [],
+    listLocalSchedulers: () => [],
     restart: () => {},
   });
   return { handle };

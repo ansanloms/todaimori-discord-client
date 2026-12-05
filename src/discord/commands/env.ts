@@ -3,6 +3,7 @@ import type { ResetOutcome } from "../../bridge/input.ts";
 import type { SchedulerItem } from "../../server/schedulers.ts";
 import type { ConversationStatus } from "../../status.ts";
 import type { TaskRunResult } from "../../bridge/task.ts";
+import type { DefinitionSummary } from "../../settings/load.ts";
 import type { Place } from "../../settings/resolve.ts";
 
 export type Env = {
@@ -19,10 +20,10 @@ export type Env = {
   triggerScheduler: (id: string) => Promise<number>;
   // task を場所へ流す。reject しない。
   runTask: (name: string, place: Place) => Promise<TaskRunResult>;
-  // 手元の task の名前を辞書順で返す。
-  listTasks: () => string[];
-  // 手元の定期実行の名前を辞書順で返す。
-  listSchedulerNames: () => string[];
+  // 手元の task の名前と説明を、名前の辞書順で返す。
+  listTasks: () => DefinitionSummary[];
+  // 手元の定期実行の定義の名前と説明を、名前の辞書順で返す。server へは問い合わせない。
+  listLocalSchedulers: () => DefinitionSummary[];
   // 応答の送信を試みた後 (送信に失敗した場合も含む) に呼ぶ。接続を閉じ、終了コード 1 で終わる。
   restart: () => void;
 };

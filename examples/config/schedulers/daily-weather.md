@@ -1,4 +1,6 @@
 ---
+# description は /todaimori scheduler trigger の候補に出る。1 行で書く。
+description: 明日の天気を報告する
 # cron は引用符で囲む。
 schedule: "0 18 * * *"
 # mode を省くと ephemeral になる。毎回新しい一時的な会話で実行する。
