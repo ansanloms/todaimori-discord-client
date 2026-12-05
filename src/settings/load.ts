@@ -7,6 +7,7 @@ import {
   RUN_ID_LENGTH,
   schedulerConversationId,
 } from "./schedulerId.ts";
+import { taskConversationId } from "./taskId.ts";
 
 export type ConversationFileName =
   | { kind: "general" }
@@ -69,6 +70,23 @@ export type SchedulerDefinition = {
   body: string; // server の input。空は不可
 };
 
+export type TaskGeneralSettings = {
+  path: string;
+  model?: string;
+  effort?: string;
+  permissionMode?: PermissionMode;
+  body: string; // system prompt。無ければ ""
+};
+
+export type TaskDefinition = {
+  name: string;
+  path: string;
+  model?: string;
+  effort?: string;
+  permissionMode?: PermissionMode;
+  body: string; // 入力。空は不可
+};
+
 export type Settings = {
   conversations: {
     general: GeneralConversationSettings;
@@ -79,6 +97,10 @@ export type Settings = {
     general: SchedulerGeneralSettings | null;
     definitions: Map<string, SchedulerDefinition>; // キーは名前
   };
+  tasks: {
+    general: TaskGeneralSettings | null;
+    definitions: Map<string, TaskDefinition>; // キーは名前
+  };
   warnings: string[];
 };
 
@@ -88,6 +110,8 @@ const GENERAL_FILE_NAME = "general.md";
 
 // server の ID の上限。
 const MAX_ID_LENGTH = 128;
+// task の会話 ID に入る場所の ID の最大の桁数。Discord の ID は 10 進で最大 20 桁である。
+const MAX_PLACE_ID_LENGTH = 20;
 
 // conversations/ のファイル名を解釈する。label は読み捨て、最後の "." 以降を ID とする。
 export function parseConversationFileName(
@@ -139,6 +163,40 @@ export function parseSchedulerFileName(
     idPrefix,
     "0".repeat(RUN_ID_LENGTH),
     undefined,
+    name,
+  );
+  if (id.length > MAX_ID_LENGTH) {
+    throw new Error(
+      `ファイル名 ${fileName} の名前から作る ID ${id} が ${MAX_ID_LENGTH} 文字を超える。`,
+    );
+  }
+  return { kind: "definition", name };
+}
+
+// tasks/ のファイル名を解釈する。名前は最後の "." 以降で、不正なら投げる。
+export function parseTaskFileName(
+  fileName: string,
+  idPrefix: string,
+): SchedulerFileName {
+  if (fileName === GENERAL_FILE_NAME) {
+    return { kind: "general" };
+  }
+
+  const rest = fileName.slice(0, -EXTENSION.length);
+  const name = rest.slice(rest.lastIndexOf(".") + 1);
+  if (name === "general") {
+    throw new Error(`ファイル名 ${fileName} の名前 general は予約済みである。`);
+  }
+  if (!isSchedulerName(name)) {
+    throw new Error(
+      `ファイル名 ${fileName} の名前 "${name}" は英数字で始まり、英数字・_・:・- だけからなる必要がある。`,
+    );
+  }
+  // 実行時の会話の ID は "<prefix>:task:<runId>:<場所の ID>:<名前>" になる。場所の ID は最大の桁数で見積もる。
+  const id = taskConversationId(
+    idPrefix,
+    "0".repeat(RUN_ID_LENGTH),
+    "0".repeat(MAX_PLACE_ID_LENGTH),
     name,
   );
   if (id.length > MAX_ID_LENGTH) {
@@ -323,6 +381,7 @@ const CONVERSATION_KEYS = [
   "mention",
 ] as const;
 const SCHEDULER_GENERAL_KEYS = ["model", "effort", "permissionMode"] as const;
+const TASK_KEYS = ["model", "effort", "permissionMode"] as const;
 // 旧キー conversation は mode と channel に分かれた。未知のキーとは別の文面で知らせる。
 const OLD_SCHEDULER_KEY = "conversation";
 const SCHEDULER_KEYS = [
@@ -339,7 +398,7 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// 設定ディレクトリ (conversations/・schedulers/) の md を読み込んで検査する。
+// 設定ディレクトリ (conversations/・schedulers/・tasks/) の md を読み込んで検査する。
 // 不備は全件集めて 1 つの Error にまとめて投げる。状態は持たない。
 export async function loadSettings(
   configDir: string,
@@ -350,6 +409,7 @@ export async function loadSettings(
 
   const conversationsDir = path.join(configDir, "conversations");
   const schedulersDir = path.join(configDir, "schedulers");
+  const tasksDir = path.join(configDir, "tasks");
 
   let conversationEntries: Entry[] = [];
   let conversationsReadable = true;
@@ -370,6 +430,18 @@ export async function loadSettings(
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       errors.push(
         `設定ディレクトリ ${schedulersDir} が読めない: ${describeError(error)}`,
+      );
+    }
+  }
+
+  // tasks/ も存在しないときだけ無いものとして扱う。
+  let taskEntries: Entry[] = [];
+  try {
+    taskEntries = await listMarkdownFiles(tasksDir, errors);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      errors.push(
+        `設定ディレクトリ ${tasksDir} が読めない: ${describeError(error)}`,
       );
     }
   }
@@ -617,6 +689,93 @@ export async function loadSettings(
     }
   }
 
+  let taskGeneral: TaskGeneralSettings | null = null;
+  const taskDefinitions = new Map<string, TaskDefinition>();
+
+  for (const { fileName, filePath } of taskEntries) {
+    let parsedName: SchedulerFileName;
+    try {
+      parsedName = parseTaskFileName(fileName, idPrefix);
+    } catch (error) {
+      errors.push(`${filePath}: ${describeError(error)}`);
+      continue;
+    }
+
+    let parsed: Parsed;
+    try {
+      parsed = await readMarkdown(filePath);
+    } catch (error) {
+      errors.push(`${filePath}: ${describeError(error)}`);
+      continue;
+    }
+
+    // general.md も定義も、使える frontmatter のキーは同じである。
+    const checker = new Checker(filePath, parsed.frontmatter, TASK_KEYS);
+    const model = checker.string("model");
+    const effort = checker.string("effort");
+    const permissionMode = checker.permissionMode();
+    errors.push(...checker.problems);
+
+    if (parsedName.kind === "general") {
+      const settings: TaskGeneralSettings = {
+        path: filePath,
+        body: parsed.body,
+      };
+      if (model !== undefined) {
+        settings.model = model;
+      }
+      if (effort !== undefined) {
+        settings.effort = effort;
+      }
+      if (permissionMode !== undefined) {
+        settings.permissionMode = permissionMode;
+      }
+      taskGeneral = settings;
+      continue;
+    }
+
+    if (parsed.body === "") {
+      errors.push(`${filePath}: 本文が空である。本文は task の入力になる。`);
+    }
+    const existing = taskDefinitions.get(parsedName.name);
+    if (existing) {
+      errors.push(
+        `task ${parsedName.name} を指すファイルが重複している: ${existing.path}, ${filePath}`,
+      );
+      continue;
+    }
+    const definition: TaskDefinition = {
+      name: parsedName.name,
+      path: filePath,
+      body: parsed.body,
+    };
+    if (model !== undefined) {
+      definition.model = model;
+    }
+    if (effort !== undefined) {
+      definition.effort = effort;
+    }
+    if (permissionMode !== undefined) {
+      definition.permissionMode = permissionMode;
+    }
+    taskDefinitions.set(parsedName.name, definition);
+  }
+
+  // task は一時的な会話を作るので、model と effort が要る。
+  for (const settings of taskDefinitions.values()) {
+    const filePath = settings.path;
+    if (settings.model === undefined && taskGeneral?.model === undefined) {
+      errors.push(
+        `${filePath}: model が決まらない。自身か ${path.join(tasksDir, GENERAL_FILE_NAME)} に書く。`,
+      );
+    }
+    if (settings.effort === undefined && taskGeneral?.effort === undefined) {
+      errors.push(
+        `${filePath}: effort が決まらない。自身か ${path.join(tasksDir, GENERAL_FILE_NAME)} に書く。`,
+      );
+    }
+  }
+
   // model と effort が無ければ errors に積まれている。後ろの 2 つは型を絞るための検査である。
   if (
     errors.length > 0 ||
@@ -636,6 +795,7 @@ export async function loadSettings(
       threads,
     },
     schedulers: { general: schedulerGeneral, definitions },
+    tasks: { general: taskGeneral, definitions: taskDefinitions },
     warnings,
   };
 }

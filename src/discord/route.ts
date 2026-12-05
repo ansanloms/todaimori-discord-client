@@ -1,6 +1,7 @@
 import type { Logger } from "../logger.ts";
 import { DISCORD_ID_PATTERN } from "../settings/discordId.ts";
 import { parseSchedulerConversationId } from "../settings/schedulerId.ts";
+import { parseTaskConversationId } from "../settings/taskId.ts";
 
 export type Route =
   | { kind: "channel"; channelId: string }
@@ -12,6 +13,7 @@ export type Route =
 // 数字でない ID を API へ送ると 4xx になり、無効な要求に数えられるので、ここで弾く。
 // `<prefix>:sched:<runId>:<channel>:<名前>` は ID に入った channel へ投稿する。
 // channel が空の ID と、分解できない ID (旧形式) は scheduler にする。
+// `<prefix>:task:<runId>:<channel>:<名前>` も ID に入った channel へ投稿する。分解できなければ invalid にする。
 export function routeConversation(
   idPrefix: string,
   conversationId: string,
@@ -25,6 +27,13 @@ export function routeConversation(
     const parsed = parseSchedulerConversationId(idPrefix, conversationId);
     if (parsed?.channel === undefined) {
       return { kind: "scheduler" };
+    }
+    return { kind: "channel", channelId: parsed.channel };
+  }
+  if (rest.startsWith("task:")) {
+    const parsed = parseTaskConversationId(idPrefix, conversationId);
+    if (parsed === undefined) {
+      return { kind: "invalid" };
     }
     return { kind: "channel", channelId: parsed.channel };
   }

@@ -153,3 +153,45 @@ test("channelIdOrSkip: ID に channel を持つ sched: はその channel を返�
   );
   assert.deepEqual(lines, []);
 });
+
+test("routeConversation: task: の ID に入った場所へ投稿する", () => {
+  assert.deepEqual(
+    routeConversation(
+      "discord",
+      "discord:task:123e4567-e89b-12d3-a456-426614174000:555:review",
+    ),
+    { kind: "channel", channelId: "555" },
+  );
+  assert.deepEqual(
+    routeConversation(
+      "discord",
+      "discord:task:123e4567-e89b-12d3-a456-426614174000:555:a:b:c",
+    ),
+    { kind: "channel", channelId: "555" },
+  );
+});
+
+test("routeConversation: 解けない task: の ID は invalid", () => {
+  for (const id of [
+    "discord:task:review",
+    "discord:task:123e4567-e89b-12d3-a456-426614174000::review",
+    "discord:task:123e4567-e89b-12d3-a456-426614174000:abc:review",
+    "discord:task:123e4567-e89b-12d3-a456-426614174000:review",
+  ]) {
+    assert.deepEqual(routeConversation("discord", id), { kind: "invalid" }, id);
+  }
+});
+
+test("channelIdOrSkip: ID に場所を持つ task: はその場所を返す", () => {
+  const { logger, lines } = collectingLogger("DEBUG");
+  assert.equal(
+    channelIdOrSkip(
+      logger,
+      "discord",
+      "discord:task:123e4567-e89b-12d3-a456-426614174000:555:review",
+      { dropped: "捨てた", invalid: "決められない" },
+    ),
+    "555",
+  );
+  assert.deepEqual(lines, []);
+});

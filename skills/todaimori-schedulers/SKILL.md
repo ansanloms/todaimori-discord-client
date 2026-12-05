@@ -19,7 +19,7 @@ workspace からの相対パスで `config/schedulers/` である。
 - 名前は `^[A-Za-z0-9][A-Za-z0-9_:-]*$` に合う必要がある。
 - `general.md` は共通設定用に予約済みである。名前 `general` は使えない (`foo.general.md` は誤りになる)。
 - 同じ名前を別の label で 2 つのファイルに書くと誤りになる。
-- 発火時の一時的な会話の ID は `<prefix>:sched:<36 文字の UUID>:<名前>` になり、128 文字以内である必要がある。名前は短くする。
+- 発火時の一時的な会話の ID は `<prefix>:sched:<runId>:<channel>:<名前>` になり、128 文字以内である必要がある。runId は 36 文字の UUID で、channel は投稿先で、省けば空になる。名前は短くする。
 - `.` で始まるファイルと、`.md` 以外のファイルは無視される。
 
 ## frontmatter

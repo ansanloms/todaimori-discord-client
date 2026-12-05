@@ -119,6 +119,8 @@ export type LogAttributes = {
   "todaimori.settings.channel_count"?: number;
   "todaimori.settings.thread_count"?: number;
   "todaimori.settings.scheduler_count"?: number;
+  "todaimori.settings.task_count"?: number;
+  "todaimori.task.name"?: string;
   "todaimori.scheduler.id"?: string;
   "todaimori.scheduler.trigger"?: string;
   // 真偽は "true" か "false" の文字列で渡す。

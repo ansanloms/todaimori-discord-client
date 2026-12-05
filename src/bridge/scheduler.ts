@@ -15,6 +15,7 @@ import {
 } from "../settings/schedulerId.ts";
 import { replaceTemplateVariables } from "../settings/template.ts";
 import { conversationConfig, errorReason } from "./send.ts";
+import { checkPlace, createDeleteConversation } from "./temporary.ts";
 import type { ConversationConfig, Notify, Sender } from "./send.ts";
 
 export type SchedulerBridgeOptions = {
@@ -83,28 +84,11 @@ export function createSchedulerBridge(
   // 取りこぼした idle の会話 (切断中・client の再起動・DELETE の失敗) は、server に残る。
   // server には保持期限も会話の一覧の API も無い。
 
-  // DELETE して成功 (204・404) なら true。それ以外と例外は error のログを出して false。
-  const deleteConversation = async (id: string): Promise<boolean> => {
-    try {
-      const res = await api.conversations[":id"].$delete(
-        { param: { id } },
-        { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
-      );
-      if (res.status === 204 || res.status === 404) {
-        return true;
-      }
-      logger.error("一時的な会話の削除に失敗した。", {
-        "todaimori.conversation.id": id,
-        "http.response.status_code": res.status,
-      });
-    } catch (error) {
-      logger.error("一時的な会話の削除に失敗した。", {
-        "todaimori.conversation.id": id,
-        err: error,
-      });
-    }
-    return false;
-  };
+  const deleteConversation = createDeleteConversation({
+    api,
+    logger,
+    requestTimeoutMs,
+  });
 
   // 裏の処理を走らせる。例外は外へ出さない。
   const background = (label: string, task: () => Promise<void>): void => {
@@ -173,36 +157,30 @@ export function createSchedulerBridge(
       "todaimori.conversation.id": id,
       "todaimori.scheduler.trigger": trigger,
     };
-    let lookup: PlaceLookup;
-    try {
-      lookup = await lookupPlace(channelId);
-    } catch (error) {
+    const check = await checkPlace(lookupPlace, guildId, channelId);
+    if (check.kind === "ok") {
+      return check.place;
+    }
+    if (check.kind === "error") {
       // 存在しない channel は null ではなく reject になる。
       logger.error("定期実行の送り先の channel を取得できなかった。", {
         ...attributes,
-        err: error,
+        err: check.error,
       });
-      return undefined;
-    }
-    if (lookup.kind === "missing") {
+    } else if (check.kind === "missing") {
       logger.error(
         "定期実行の送り先の channel を取得できなかった。",
         attributes,
       );
-      return undefined;
-    }
-    if (lookup.kind === "unsendable") {
+    } else if (check.kind === "unsendable") {
       logger.error("定期実行の送り先の channel に投稿できない。", attributes);
-      return undefined;
-    }
-    if (lookup.guildId !== guildId) {
+    } else {
       logger.error("定期実行の送り先が対象のギルドにない。", {
         ...attributes,
-        "todaimori.discord.guild.id": lookup.guildId,
+        "todaimori.discord.guild.id": check.guildId,
       });
-      return undefined;
     }
-    return lookup.place;
+    return undefined;
   };
 
   // 失敗の通知を作る。通知は送り先の channel に投稿できると分かった後の失敗に限る。
