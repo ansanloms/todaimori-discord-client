@@ -438,7 +438,7 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// 設定ディレクトリ (conversations/・schedulers/・tasks/・voice/) の md を読み込んで検査する。
+// 設定ディレクトリ (conversations/・schedulers/・tasks/・voices/) の md を読み込んで検査する。
 // 不備は全件集めて 1 つの Error にまとめて投げる。状態は持たない。
 export async function loadSettings(
   configDir: string,
@@ -450,7 +450,7 @@ export async function loadSettings(
   const conversationsDir = path.join(configDir, "conversations");
   const schedulersDir = path.join(configDir, "schedulers");
   const tasksDir = path.join(configDir, "tasks");
-  const voiceDir = path.join(configDir, "voice");
+  const voiceDir = path.join(configDir, "voices");
 
   let conversationEntries: Entry[] = [];
   let conversationsReadable = true;
@@ -487,7 +487,7 @@ export async function loadSettings(
     }
   }
 
-  // voice/ も存在しないときだけ無いものとして扱う。
+  // voices/ も存在しないときだけ無いものとして扱う。
   let voiceEntries: Entry[] = [];
   try {
     voiceEntries = await listMarkdownFiles(voiceDir, errors);
@@ -828,12 +828,12 @@ export async function loadSettings(
     taskDefinitions.set(parsedName.name, definition);
   }
 
-  // voice/ に置けるのは general.md だけ。本文は使わない。
+  // voices/ に置けるのは general.md だけ。本文は使わない。
   let autoJoin = false;
   for (const { fileName, filePath } of voiceEntries) {
     if (fileName !== GENERAL_FILE_NAME) {
       errors.push(
-        `${filePath}: voice/ に置けるのは ${GENERAL_FILE_NAME} だけである。`,
+        `${filePath}: voices/ に置けるのは ${GENERAL_FILE_NAME} だけである。`,
       );
       continue;
     }

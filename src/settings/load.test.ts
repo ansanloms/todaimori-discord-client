@@ -1434,18 +1434,18 @@ test("definitionSummaries は名前の辞書順で返し、description が無い
   assert.equal("description" in summaries[0], false);
 });
 
-test("loadSettings は voice/ が無ければ autoJoin を false にする", async () => {
+test("loadSettings は voices/ が無ければ autoJoin を false にする", async () => {
   await withConfigDir({ "conversations/general.md": GENERAL }, async (dir) => {
     const { voice } = await loadSettings(dir, "discord");
     assert.equal(voice.autoJoin, false);
   });
 });
 
-test("loadSettings は voice/general.md の autoJoin を読む", async () => {
+test("loadSettings は voices/general.md の autoJoin を読む", async () => {
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "voice/general.md": "---\nautoJoin: true\n---\n本文は読み捨てる",
+      "voices/general.md": "---\nautoJoin: true\n---\n本文は読み捨てる",
     },
     async (dir) => {
       const { voice } = await loadSettings(dir, "discord");
@@ -1458,7 +1458,7 @@ test("loadSettings は autoJoin を省けば false にする", async () => {
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "voice/general.md": "本文",
+      "voices/general.md": "本文",
     },
     async (dir) => {
       const { voice } = await loadSettings(dir, "discord");
@@ -1471,42 +1471,42 @@ test("loadSettings は autoJoin が真偽値でなければエラーを投げる
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "voice/general.md": "---\nautoJoin: yes please\n---\n",
+      "voices/general.md": "---\nautoJoin: yes please\n---\n",
     },
     async (dir) => {
       await assert.rejects(
         () => loadSettings(dir, "discord"),
-        /voice\/general\.md.*autoJoin は真偽値/,
+        /voices\/general\.md.*autoJoin は真偽値/,
       );
     },
   );
 });
 
-test("loadSettings は voice/general.md の未知のキーをエラーにする", async () => {
+test("loadSettings は voices/general.md の未知のキーをエラーにする", async () => {
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "voice/general.md": "---\nfoo: 1\n---\n",
+      "voices/general.md": "---\nfoo: 1\n---\n",
     },
     async (dir) => {
       await assert.rejects(
         () => loadSettings(dir, "discord"),
-        /voice\/general\.md.*未知のキー foo/,
+        /voices\/general\.md.*未知のキー foo/,
       );
     },
   );
 });
 
-test("loadSettings は voice/ の general.md 以外のファイルをエラーにする", async () => {
+test("loadSettings は voices/ の general.md 以外のファイルをエラーにする", async () => {
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "voice/other.md": "本文",
+      "voices/other.md": "本文",
     },
     async (dir) => {
       await assert.rejects(
         () => loadSettings(dir, "discord"),
-        /voice\/other\.md.*general\.md だけ/,
+        /voices\/other\.md.*general\.md だけ/,
       );
     },
   );
