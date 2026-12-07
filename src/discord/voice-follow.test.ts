@@ -31,11 +31,33 @@ function setup(options: {
   return { follow, calls, byLevel };
 }
 
-test("autoJoin が false なら何もしない", async () => {
+test("autoJoin が false で、許可ユーザがいなくなれば出る", async () => {
+  const { follow, calls } = setup({ autoJoin: false, bot: "c1" });
+  await follow.sync();
+  assert.deepEqual(calls, ["leave"]);
+});
+
+test("autoJoin が false で、許可ユーザが別の VC へ移れば出る (追わない)", async () => {
+  const { follow, calls } = setup({
+    autoJoin: false,
+    channels: { u1: "c2" },
+    bot: "c1",
+  });
+  await follow.sync();
+  assert.deepEqual(calls, ["leave"]);
+});
+
+test("autoJoin が false で、bot が VC におらず許可ユーザが VC にいても入らない", async () => {
+  const { follow, calls } = setup({ autoJoin: false, channels: { u1: "c1" } });
+  await follow.sync();
+  assert.deepEqual(calls, []);
+});
+
+test("autoJoin が false で、bot が許可ユーザと同じ VC にいれば何もしない", async () => {
   const { follow, calls } = setup({
     autoJoin: false,
     channels: { u1: "c1" },
-    bot: "c2",
+    bot: "c1",
   });
   await follow.sync();
   assert.deepEqual(calls, []);

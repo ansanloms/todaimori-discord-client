@@ -15,7 +15,7 @@ export type VoiceFollowDeps = {
 };
 
 export type VoiceFollow = {
-  // 許可ユーザの VC の状況に bot の居場所を揃える。autoJoin が false なら何もしない。
+  // 許可ユーザの VC の状況に bot の居場所を揃える。入る処理は autoJoin が true のときだけ。出る処理は autoJoin に関わらず行う。
   sync: () => Promise<void>;
 };
 
@@ -23,26 +23,25 @@ export function createVoiceFollow(deps: VoiceFollowDeps): VoiceFollow {
   const { logger } = deps;
 
   const sync = async (): Promise<void> => {
-    if (!deps.autoJoin()) {
-      return;
-    }
     const present = deps.userIds.flatMap((userId) => {
       const channelId = deps.userChannel(userId);
       return channelId === null ? [] : [{ userId, channelId }];
     });
     const botChannelId = deps.botChannel();
 
-    if (present.length === 0) {
-      if (botChannelId !== null) {
-        await deps.leave();
-        logger.info("許可ユーザが VC からいなくなったので、VC から出た。", {
-          "todaimori.discord.channel.id": botChannelId,
-        });
-      }
+    if (present.some((user) => user.channelId === botChannelId)) {
       return;
     }
-
-    if (present.some((user) => user.channelId === botChannelId)) {
+    if (!deps.autoJoin() || present.length === 0) {
+      if (botChannelId !== null) {
+        await deps.leave();
+        logger.info(
+          "bot のいる VC に許可ユーザがいなくなったので、VC から出た。",
+          {
+            "todaimori.discord.channel.id": botChannelId,
+          },
+        );
+      }
       return;
     }
     const target = present[0];
