@@ -5,6 +5,7 @@ import { DISCORD_ID_PATTERN } from "./settings/discordId.ts";
 export type Config = {
   discordToken: string;
   serverUrl: string;
+  sttUrl: string | null; // TODAIMORI_STT_URL。未設定なら null
   configDir: string; // TODAIMORI_CONFIG_DIR
   idPrefix: string; // TODAIMORI_ID_PREFIX
   guildId: string; // DISCORD_GUILD_ID
@@ -41,6 +42,17 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   ) {
     throw new Error(
       "環境変数 TODAIMORI_SERVER_URL は http または https の URL である必要がある。",
+    );
+  }
+
+  const sttUrl = env.TODAIMORI_STT_URL || null;
+  if (
+    sttUrl !== null &&
+    (!URL.canParse(sttUrl) ||
+      !["http:", "https:"].includes(new URL(sttUrl).protocol))
+  ) {
+    throw new Error(
+      "環境変数 TODAIMORI_STT_URL は http または https の URL である必要がある。",
     );
   }
 
@@ -103,6 +115,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   return {
     discordToken,
     serverUrl,
+    sttUrl,
     configDir,
     idPrefix,
     guildId,

@@ -2,24 +2,27 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import { createVoice } from "./voice.ts";
-import type { VoiceConnectionLike } from "./voice.ts";
+import type {
+  Utterance,
+  VoiceConnectionLike,
+  VoiceStreamLike,
+} from "./voice.ts";
 import { collectingLogger } from "../testing/logs.ts";
 
-class FakeStream extends EventEmitter {}
+class FakeStream extends EventEmitter {
+  destroyed = false;
+  destroy() {
+    this.destroyed = true;
+    this.emit("close");
+  }
+}
 
 class FakeConnection extends EventEmitter {
   state = { status: "signalling" };
   destroyCount = 0;
   speaking = new EventEmitter();
   subscribed: FakeStream[] = [];
-  receiver = {
-    speaking: this.speaking,
-    subscribe: () => {
-      const stream = new FakeStream();
-      this.subscribed.push(stream);
-      return stream;
-    },
-  };
+  receiver = { speaking: this.speaking };
   channelId: string;
   joinConfig: { channelId: string | null };
   constructor(channelId: string) {
@@ -45,8 +48,16 @@ function setup(options: {
 }) {
   const { logger, byLevel } = collectingLogger();
   const connections: FakeConnection[] = [];
+  const utterances: Utterance[] = [];
   const voice = createVoice({
     logger,
+    userIds: ["s1"],
+    subscribe: (connection) => {
+      const stream = new FakeStream();
+      (connection as unknown as FakeConnection).subscribed.push(stream);
+      return stream as unknown as VoiceStreamLike;
+    },
+    onUtterance: (utterance) => utterances.push(utterance),
     userChannel: (userId) => options.channels?.[userId] ?? null,
     connect: (channelId) => {
       options.connect?.(channelId);
@@ -65,7 +76,7 @@ function setup(options: {
       );
     },
   });
-  return { voice, connections, byLevel };
+  return { voice, connections, byLevel, utterances };
 }
 
 test("VC にいない実行者は not_in_voice で、接続しない", async () => {
@@ -270,23 +281,37 @@ test("destroy は接続を閉じる。接続が無ければ何もしない", asy
 });
 
 async function joined() {
-  const { voice, connections, byLevel } = setup({ channels: { u1: "c1" } });
+  const { voice, connections, byLevel, utterances } = setup({
+    channels: { u1: "c1" },
+  });
   await voice.join("u1");
-  return { connection: connections[0], byLevel };
+  return { connection: connections[0], byLevel, utterances };
 }
 
-test("発話の受信パケット数を、end の行に出す", async () => {
-  const { connection, byLevel } = await joined();
+function emitPackets(stream: FakeStream, count: number) {
+  for (let i = 0; i < count; i += 1) {
+    stream.emit("data", Buffer.from([i % 256]));
+  }
+}
+
+test("許可ユーザの発話は、stream が終わったら onUtterance に渡る", async () => {
+  const { connection, byLevel, utterances } = await joined();
   connection.speaking.emit("start", "s1");
   const stream = connection.subscribed[0];
-  stream.emit("data", Buffer.from([1]));
-  stream.emit("data", Buffer.from([2]));
-  stream.emit("data", Buffer.from([3]));
-  connection.speaking.emit("end", "s1");
+  emitPackets(stream, 30);
+  assert.equal(utterances.length, 0);
+  stream.emit("end");
+  stream.emit("close");
+
+  assert.equal(utterances.length, 1);
+  assert.equal(utterances[0].userId, "s1");
+  assert.equal(utterances[0].channelId, "c1");
+  assert.equal(utterances[0].packets.length, 30);
+  assert.equal(typeof utterances[0].durationMs, "number");
   const line = byLevel("INFO").find(
     (log) => log.body === "VC の発話を受信した。",
   );
-  assert.equal(line?.attributes["todaimori.voice.packet_count"], 3);
+  assert.equal(line?.attributes["todaimori.voice.packet_count"], 30);
   assert.equal(line?.attributes["todaimori.voice.error_count"], 0);
   assert.equal(line?.attributes["todaimori.discord.user.id"], "s1");
   assert.equal(line?.attributes["todaimori.discord.channel.id"], "c1");
@@ -296,27 +321,81 @@ test("発話の受信パケット数を、end の行に出す", async () => {
   );
 });
 
-test("data が無い発話も、パケット数 0 の行を出す", async () => {
-  const { connection, byLevel } = await joined();
+test("25 パケット未満の発話は、行は出すが onUtterance に渡さない", async () => {
+  const { connection, byLevel, utterances } = await joined();
+  connection.speaking.emit("start", "s1");
+  emitPackets(connection.subscribed[0], 24);
+  connection.subscribed[0].emit("end");
+
+  assert.equal(utterances.length, 0);
+  const line = byLevel("INFO").find(
+    (log) => log.body === "VC の発話を受信した。",
+  );
+  assert.equal(line?.attributes["todaimori.voice.packet_count"], 24);
+});
+
+test("25 パケットちょうどの発話は渡す", async () => {
+  const { connection, utterances } = await joined();
+  connection.speaking.emit("start", "s1");
+  emitPackets(connection.subscribed[0], 25);
+  connection.subscribed[0].emit("end");
+
+  assert.equal(utterances.length, 1);
+});
+
+test("1500 パケットに達したら stream を閉じ、そこまでを 1 発話として渡す", async () => {
+  const { connection, utterances, byLevel } = await joined();
+  connection.speaking.emit("start", "s1");
+  const stream = connection.subscribed[0];
+  emitPackets(stream, 1500);
+
+  assert.equal(stream.destroyed, true);
+  assert.equal(utterances.length, 1);
+  assert.equal(utterances[0].packets.length, 1500);
+  assert.equal(
+    byLevel("INFO").filter((log) => log.body === "VC の発話を受信した。")
+      .length,
+    1,
+  );
+});
+
+test("許可ユーザ以外の発話は購読もしない", async () => {
+  const { connection, utterances } = await joined();
+  connection.speaking.emit("start", "other");
+
+  assert.equal(connection.subscribed.length, 0);
+  assert.equal(utterances.length, 0);
+});
+
+test("購読中の start では張り直さず、終わった後の start で張り直す", async () => {
+  const { connection } = await joined();
+  connection.speaking.emit("start", "s1");
+  connection.speaking.emit("start", "s1");
+  assert.equal(connection.subscribed.length, 1);
+  connection.subscribed[0].emit("close");
+  connection.speaking.emit("start", "s1");
+  assert.equal(connection.subscribed.length, 2);
+});
+
+test("data が無いまま speaking が end になったら、stream を閉じてパケット数 0 の行を出す", async () => {
+  const { connection, byLevel, utterances } = await joined();
   connection.speaking.emit("start", "s1");
   connection.speaking.emit("end", "s1");
+
+  assert.equal(connection.subscribed[0].destroyed, true);
+  assert.equal(utterances.length, 0);
   const line = byLevel("INFO").find(
     (log) => log.body === "VC の発話を受信した。",
   );
   assert.equal(line?.attributes["todaimori.voice.packet_count"], 0);
 });
 
-test("stream の error を数え、close の後の start で張り直す", async () => {
+test("stream の error を数えて error ログを出す", async () => {
   const { connection, byLevel } = await joined();
   connection.speaking.emit("start", "s1");
-  connection.speaking.emit("start", "s1");
-  assert.equal(connection.subscribed.length, 1);
   connection.subscribed[0].emit("error", new Error("復号に失敗した。"));
   assert.equal(byLevel("ERROR").length, 1);
   connection.subscribed[0].emit("close");
-  connection.speaking.emit("start", "s1");
-  assert.equal(connection.subscribed.length, 2);
-  connection.speaking.emit("end", "s1");
   const line = byLevel("INFO").find(
     (log) => log.body === "VC の発話を受信した。",
   );

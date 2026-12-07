@@ -107,6 +107,10 @@ export type LogAttributes = {
   "todaimori.voice.error_count"?: number;
   "todaimori.voice.auto_join"?: boolean;
   "todaimori.voice.speaking_ms"?: number;
+  // STT の応答にかかった時間。
+  "todaimori.voice.stt_ms"?: number;
+  // 聞き取った文の文字数。
+  "todaimori.voice.text_length"?: number;
   // DEBUG に限る。
   "todaimori.voice.dave_message"?: string;
   "todaimori.voice.dependency_report"?: string;

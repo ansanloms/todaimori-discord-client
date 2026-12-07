@@ -11,22 +11,45 @@ export type VoiceConnectionLike = {
     speaking: {
       on(event: "start" | "end", listener: (userId: string) => void): unknown;
     };
-    subscribe(userId: string): VoiceStreamLike;
   };
   destroy(): void;
 };
 
 export type VoiceStreamLike = {
-  on(event: "data", listener: () => void): unknown;
+  on(event: "data", listener: (chunk: Buffer) => void): unknown;
   on(event: "error", listener: (error: Error) => void): unknown;
-  on(event: "close", listener: () => void): unknown;
+  on(event: "end" | "close", listener: () => void): unknown;
+  destroy(): unknown;
 };
+
+// 無音で区切った 1 回の発話。
+export type Utterance = {
+  userId: string;
+  channelId: string;
+  // Opus パケット。
+  packets: Buffer[];
+  durationMs: number;
+};
+
+// 20 ms のパケット 25 個 (500 ms) 未満の発話は渡さない。
+const MIN_UTTERANCE_PACKETS = 25;
+// 1500 個 (30 秒) に達したら stream を閉じ、そこまでを 1 発話にする。
+const MAX_UTTERANCE_PACKETS = 1500;
 
 export type JoinResult = "joined" | "not_in_voice" | "failed";
 export type LeaveResult = "left" | "not_joined";
 
 export type VoiceDeps = {
   logger: Logger;
+  // 発話を受け取る許可ユーザ。
+  userIds: readonly string[];
+  // 発話用の stream を開く。無音が続くと stream が終わる。
+  subscribe: (
+    connection: VoiceConnectionLike,
+    userId: string,
+  ) => VoiceStreamLike;
+  // 許可ユーザの発話。同期で返す。
+  onUtterance: (utterance: Utterance) => void;
   // 実行者がいる VC の ID。いなければ null。
   userChannel: (userId: string) => string | null;
   connect: (channelId: string) => VoiceConnectionLike;
@@ -56,59 +79,78 @@ export function createVoice(deps: VoiceDeps): Voice {
     return result;
   };
 
-  // 数が 0 の行は、届いたが復号できなかった発話を表す (DAVE の復号の失敗は stream に流れない)。
-  const probeReceive = (
+  // 許可ユーザの発話を stream 1 本ごとに貯め、終わったら 1 発話として渡す。
+  // 受信の行の数が 0 は、届いたが復号できなかった発話を表す (DAVE の復号の失敗は stream に流れない)。
+  // 復号できたパケットが無い stream は AfterSilence でも終わらないので、speaking の end で閉じる。
+  const receive = (
     connection: VoiceConnectionLike,
     channelId: string,
   ): void => {
-    const streams = new Set<string>();
-    const speakers = new Map<
-      string,
-      { packets: number; errors: number; startedAt: number }
-    >();
+    const active = new Map<string, { finish: () => void; empty: () => void }>();
     connection.receiver.speaking.on("start", (speakerId) => {
-      const speaker = speakers.get(speakerId) ?? {
-        packets: 0,
-        errors: 0,
-        startedAt: 0,
-      };
-      speaker.startedAt = Temporal.Now.instant().epochMilliseconds;
-      speakers.set(speakerId, speaker);
-      if (streams.has(speakerId)) {
+      if (!deps.userIds.includes(speakerId) || active.has(speakerId)) {
         return;
       }
-      streams.add(speakerId);
-      const stream = connection.receiver.subscribe(speakerId);
-      stream.on("data", () => {
-        speaker.packets += 1;
+      const packets: Buffer[] = [];
+      let errors = 0;
+      let done = false;
+      const startedAt = Temporal.Now.instant().epochMilliseconds;
+      const stream = deps.subscribe(connection, speakerId);
+      const finish = (): void => {
+        if (done) {
+          return;
+        }
+        done = true;
+        active.delete(speakerId);
+        const durationMs = Temporal.Now.instant().epochMilliseconds - startedAt;
+        logger.info("VC の発話を受信した。", {
+          "todaimori.discord.user.id": speakerId,
+          "todaimori.discord.channel.id": channelId,
+          "todaimori.voice.packet_count": packets.length,
+          "todaimori.voice.error_count": errors,
+          "todaimori.voice.speaking_ms": durationMs,
+        });
+        if (packets.length >= MIN_UTTERANCE_PACKETS) {
+          deps.onUtterance({
+            userId: speakerId,
+            channelId,
+            packets,
+            durationMs,
+          });
+        }
+      };
+      active.set(speakerId, {
+        finish,
+        empty: () => {
+          if (packets.length === 0) {
+            stream.destroy();
+            finish();
+          }
+        },
+      });
+      stream.on("data", (chunk) => {
+        if (done) {
+          return;
+        }
+        packets.push(chunk);
+        if (packets.length >= MAX_UTTERANCE_PACKETS) {
+          stream.destroy();
+          finish();
+        }
       });
       stream.on("error", (error) => {
-        speaker.errors += 1;
+        errors += 1;
         logger.error("VC の受信でエラーが起きた。", {
           err: error,
           "todaimori.discord.user.id": speakerId,
           "todaimori.discord.channel.id": channelId,
         });
       });
-      stream.on("close", () => {
-        streams.delete(speakerId);
-      });
+      stream.on("end", finish);
+      stream.on("close", finish);
     });
     connection.receiver.speaking.on("end", (speakerId) => {
-      const speaker = speakers.get(speakerId);
-      if (speaker === undefined) {
-        return;
-      }
-      logger.info("VC の発話を受信した。", {
-        "todaimori.discord.user.id": speakerId,
-        "todaimori.discord.channel.id": channelId,
-        "todaimori.voice.packet_count": speaker.packets,
-        "todaimori.voice.error_count": speaker.errors,
-        "todaimori.voice.speaking_ms":
-          Temporal.Now.instant().epochMilliseconds - speaker.startedAt,
-      });
-      speaker.packets = 0;
-      speaker.errors = 0;
+      active.get(speakerId)?.empty();
     });
   };
 
@@ -198,7 +240,7 @@ export function createVoice(deps: VoiceDeps): Voice {
       });
       return "failed";
     }
-    probeReceive(connection, channelId);
+    receive(connection, channelId);
     logger.info("VC に入った。", { "todaimori.discord.channel.id": channelId });
     return "joined";
   };

@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { IncomingMessage } from "../discord/messages.ts";
+import type { Utterance } from "../discord/voice.ts";
+import { collectingLogger } from "../testing/logs.ts";
+import { createListener } from "./listen.ts";
+
+function utterance(userId = "u1"): Utterance {
+  return {
+    userId,
+    channelId: "c1",
+    packets: [Buffer.from([1])],
+    durationMs: 1000,
+  };
+}
+
+function setup(transcribe: (wav: Buffer) => Promise<string>) {
+  const { logger, byLevel } = collectingLogger();
+  const calls: string[] = [];
+  const sent: IncomingMessage[] = [];
+  const posted: { conversationId: string; channelId: string; text: string }[] =
+    [];
+  const wavs: Buffer[] = [];
+  const listener = createListener({
+    logger,
+    idPrefix: "discord",
+    decode: (packets) => Buffer.alloc(packets.length * 2),
+    transcribe: async (wav) => {
+      calls.push("transcribe");
+      wavs.push(wav);
+      return transcribe(wav);
+    },
+    poster: {
+      run: async (conversationId, channelId, task) => {
+        calls.push("post");
+        await task({
+          kind: "ok",
+          guildId: "g1",
+          send: async (content) => {
+            posted.push({ conversationId, channelId, text: content });
+          },
+          sendTyping: async () => {},
+          post: async () => "m1",
+          edit: async () => {},
+        });
+        return true;
+      },
+    },
+    bridge: {
+      send: async (message) => {
+        calls.push("send");
+        sent.push(message);
+      },
+    },
+  });
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  return { listener, calls, sent, posted, wavs, byLevel, settled };
+}
+
+test("聞き取った文を引用で投稿してから、会話に入力する", async () => {
+  const { listener, calls, sent, posted, wavs, byLevel, settled } = setup(
+    async () => "こんにちは",
+  );
+
+  listener(utterance());
+  await settled();
+
+  assert.deepEqual(calls, ["transcribe", "post", "send"]);
+  assert.deepEqual(posted, [
+    { conversationId: "discord:c1", channelId: "c1", text: "> こんにちは" },
+  ]);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].place, { kind: "channel", channelId: "c1" });
+  assert.equal(sent[0].authorId, "u1");
+  assert.equal(sent[0].text, "こんにちは");
+  assert.equal(sent[0].mentioned, true);
+  assert.deepEqual(sent[0].attachments, []);
+  assert.equal(wavs[0].toString("ascii", 0, 4), "RIFF");
+  const line = byLevel("INFO").find(
+    (log) => log.body === "VC の発話を聞き取った。",
+  );
+  assert.equal(line?.attributes["todaimori.voice.text_length"], 5);
+  assert.equal(JSON.stringify(line).includes("こんにちは"), false);
+});
+
+test("聞き取った文が空なら、投稿も入力もしない", async () => {
+  const { listener, calls, settled } = setup(async () => "");
+
+  listener(utterance());
+  await settled();
+
+  assert.deepEqual(calls, ["transcribe"]);
+});
+
+test("2 つの発話は、前の処理が終わってから次に進む", async () => {
+  const release: (() => void)[] = [];
+  const { listener, calls, sent, settled } = setup(
+    (wav) =>
+      new Promise((resolve) => {
+        release.push(() => resolve(`文 ${wav.length}`));
+      }),
+  );
+
+  listener(utterance("u1"));
+  listener(utterance("u2"));
+  await settled();
+  assert.deepEqual(calls, ["transcribe"]);
+
+  release[0]();
+  await settled();
+  assert.deepEqual(calls, ["transcribe", "post", "send", "transcribe"]);
+
+  release[1]();
+  await settled();
+  assert.deepEqual(
+    sent.map((message) => message.authorId),
+    ["u1", "u2"],
+  );
+});
+
+test("投稿が失敗しても、入力は続ける", async () => {
+  const { logger } = collectingLogger();
+  const sent: IncomingMessage[] = [];
+  const listener = createListener({
+    logger,
+    idPrefix: "discord",
+    decode: () => Buffer.alloc(2),
+    transcribe: async () => "こんにちは",
+    poster: { run: async () => false },
+    bridge: { send: async (message) => void sent.push(message) },
+  });
+
+  listener(utterance());
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(sent.length, 1);
+});
