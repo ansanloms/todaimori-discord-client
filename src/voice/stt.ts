@@ -13,21 +13,24 @@ export type SttOptions = {
   logger: Logger;
 };
 
-// OpenAI 互換の音声認識 (POST /v1/audio/transcriptions) を呼ぶ。
+// Whisper Asr Webservice の POST /asr を呼ぶ。
+// vad_filter を付けるのは、OpenAI 互換の /v1/audio/transcriptions が
+// 無音や雑音に定型文 (「ご視聴ありがとうございました」等) を返すため。
 export function createStt(options: SttOptions): Stt {
   const { url, logger } = options;
-  const endpoint = new URL(
-    "v1/audio/transcriptions",
-    url.endsWith("/") ? url : `${url}/`,
-  );
+  const endpoint = new URL("asr", url.endsWith("/") ? url : `${url}/`);
+  endpoint.search = new URLSearchParams({
+    language: "ja",
+    output: "json",
+    vad_filter: "true",
+    encode: "true",
+  }).toString();
 
   return {
     transcribe: async (wav) => {
       try {
         const form = new FormData();
-        form.set("file", new Blob([new Uint8Array(wav)]), "speech.wav");
-        form.set("model", "whisper-1");
-        form.set("language", "ja");
+        form.set("audio_file", new Blob([new Uint8Array(wav)]), "speech.wav");
         const response = await options.fetch(endpoint, {
           method: "POST",
           body: form,
