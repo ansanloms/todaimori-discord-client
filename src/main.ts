@@ -1,4 +1,5 @@
 import {
+  EndBehaviorType,
   entersState,
   generateDependencyReport,
   joinVoiceChannel,
@@ -25,6 +26,10 @@ import { routeConversation } from "./discord/route.ts";
 import { createQuestions } from "./discord/questions.ts";
 import { createTyping } from "./discord/typing.ts";
 import { createVoice } from "./discord/voice.ts";
+import type { VoiceStreamLike } from "./discord/voice.ts";
+import { createListener } from "./voice/listen.ts";
+import { decodeOpus } from "./voice/opus.ts";
+import { createStt } from "./voice/stt.ts";
 import { createVoiceFollow } from "./discord/voice-follow.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { subscribeEvents } from "./server/events.ts";
@@ -219,6 +224,14 @@ async function run(config: Config) {
   // VC への出入り。client は後で作るので遅延参照する。
   const voice = createVoice({
     logger,
+    userIds: config.userIds,
+    // 800 ms の無音で stream が終わる。
+    subscribe: (connection, userId) =>
+      (connection as VoiceConnection).receiver.subscribe(userId, {
+        end: { behavior: EndBehaviorType.AfterSilence, duration: 800 },
+      }) as unknown as VoiceStreamLike,
+    // poster は後で作るので遅延参照する。
+    onUtterance: (utterance) => onUtterance(utterance),
     userChannel: (userId) => userChannel(userId),
     connect: (channelId) => {
       const guild = client.guilds.cache.get(config.guildId);
@@ -372,6 +385,22 @@ async function run(config: Config) {
     logger,
     speaker: (correlationId) => speakers.take(correlationId),
   });
+  // STT の URL が無ければ、発話を受信のログだけで捨てる。
+  const onUtterance =
+    config.sttUrl === null
+      ? () => {}
+      : createListener({
+          logger,
+          idPrefix: config.idPrefix,
+          decode: decodeOpus,
+          transcribe: createStt({
+            url: config.sttUrl,
+            fetch: globalThis.fetch,
+            logger,
+          }).transcribe,
+          poster,
+          bridge,
+        });
   const typing = createTyping({
     idPrefix: config.idPrefix,
     guildId: config.guildId,
