@@ -737,6 +737,38 @@ test("task の skill の例をそのまま読み込める", async () => {
   }
 });
 
+test("voices の skill の例をそのまま読み込める", async () => {
+  const skillDir = path.resolve(
+    import.meta.dirname,
+    "../../skills/todaimori-voices",
+  );
+  const exampleDir = path.join(skillDir, "examples");
+  const names = (await readdir(exampleDir)).filter((n) => n.endsWith(".md"));
+  const files: Record<string, string> = { "conversations/general.md": GENERAL };
+  for (const name of names) {
+    files[`voices/${name}`] = await readFile(
+      path.join(exampleDir, name),
+      "utf8",
+    );
+  }
+  const skill = await readFile(path.join(skillDir, "SKILL.md"), "utf8");
+
+  await withConfigDir(files, async (dir) => {
+    const settings = await loadSettings(dir, "discord");
+
+    assert.equal(settings.warnings.length, 0);
+    assert.equal(settings.voice.autoJoin, true);
+  });
+
+  assert.deepEqual(names, ["general.md"]);
+  for (const name of names) {
+    assert.ok(
+      skill.includes(`](examples/${name})`),
+      `SKILL.md に examples/${name} へのリンクが無い`,
+    );
+  }
+});
+
 test("loadSettings はリンク切れの conversations/*.md をそのパスつきで他の不備と一緒に報告する", async () => {
   await withConfigDir(
     { "conversations/general.md": GENERAL, "schedulers/a.job.md": "本文" },
