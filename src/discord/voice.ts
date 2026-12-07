@@ -6,7 +6,20 @@ export type VoiceConnectionLike = {
   joinConfig: { channelId: string | null };
   on(event: "error", listener: (error: Error) => void): unknown;
   on(event: "disconnected", listener: () => void): unknown;
+  on(event: "debug", listener: (message: string) => void): unknown;
+  receiver: {
+    speaking: {
+      on(event: "start" | "end", listener: (userId: string) => void): unknown;
+    };
+    subscribe(userId: string): VoiceStreamLike;
+  };
   destroy(): void;
+};
+
+export type VoiceStreamLike = {
+  on(event: "data", listener: () => void): unknown;
+  on(event: "error", listener: (error: Error) => void): unknown;
+  on(event: "close", listener: () => void): unknown;
 };
 
 export type JoinResult = "joined" | "not_in_voice" | "failed";
@@ -41,6 +54,62 @@ export function createVoice(deps: VoiceDeps): Voice {
     const result = tail.then(task);
     tail = result.catch(() => {});
     return result;
+  };
+
+  // 数が 0 の行は、届いたが復号できなかった発話を表す (DAVE の復号の失敗は stream に流れない)。
+  const probeReceive = (
+    connection: VoiceConnectionLike,
+    channelId: string,
+  ): void => {
+    const streams = new Set<string>();
+    const speakers = new Map<
+      string,
+      { packets: number; errors: number; startedAt: number }
+    >();
+    connection.receiver.speaking.on("start", (speakerId) => {
+      const speaker = speakers.get(speakerId) ?? {
+        packets: 0,
+        errors: 0,
+        startedAt: 0,
+      };
+      speaker.startedAt = Temporal.Now.instant().epochMilliseconds;
+      speakers.set(speakerId, speaker);
+      if (streams.has(speakerId)) {
+        return;
+      }
+      streams.add(speakerId);
+      const stream = connection.receiver.subscribe(speakerId);
+      stream.on("data", () => {
+        speaker.packets += 1;
+      });
+      stream.on("error", (error) => {
+        speaker.errors += 1;
+        logger.error("VC の受信でエラーが起きた。", {
+          err: error,
+          "todaimori.discord.user.id": speakerId,
+          "todaimori.discord.channel.id": channelId,
+        });
+      });
+      stream.on("close", () => {
+        streams.delete(speakerId);
+      });
+    });
+    connection.receiver.speaking.on("end", (speakerId) => {
+      const speaker = speakers.get(speakerId);
+      if (speaker === undefined) {
+        return;
+      }
+      logger.info("VC の発話を受信した。", {
+        "todaimori.discord.user.id": speakerId,
+        "todaimori.discord.channel.id": channelId,
+        "todaimori.voice.packet_count": speaker.packets,
+        "todaimori.voice.error_count": speaker.errors,
+        "todaimori.voice.speaking_ms":
+          Temporal.Now.instant().epochMilliseconds - speaker.startedAt,
+      });
+      speaker.packets = 0;
+      speaker.errors = 0;
+    });
   };
 
   // destroyed の接続の destroy() は throw するので、状態を見てから呼ぶ。
@@ -88,6 +157,14 @@ export function createVoice(deps: VoiceDeps): Voice {
         "todaimori.discord.channel.id": channelId,
       });
     });
+    // DAVE の鍵交換は Ready になる前に進むので、waitReady の前に付ける。
+    connection.on("debug", (message) => {
+      if (message.startsWith("[DAVE] ")) {
+        logger.debug("DAVE の debug 行を受けた。", {
+          "todaimori.voice.dave_message": message,
+        });
+      }
+    });
     // Disconnected は 4014 のほか、bot の移動や voice server の入れ替えでも起きる。
     // 移動と入れ替えは待てば再接続へ遷移するので、遷移しなかったときだけ閉じる。
     connection.on("disconnected", () => {
@@ -120,6 +197,7 @@ export function createVoice(deps: VoiceDeps): Voice {
       });
       return "failed";
     }
+    probeReceive(connection, channelId);
     logger.info("VC に入った。", { "todaimori.discord.channel.id": channelId });
     return "joined";
   };

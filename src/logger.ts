@@ -102,6 +102,13 @@ export type LogAttributes = {
   "todaimori.discord.channel.resolution"?: string;
   "todaimori.discord.typing.max_duration_ms"?: number;
   "todaimori.discord.typing.conversation_count"?: number;
+  // 発話 1 回に受信できた (復号できた) パケットの数。0 は、届いたが復号できなかった発話を表す。
+  "todaimori.voice.packet_count"?: number;
+  "todaimori.voice.error_count"?: number;
+  "todaimori.voice.speaking_ms"?: number;
+  // DEBUG に限る。
+  "todaimori.voice.dave_message"?: string;
+  "todaimori.voice.dependency_report"?: string;
   "todaimori.authorization.denial_reason"?: string;
   "todaimori.subscription.retry_reason"?: string;
   "todaimori.subscription.retry_delay_ms"?: number;

@@ -1,5 +1,6 @@
 import {
   entersState,
+  generateDependencyReport,
   joinVoiceChannel,
   VoiceConnectionStatus,
 } from "@discordjs/voice";
@@ -68,6 +69,9 @@ async function run(config: Config) {
       "todaimori.warning.message": warning,
     });
   }
+  logger.info("音声の依存を調べた。", {
+    "todaimori.voice.dependency_report": generateDependencyReport(),
+  });
   logger.info("設定を読み込んだ。", {
     "todaimori.settings.channel_count": settings.conversations.channels.size,
     "todaimori.settings.thread_count": settings.conversations.threads.size,
@@ -214,6 +218,8 @@ async function run(config: Config) {
         guildId: guild.id,
         adapterCreator: guild.voiceAdapterCreator,
         selfMute: true,
+        selfDeaf: false,
+        debug: true,
       });
     },
     waitReady: async (connection) => {
