@@ -12,6 +12,7 @@ function fakeInteraction(subcommand: string, name?: string) {
   const interaction: any = {
     type: InteractionType.ApplicationCommand,
     channelId: "channel-1",
+    user: { id: "user-1" },
     commandName: "todaimori",
     isChatInputCommand: () => true,
     options: {
@@ -47,6 +48,8 @@ function setup(env: {
     runTask: async () => ({ kind: "ok" }),
     listTasks: () => [],
     listLocalSchedulers: env.listLocalSchedulers ?? (() => []),
+    joinVoice: async () => "joined",
+    leaveVoice: async () => "left",
     restart: () => {},
   });
   return { handle, byLevel };

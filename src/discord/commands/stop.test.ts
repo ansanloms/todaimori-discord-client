@@ -11,6 +11,7 @@ function fakeInteraction(channelId = "channel-1") {
   const interaction: any = {
     type: InteractionType.ApplicationCommand,
     channelId,
+    user: { id: "user-1" },
     commandName: "todaimori",
     isChatInputCommand: () => true,
     options: {
@@ -42,6 +43,8 @@ function setup(stopConversation: (id: string) => Promise<number>) {
     runTask: async () => ({ kind: "ok" }),
     listTasks: () => [],
     listLocalSchedulers: () => [],
+    joinVoice: async () => "joined",
+    leaveVoice: async () => "left",
     restart: () => {},
   });
   return { handle, byLevel };

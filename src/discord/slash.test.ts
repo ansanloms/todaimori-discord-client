@@ -26,6 +26,7 @@ function fakeInteraction(options: FakeOptions = {}) {
   const interaction: any = {
     type: InteractionType.ApplicationCommand,
     channelId: options.channelId ?? "channel-1",
+    user: { id: "user-1" },
     channel: options.channel ?? null,
     commandName: options.commandName ?? "test",
     isChatInputCommand: () => chatInput,

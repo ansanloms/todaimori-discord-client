@@ -12,7 +12,12 @@ export type BotOptions = {
 // Client を作ってイベントを購読する。login は呼び出し側が行う。
 export function createBot(logger: Logger, options: BotOptions): Client {
   // 発言を受けるので GuildMessages を使う。本文が要るときだけ privileged intent の MessageContent を足す。
-  const intents = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages];
+  // VC の操作に GuildVoiceStates を使う。privileged intent ではない。
+  const intents = [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.GuildVoiceStates,
+  ];
   if (options.messageContent) {
     intents.push(GatewayIntentBits.MessageContent);
   }
