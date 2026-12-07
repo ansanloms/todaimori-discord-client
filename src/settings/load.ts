@@ -123,12 +123,14 @@ export type Settings = {
     general: TaskGeneralSettings | null;
     definitions: Map<string, TaskDefinition>; // キーは名前
   };
+  voice: { autoJoin: boolean };
   warnings: string[];
 };
 
 const EXTENSION = ".md";
 const THREAD_SUFFIX = ".thread";
 const GENERAL_FILE_NAME = "general.md";
+const VOICE_KEYS = ["autoJoin"] as const;
 
 // server の ID の上限。
 const MAX_ID_LENGTH = 128;
@@ -347,28 +349,29 @@ class Checker {
     return mode;
   }
 
-  mention(): boolean | undefined {
-    const value = this.frontmatter.mention;
+  // 省略は undefined。真偽値でなければ報告して undefined を返す。
+  private boolean(key: string): boolean | undefined {
+    const value = this.frontmatter[key];
     if (value === undefined) {
       return undefined;
     }
     if (typeof value !== "boolean") {
-      this.fail("mention は真偽値である必要がある。");
+      this.fail(`${key} は真偽値である必要がある。`);
       return undefined;
     }
     return value;
   }
 
+  mention(): boolean | undefined {
+    return this.boolean("mention");
+  }
+
   once(): boolean {
-    const value = this.frontmatter.once;
-    if (value === undefined) {
-      return false;
-    }
-    if (typeof value !== "boolean") {
-      this.fail("once は真偽値である必要がある。");
-      return false;
-    }
-    return value;
+    return this.boolean("once") ?? false;
+  }
+
+  autoJoin(): boolean {
+    return this.boolean("autoJoin") ?? false;
   }
 
   // 不正な値は報告して undefined を返す。呼び出し側は mode に依る検査を飛ばす。
@@ -435,7 +438,7 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// 設定ディレクトリ (conversations/・schedulers/・tasks/) の md を読み込んで検査する。
+// 設定ディレクトリ (conversations/・schedulers/・tasks/・voice/) の md を読み込んで検査する。
 // 不備は全件集めて 1 つの Error にまとめて投げる。状態は持たない。
 export async function loadSettings(
   configDir: string,
@@ -447,6 +450,7 @@ export async function loadSettings(
   const conversationsDir = path.join(configDir, "conversations");
   const schedulersDir = path.join(configDir, "schedulers");
   const tasksDir = path.join(configDir, "tasks");
+  const voiceDir = path.join(configDir, "voice");
 
   let conversationEntries: Entry[] = [];
   let conversationsReadable = true;
@@ -479,6 +483,18 @@ export async function loadSettings(
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       errors.push(
         `設定ディレクトリ ${tasksDir} が読めない: ${describeError(error)}`,
+      );
+    }
+  }
+
+  // voice/ も存在しないときだけ無いものとして扱う。
+  let voiceEntries: Entry[] = [];
+  try {
+    voiceEntries = await listMarkdownFiles(voiceDir, errors);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      errors.push(
+        `設定ディレクトリ ${voiceDir} が読めない: ${describeError(error)}`,
       );
     }
   }
@@ -812,6 +828,27 @@ export async function loadSettings(
     taskDefinitions.set(parsedName.name, definition);
   }
 
+  // voice/ に置けるのは general.md だけ。本文は使わない。
+  let autoJoin = false;
+  for (const { fileName, filePath } of voiceEntries) {
+    if (fileName !== GENERAL_FILE_NAME) {
+      errors.push(
+        `${filePath}: voice/ に置けるのは ${GENERAL_FILE_NAME} だけである。`,
+      );
+      continue;
+    }
+    let parsed: Parsed;
+    try {
+      parsed = await readMarkdown(filePath);
+    } catch (error) {
+      errors.push(`${filePath}: ${describeError(error)}`);
+      continue;
+    }
+    const checker = new Checker(filePath, parsed.frontmatter, VOICE_KEYS);
+    autoJoin = checker.autoJoin();
+    errors.push(...checker.problems);
+  }
+
   // task は一時的な会話を作るので、model と effort が要る。
   for (const settings of taskDefinitions.values()) {
     const filePath = settings.path;
@@ -847,6 +884,7 @@ export async function loadSettings(
     },
     schedulers: { general: schedulerGeneral, definitions },
     tasks: { general: taskGeneral, definitions: taskDefinitions },
+    voice: { autoJoin },
     warnings,
   };
 }

@@ -323,9 +323,9 @@ test("stream の error を数え、close の後の start で張り直す", async
   assert.equal(line?.attributes["todaimori.voice.error_count"], 1);
 });
 
-test("[DAVE] で始まる debug 行だけを debug ログに出す", async () => {
+test("[NW] [DAVE] で始まる debug 行だけを debug ログに出す", async () => {
   const { connection, byLevel } = await joined();
-  connection.emit("debug", "[DAVE] 復号に失敗した");
+  connection.emit("debug", "[NW] [DAVE] 復号に失敗した");
   connection.emit("debug", "[WS] ping");
   const lines = byLevel("DEBUG").filter(
     (log) => "todaimori.voice.dave_message" in log.attributes,
@@ -333,11 +333,11 @@ test("[DAVE] で始まる debug 行だけを debug ログに出す", async () =>
   assert.equal(lines.length, 1);
   assert.equal(
     lines[0].attributes["todaimori.voice.dave_message"],
-    "[DAVE] 復号に失敗した",
+    "[NW] [DAVE] 復号に失敗した",
   );
 });
 
-test("waitReady が解決する前の [DAVE] の debug 行も、debug ログに出す", async () => {
+test("waitReady が解決する前の [NW] [DAVE] の debug 行も、debug ログに出す", async () => {
   const release: (() => void)[] = [];
   const { voice, connections, byLevel } = setup({
     channels: { u1: "c1" },
@@ -345,7 +345,7 @@ test("waitReady が解決する前の [DAVE] の debug 行も、debug ログに�
   });
   const joining = voice.join("u1");
   await new Promise((resolve) => setImmediate(resolve));
-  connections[0].emit("debug", "[DAVE] 鍵交換");
+  connections[0].emit("debug", "[NW] [DAVE] 鍵交換");
   release[0]();
   await joining;
   const lines = byLevel("DEBUG").filter(
@@ -354,6 +354,6 @@ test("waitReady が解決する前の [DAVE] の debug 行も、debug ログに�
   assert.equal(lines.length, 1);
   assert.equal(
     lines[0].attributes["todaimori.voice.dave_message"],
-    "[DAVE] 鍵交換",
+    "[NW] [DAVE] 鍵交換",
   );
 });
