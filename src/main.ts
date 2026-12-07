@@ -1,3 +1,9 @@
+import {
+  entersState,
+  joinVoiceChannel,
+  VoiceConnectionStatus,
+} from "@discordjs/voice";
+import type { VoiceConnection } from "@discordjs/voice";
 import { createInputBridge } from "./bridge/input.ts";
 import { createSchedulerBridge } from "./bridge/scheduler.ts";
 import { createTaskBridge } from "./bridge/task.ts";
@@ -17,6 +23,7 @@ import { createSpeakers } from "./discord/speakers.ts";
 import { routeConversation } from "./discord/route.ts";
 import { createQuestions } from "./discord/questions.ts";
 import { createTyping } from "./discord/typing.ts";
+import { createVoice } from "./discord/voice.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { subscribeEvents } from "./server/events.ts";
 import { createInteractionEntry } from "./discord/interactions.ts";
@@ -191,6 +198,46 @@ async function run(config: Config) {
     // client は後で作るので遅延参照する。
     templateVars: (place) => templateVars.forPlace(place),
   });
+  // VC への出入り。client は後で作るので遅延参照する。
+  const voice = createVoice({
+    logger,
+    userChannel: (userId) =>
+      client.guilds.cache.get(config.guildId)?.voiceStates.cache.get(userId)
+        ?.channelId ?? null,
+    connect: (channelId) => {
+      const guild = client.guilds.cache.get(config.guildId);
+      if (guild === undefined) {
+        throw new Error("ギルドが cache に無い。");
+      }
+      return joinVoiceChannel({
+        channelId,
+        guildId: guild.id,
+        adapterCreator: guild.voiceAdapterCreator,
+        selfMute: true,
+      });
+    },
+    waitReady: async (connection) => {
+      await entersState(
+        connection as VoiceConnection,
+        VoiceConnectionStatus.Ready,
+        30_000,
+      );
+    },
+    waitReconnect: async (connection) => {
+      await Promise.race([
+        entersState(
+          connection as VoiceConnection,
+          VoiceConnectionStatus.Signalling,
+          5_000,
+        ),
+        entersState(
+          connection as VoiceConnection,
+          VoiceConnectionStatus.Connecting,
+          5_000,
+        ),
+      ]);
+    },
+  });
   // slash command の処理。
   const slash = todaimori.handler({
     logger,
@@ -217,6 +264,8 @@ async function run(config: Config) {
     // 再読み込みで settings が差し替わるので、呼ぶたびに読む。
     listLocalSchedulers: () =>
       definitionSummaries(settings.schedulers.definitions),
+    joinVoice: (userId) => voice.join(userId),
+    leaveVoice: () => voice.leave(),
     // lifecycle は後で作るので遅延参照する。応答の送信を試みた後 (送信に失敗した場合も含む) にだけ呼ばれ、その時には作り終えている。
     restart: () => {
       logger.info("slash command で再起動する。");
@@ -400,7 +449,7 @@ async function run(config: Config) {
       // poster.drain() は待ち行列を閉じるので、待ちの投稿の書き換えは閉じる前に積む。
       approvals.stop();
       questions.stop();
-      return poster.drain();
+      return Promise.all([poster.drain(), voice.destroy()]).then(() => {});
     },
     destroy: () => client.destroy(),
     logger,

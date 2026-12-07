@@ -42,6 +42,8 @@ export type Context<Env> = {
   env: Env;
   // thread の中で打った場合は thread の場所になる。
   place: Place;
+  // 実行者の ID。
+  userId: string;
   // 宣言した引数の値を返す。宣言に無い名前は throw する。
   option(name: string): string;
   // after を渡すと、応答を送る試行の後に呼ぶ。応答の送信に失敗しても呼ぶ。
@@ -53,6 +55,7 @@ export type Handler<Env> = (c: Context<Env>) => Promise<Reply>;
 // 振り分けが使う interaction のメンバだけを持つ型。テストで素のオブジェクトを渡すため。
 export type CommandInteraction = {
   channelId: string;
+  user: { id: string };
   // thread が cache に無いと null になる。
   channel: { isThread(): boolean; parentId?: string | null } | null;
   options: {
@@ -287,6 +290,7 @@ export function slashCommand<Env extends { logger: Logger }>(
           const reply = await run.handler({
             env,
             place: placeOf(interaction.channelId, interaction.channel),
+            userId: interaction.user.id,
             option: (optionName) => {
               const value = values.get(optionName);
               if (value === undefined) {

@@ -13,6 +13,7 @@ test("再起動する旨を返し、応答を送り終えた後に restart を 1
   const interaction: any = {
     type: InteractionType.ApplicationCommand,
     channelId: "channel-1",
+    user: { id: "user-1" },
     commandName: "todaimori",
     isChatInputCommand: () => true,
     options: {
@@ -43,6 +44,8 @@ test("再起動する旨を返し、応答を送り終えた後に restart を 1
     runTask: async () => ({ kind: "ok" }),
     listTasks: () => [],
     listLocalSchedulers: () => [],
+    joinVoice: async () => "joined",
+    leaveVoice: async () => "left",
     restart: restartEnv,
   });
 
