@@ -105,6 +105,7 @@ export type LogAttributes = {
   // 発話 1 回に受信できた (復号できた) パケットの数。0 は、届いたが復号できなかった発話を表す。
   "todaimori.voice.packet_count"?: number;
   "todaimori.voice.error_count"?: number;
+  "todaimori.voice.auto_join"?: boolean;
   "todaimori.voice.speaking_ms"?: number;
   // DEBUG に限る。
   "todaimori.voice.dave_message"?: string;

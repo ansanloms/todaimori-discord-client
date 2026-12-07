@@ -25,11 +25,13 @@ import { routeConversation } from "./discord/route.ts";
 import { createQuestions } from "./discord/questions.ts";
 import { createTyping } from "./discord/typing.ts";
 import { createVoice } from "./discord/voice.ts";
+import { createVoiceFollow } from "./discord/voice-follow.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { subscribeEvents } from "./server/events.ts";
 import { createInteractionEntry } from "./discord/interactions.ts";
 import { todaimori } from "./discord/commands/index.ts";
 import { registerCommands } from "./discord/slash.ts";
+import { authorize } from "./discord/authorize.ts";
 import { createMessageEntry } from "./discord/messages.ts";
 import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
@@ -77,6 +79,7 @@ async function run(config: Config) {
     "todaimori.settings.thread_count": settings.conversations.threads.size,
     "todaimori.settings.scheduler_count": settings.schedulers.definitions.size,
     "todaimori.settings.task_count": settings.tasks.definitions.size,
+    "todaimori.voice.auto_join": settings.voice.autoJoin,
   });
 
   const api = createApi(config.serverUrl);
@@ -91,7 +94,12 @@ async function run(config: Config) {
   const reloader = createReloader({
     load: () => loadSettings(config.configDir, config.idPrefix),
     apply: (next) => {
+      const autoJoinChanged = settings.voice.autoJoin !== next.voice.autoJoin;
       settings = next;
+      if (autoJoinChanged) {
+        // voiceFollow は後で作るので遅延参照する。
+        syncVoice();
+      }
       if (usesTriggerAll(next.conversations) && !messageContent) {
         const notice =
           "trigger: all の設定が入ったが、発言の本文を受け取る設定は起動時に決まる。反映には再起動が要る。";
@@ -108,6 +116,11 @@ async function run(config: Config) {
         definitions: target.schedulers.definitions,
       }),
   });
+  const syncVoice = () => {
+    voiceFollow.sync().catch((error: unknown) => {
+      logger.error("VC への出入りを揃えられなかった。", { err: error });
+    });
+  };
   const logSync = (
     label: string,
     result: { registered: number; removed: number; errors: string[] },
@@ -163,6 +176,7 @@ async function run(config: Config) {
             outcome.settings.schedulers.definitions.size,
           "todaimori.settings.task_count":
             outcome.settings.tasks.definitions.size,
+          "todaimori.voice.auto_join": outcome.settings.voice.autoJoin,
         });
         logSync("定期実行を server と揃えた。", outcome.sync);
         break;
@@ -205,9 +219,7 @@ async function run(config: Config) {
   // VC への出入り。client は後で作るので遅延参照する。
   const voice = createVoice({
     logger,
-    userChannel: (userId) =>
-      client.guilds.cache.get(config.guildId)?.voiceStates.cache.get(userId)
-        ?.channelId ?? null,
+    userChannel: (userId) => userChannel(userId),
     connect: (channelId) => {
       const guild = client.guilds.cache.get(config.guildId);
       if (guild === undefined) {
@@ -243,6 +255,20 @@ async function run(config: Config) {
         ),
       ]);
     },
+  });
+  const userChannel = (userId: string) =>
+    client.guilds.cache.get(config.guildId)?.voiceStates.cache.get(userId)
+      ?.channelId ?? null;
+  const voiceFollow = createVoiceFollow({
+    logger,
+    autoJoin: () => settings.voice.autoJoin,
+    userIds: config.userIds,
+    userChannel,
+    botChannel: () =>
+      client.guilds.cache.get(config.guildId)?.members.me?.voice.channelId ??
+      null,
+    join: (userId) => voice.join(userId),
+    leave: () => voice.leave(),
   });
   // slash command の処理。
   const slash = todaimori.handler({
@@ -302,6 +328,24 @@ async function run(config: Config) {
   const client = createBot(logger, {
     onInteraction,
     onMessage,
+    // bot 自身と許可しないユーザの変化は無視する。
+    onVoiceStateUpdate: async (oldState, newState) => {
+      if (newState.id === client.user?.id) {
+        return;
+      }
+      // ミュートや配信の切り替えでも届く。入室・退室・移動のときだけ揃える。
+      if (oldState.channelId === newState.channelId) {
+        return;
+      }
+      const denial = authorize(
+        { guildId: config.guildId, userIds: config.userIds },
+        { userId: newState.id, guildId: newState.guild.id },
+      );
+      if (denial !== null) {
+        return;
+      }
+      await voiceFollow.sync();
+    },
     messageContent,
   });
   const templateVars = discordTemplateVars(
@@ -311,6 +355,7 @@ async function run(config: Config) {
   );
   // 登録の失敗では起動を止めない。command が古いまま動くだけで、再起動すれば直せる。
   onceReady(client, (readyClient) => {
+    syncVoice();
     registerCommands(readyClient, config.guildId, [todaimori.definition]).then(
       () => {
         logger.info("slash command を登録した。");

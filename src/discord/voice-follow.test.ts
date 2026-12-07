@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createVoiceFollow } from "./voice-follow.ts";
+import type { JoinResult, LeaveResult } from "./voice.ts";
+import { collectingLogger } from "../testing/logs.ts";
+
+function setup(options: {
+  autoJoin?: boolean;
+  userIds?: string[];
+  channels?: Record<string, string>;
+  bot?: string | null;
+  joinResult?: JoinResult;
+}) {
+  const { logger, byLevel } = collectingLogger();
+  const calls: string[] = [];
+  const follow = createVoiceFollow({
+    logger,
+    autoJoin: () => options.autoJoin ?? true,
+    userIds: options.userIds ?? ["u1"],
+    userChannel: (userId) => options.channels?.[userId] ?? null,
+    botChannel: () => options.bot ?? null,
+    join: async (userId): Promise<JoinResult> => {
+      calls.push(`join:${userId}`);
+      return options.joinResult ?? "joined";
+    },
+    leave: async (): Promise<LeaveResult> => {
+      calls.push("leave");
+      return "left";
+    },
+  });
+  return { follow, calls, byLevel };
+}
+
+test("autoJoin が false で、許可ユーザがいなくなれば出る", async () => {
+  const { follow, calls } = setup({ autoJoin: false, bot: "c1" });
+  await follow.sync();
+  assert.deepEqual(calls, ["leave"]);
+});
+
+test("autoJoin が false で、許可ユーザが別の VC へ移れば出る (追わない)", async () => {
+  const { follow, calls } = setup({
+    autoJoin: false,
+    channels: { u1: "c2" },
+    bot: "c1",
+  });
+  await follow.sync();
+  assert.deepEqual(calls, ["leave"]);
+});
+
+test("autoJoin が false で、bot が VC におらず許可ユーザが VC にいても入らない", async () => {
+  const { follow, calls } = setup({ autoJoin: false, channels: { u1: "c1" } });
+  await follow.sync();
+  assert.deepEqual(calls, []);
+});
+
+test("autoJoin が false で、bot が許可ユーザと同じ VC にいれば何もしない", async () => {
+  const { follow, calls } = setup({
+    autoJoin: false,
+    channels: { u1: "c1" },
+    bot: "c1",
+  });
+  await follow.sync();
+  assert.deepEqual(calls, []);
+});
+
+test("bot が許可ユーザのいる VC に既にいれば何もしない", async () => {
+  const { follow, calls } = setup({ channels: { u1: "c1" }, bot: "c1" });
+  await follow.sync();
+  assert.deepEqual(calls, []);
+});
+
+test("許可ユーザが VC にいて bot がいなければ入る", async () => {
+  const { follow, calls, byLevel } = setup({ channels: { u1: "c1" } });
+  await follow.sync();
+  assert.deepEqual(calls, ["join:u1"]);
+  assert.equal(byLevel("INFO").length, 1);
+});
+
+test("bot が別の VC にいれば、許可ユーザの VC へ移る", async () => {
+  const { follow, calls } = setup({ channels: { u1: "c1" }, bot: "c2" });
+  await follow.sync();
+  assert.deepEqual(calls, ["join:u1"]);
+});
+
+test("入れなかったら warn ログを出す", async () => {
+  const { follow, byLevel } = setup({
+    channels: { u1: "c1" },
+    joinResult: "failed",
+  });
+  await follow.sync();
+  assert.equal(byLevel("WARN").length, 1);
+});
+
+test("VC に許可ユーザがいなくなり、bot が VC にいれば出る", async () => {
+  const { follow, calls, byLevel } = setup({ bot: "c1" });
+  await follow.sync();
+  assert.deepEqual(calls, ["leave"]);
+  assert.equal(byLevel("INFO").length, 1);
+});
+
+test("VC に許可ユーザも bot もいなければ何もしない", async () => {
+  const { follow, calls } = setup({});
+  await follow.sync();
+  assert.deepEqual(calls, []);
+});
+
+test("許可ユーザが別々の VC にいれば、userIds で最初にいるユーザに付く", async () => {
+  const { follow, calls } = setup({
+    userIds: ["u1", "u2", "u3"],
+    channels: { u2: "c2", u3: "c3" },
+  });
+  await follow.sync();
+  assert.deepEqual(calls, ["join:u2"]);
+});
+
+test("bot がいずれかの許可ユーザと同じ VC にいれば、順が後でも動かない", async () => {
+  const { follow, calls } = setup({
+    userIds: ["u1", "u2"],
+    channels: { u1: "c1", u2: "c2" },
+    bot: "c2",
+  });
+  await follow.sync();
+  assert.deepEqual(calls, []);
+});

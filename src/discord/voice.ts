@@ -158,8 +158,9 @@ export function createVoice(deps: VoiceDeps): Voice {
       });
     });
     // DAVE の鍵交換は Ready になる前に進むので、waitReady の前に付ける。
+    // 接続の debug イベントには "[NW] [DAVE] ..." の形で届く。
     connection.on("debug", (message) => {
-      if (message.startsWith("[DAVE] ")) {
+      if (message.startsWith("[NW] [DAVE] ")) {
         logger.debug("DAVE の debug 行を受けた。", {
           "todaimori.voice.dave_message": message,
         });
