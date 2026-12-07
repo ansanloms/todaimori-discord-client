@@ -5,9 +5,21 @@ import { createVoice } from "./voice.ts";
 import type { VoiceConnectionLike } from "./voice.ts";
 import { collectingLogger } from "../testing/logs.ts";
 
+class FakeStream extends EventEmitter {}
+
 class FakeConnection extends EventEmitter {
   state = { status: "signalling" };
   destroyCount = 0;
+  speaking = new EventEmitter();
+  subscribed: FakeStream[] = [];
+  receiver = {
+    speaking: this.speaking,
+    subscribe: () => {
+      const stream = new FakeStream();
+      this.subscribed.push(stream);
+      return stream;
+    },
+  };
   channelId: string;
   joinConfig: { channelId: string | null };
   constructor(channelId: string) {
@@ -255,4 +267,93 @@ test("destroy は接続を閉じる。接続が無ければ何もしない", asy
   await voice.join("u1");
   await voice.destroy();
   assert.equal(connections[0].destroyCount, 1);
+});
+
+async function joined() {
+  const { voice, connections, byLevel } = setup({ channels: { u1: "c1" } });
+  await voice.join("u1");
+  return { connection: connections[0], byLevel };
+}
+
+test("発話の受信パケット数を、end の行に出す", async () => {
+  const { connection, byLevel } = await joined();
+  connection.speaking.emit("start", "s1");
+  const stream = connection.subscribed[0];
+  stream.emit("data", Buffer.from([1]));
+  stream.emit("data", Buffer.from([2]));
+  stream.emit("data", Buffer.from([3]));
+  connection.speaking.emit("end", "s1");
+  const line = byLevel("INFO").find(
+    (log) => log.body === "VC の発話を受信した。",
+  );
+  assert.equal(line?.attributes["todaimori.voice.packet_count"], 3);
+  assert.equal(line?.attributes["todaimori.voice.error_count"], 0);
+  assert.equal(line?.attributes["todaimori.discord.user.id"], "s1");
+  assert.equal(line?.attributes["todaimori.discord.channel.id"], "c1");
+  assert.equal(
+    typeof line?.attributes["todaimori.voice.speaking_ms"],
+    "number",
+  );
+});
+
+test("data が無い発話も、パケット数 0 の行を出す", async () => {
+  const { connection, byLevel } = await joined();
+  connection.speaking.emit("start", "s1");
+  connection.speaking.emit("end", "s1");
+  const line = byLevel("INFO").find(
+    (log) => log.body === "VC の発話を受信した。",
+  );
+  assert.equal(line?.attributes["todaimori.voice.packet_count"], 0);
+});
+
+test("stream の error を数え、close の後の start で張り直す", async () => {
+  const { connection, byLevel } = await joined();
+  connection.speaking.emit("start", "s1");
+  connection.speaking.emit("start", "s1");
+  assert.equal(connection.subscribed.length, 1);
+  connection.subscribed[0].emit("error", new Error("復号に失敗した。"));
+  assert.equal(byLevel("ERROR").length, 1);
+  connection.subscribed[0].emit("close");
+  connection.speaking.emit("start", "s1");
+  assert.equal(connection.subscribed.length, 2);
+  connection.speaking.emit("end", "s1");
+  const line = byLevel("INFO").find(
+    (log) => log.body === "VC の発話を受信した。",
+  );
+  assert.equal(line?.attributes["todaimori.voice.error_count"], 1);
+});
+
+test("[DAVE] で始まる debug 行だけを debug ログに出す", async () => {
+  const { connection, byLevel } = await joined();
+  connection.emit("debug", "[DAVE] 復号に失敗した");
+  connection.emit("debug", "[WS] ping");
+  const lines = byLevel("DEBUG").filter(
+    (log) => "todaimori.voice.dave_message" in log.attributes,
+  );
+  assert.equal(lines.length, 1);
+  assert.equal(
+    lines[0].attributes["todaimori.voice.dave_message"],
+    "[DAVE] 復号に失敗した",
+  );
+});
+
+test("waitReady が解決する前の [DAVE] の debug 行も、debug ログに出す", async () => {
+  const release: (() => void)[] = [];
+  const { voice, connections, byLevel } = setup({
+    channels: { u1: "c1" },
+    waitReady: () => new Promise<void>((resolve) => release.push(resolve)),
+  });
+  const joining = voice.join("u1");
+  await new Promise((resolve) => setImmediate(resolve));
+  connections[0].emit("debug", "[DAVE] 鍵交換");
+  release[0]();
+  await joining;
+  const lines = byLevel("DEBUG").filter(
+    (log) => "todaimori.voice.dave_message" in log.attributes,
+  );
+  assert.equal(lines.length, 1);
+  assert.equal(
+    lines[0].attributes["todaimori.voice.dave_message"],
+    "[DAVE] 鍵交換",
+  );
 });
