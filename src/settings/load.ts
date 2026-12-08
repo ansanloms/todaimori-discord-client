@@ -11,6 +11,7 @@ import { taskConversationId } from "./taskId.ts";
 
 export type ConversationFileName =
   | { kind: "general" }
+  | { kind: "vc" }
   | { kind: "channel"; channelId: string }
   | { kind: "thread"; channelId: string }
   | { kind: "skip"; reason: string };
@@ -152,6 +153,7 @@ export type Settings = {
     general: GeneralConversationSettings;
     channels: Map<string, ConversationSettings>; // キーは channelId
     threads: Map<string, ConversationSettings>; // キーは親 channelId
+    vc: ConversationSettings | null; // VC の会話にだけ重ねる層。無ければ null
   };
   schedulers: {
     general: SchedulerGeneralSettings | null;
@@ -173,6 +175,7 @@ export type Settings = {
 const EXTENSION = ".md";
 const THREAD_SUFFIX = ".thread";
 const GENERAL_FILE_NAME = "general.md";
+const VC_FILE_NAME = "vc.md";
 const VOICE_KEYS = ["autoJoin", "stt", "voicevox", "chat"] as const;
 const CHAT_KEYS = ["transcript", "response"] as const;
 const STT_KEYS = ["language", "segmentOverrunSec", "boilerplates"] as const;
@@ -195,6 +198,9 @@ export function parseConversationFileName(
 ): ConversationFileName {
   if (fileName === GENERAL_FILE_NAME) {
     return { kind: "general" };
+  }
+  if (fileName === VC_FILE_NAME) {
+    return { kind: "vc" };
   }
 
   let rest = fileName.slice(0, -EXTENSION.length);
@@ -682,6 +688,7 @@ export async function loadSettings(
 
   let generalFound = false;
   let general: ConversationSettings | null = null;
+  let vc: ConversationSettings | null = null;
   const channels = new Map<string, ConversationSettings>();
   const threads = new Map<string, ConversationSettings>();
 
@@ -737,6 +744,10 @@ export async function loadSettings(
 
     if (parsedName.kind === "general") {
       general = settings;
+      continue;
+    }
+    if (parsedName.kind === "vc") {
+      vc = settings;
       continue;
     }
     const target = parsedName.kind === "thread" ? threads : channels;
@@ -1068,6 +1079,7 @@ export async function loadSettings(
       general: { ...general, model: general.model, effort: general.effort },
       channels,
       threads,
+      vc,
     },
     schedulers: { general: schedulerGeneral, definitions },
     tasks: { general: taskGeneral, definitions: taskDefinitions },

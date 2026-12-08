@@ -93,7 +93,11 @@ test("聞き取った文を引用で投稿してから、会話に入力する",
     { conversationId: "discord:c1", channelId: "c1", text: "> こんにちは" },
   ]);
   assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0].place, { kind: "channel", channelId: "c1" });
+  assert.deepEqual(sent[0].place, {
+    kind: "channel",
+    channelId: "c1",
+    voice: true,
+  });
   assert.equal(sent[0].authorId, "u1");
   assert.equal(sent[0].text, "こんにちは");
   assert.equal(sent[0].mentioned, true);

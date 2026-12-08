@@ -14,7 +14,7 @@ function fakeInteraction(subcommand: string, name?: string) {
     type: InteractionType.ApplicationCommand,
     channelId: "channel-1",
     user: { id: "user-1" },
-    channel: { isThread: () => false },
+    channel: { isThread: () => false, type: 0 },
     commandName: "todaimori",
     isChatInputCommand: () => true,
     options: {
@@ -91,6 +91,7 @@ test("run は打った場所と名前で runTask を呼び、始めた旨を返�
   assert.deepEqual(runTask.mock.calls[0].arguments[1], {
     kind: "channel",
     channelId: "channel-1",
+    voice: false,
   });
   assert.equal(content(), "task `review` をこの場所で始めた。");
 });
@@ -103,7 +104,7 @@ test("run は thread で打つと thread の場所を渡す", async () => {
   );
   const { handle } = setup({ runTask });
   const { interaction } = fakeInteraction("run", "review");
-  interaction.channel = { isThread: () => true, parentId: "parent-1" };
+  interaction.channel = { isThread: () => true, parentId: "parent-1", type: 0 };
 
   await handle(interaction);
 

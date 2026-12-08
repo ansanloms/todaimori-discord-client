@@ -57,7 +57,11 @@ export type CommandInteraction = {
   channelId: string;
   user: { id: string };
   // thread が cache に無いと null になる。
-  channel: { isThread(): boolean; parentId?: string | null } | null;
+  channel: {
+    isThread(): boolean;
+    parentId?: string | null;
+    type: number;
+  } | null;
   options: {
     getSubcommandGroup(required: false): string | null;
     getSubcommand(): string;

@@ -26,6 +26,10 @@ test("conversations の general.md は general になる", () => {
   });
 });
 
+test("conversations の vc.md は vc になる", () => {
+  assert.deepEqual(parseConversationFileName("vc.md"), { kind: "vc" });
+});
+
 test("conversations のファイル名が ID だけなら channel になる", () => {
   assert.deepEqual(parseConversationFileName("123.md"), {
     kind: "channel",
@@ -287,6 +291,43 @@ test("loadSettings は定期実行の名前の重複を報告する", async () =
     },
     async (dir) => {
       await assert.rejects(() => loadSettings(dir, "discord"), /重複/);
+    },
+  );
+});
+
+test("loadSettings は vc.md を読み、無ければ null にする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md": "---\neffort: low\n---\n音声\n",
+    },
+    async (dir) => {
+      const settings = await loadSettings(dir, "discord");
+
+      assert.equal(settings.warnings.length, 0);
+      assert.equal(settings.conversations.vc?.effort, "low");
+      assert.equal(settings.conversations.vc?.model, undefined);
+      assert.equal(settings.conversations.vc?.body, "音声");
+    },
+  );
+  await withConfigDir({ "conversations/general.md": GENERAL }, async (dir) => {
+    const settings = await loadSettings(dir, "discord");
+
+    assert.equal(settings.conversations.vc, null);
+  });
+});
+
+test("loadSettings は vc.md の未知のキーをエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md": "---\nautoJoin: true\n---\n",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        /vc\.md.*autoJoin/,
+      );
     },
   );
 });
@@ -600,6 +641,7 @@ test("examples/config をそのまま読み込める", async () => {
   assert.equal(settings.warnings.length, 0);
   assert.ok(settings.conversations.channels.has("123456789012345678"));
   assert.ok(settings.conversations.threads.has("123456789012345678"));
+  assert.equal(settings.conversations.vc?.effort, "low");
   assert.equal(
     settings.schedulers.definitions.get("morning")?.mode,
     "conversation",
@@ -638,10 +680,12 @@ test("会話の skill の例をそのまま読み込める", async () => {
     const thread = settings.conversations.threads.get("123456789012345679");
     assert.equal(thread?.model, "example-model-large");
     assert.equal(thread?.effort, "high");
+    assert.equal(settings.conversations.vc?.effort, "low");
+    assert.equal(settings.conversations.vc?.mention, false);
   });
 
   const skillText = await readFile(path.join(skillDir, "SKILL.md"), "utf8");
-  assert.equal(exampleNames.length, 3);
+  assert.equal(exampleNames.length, 4);
   for (const name of exampleNames) {
     assert.ok(
       skillText.includes(`](examples/${name})`),

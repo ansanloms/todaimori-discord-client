@@ -64,7 +64,7 @@ const idle = (id: string) =>
 const runId = (n: number): string =>
   `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-const channelPlace: Place = { kind: "channel", channelId: "555" };
+const channelPlace: Place = { kind: "channel", channelId: "555", voice: false };
 const threadPlace: Place = {
   kind: "thread",
   threadId: "777",
@@ -236,6 +236,7 @@ test("cache に無い thread で打っても、引いた場所の変数で展開
   const interactionPlace: Place = {
     kind: "channel",
     channelId: threadPlace.threadId,
+    voice: false,
   };
   const { calls, bridge } = setup({
     defs: [

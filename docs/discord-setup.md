@@ -66,7 +66,7 @@ slash command とボタンなどの操作への応答は、interaction のトー
 
 常に `GUILDS`・`GUILD_MESSAGES`・`GUILD_VOICE_STATES` を指定する。`GUILDS` はギルド・チャンネル・スレッド・ロールのイベントに、`GUILD_MESSAGES` は発言のイベントに、`GUILD_VOICE_STATES` は VC の状態 (実行者がどの VC にいるか) のイベントに対応する。いずれも privileged intent ではない。
 
-設定のどれか (`general.md`・チャンネルやスレッドの個別ファイル) が `trigger: all` のときだけ、`MESSAGE_CONTENT` も指定する。`trigger: mention` だけなら指定しない。
+設定のどれか (`general.md`・`vc.md`・チャンネルやスレッドの個別ファイル) が `trigger: all` のときだけ、`MESSAGE_CONTENT` も指定する。`trigger: mention` だけなら指定しない。
 
 `MESSAGE_CONTENT` は privileged intent である。指定する場合は、Developer Portal の Bot のページの「Privileged Gateway Intents」で Message Content Intent を有効にする。有効にしないと、Discord が close code 4014 (Disallowed intent(s)) で接続を閉じ、bot は起動できない。無効のまま `trigger: all` で起動して 4014 になることを、2026-12-01 に確かめた。
 

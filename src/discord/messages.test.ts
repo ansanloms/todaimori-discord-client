@@ -35,8 +35,8 @@ function fakeMessage(options: FakeOptions = {}) {
     channelId: "chan-1",
     content: options.content ?? "こんにちは",
     channel: options.thread
-      ? { isThread: () => true, parentId: options.thread.parentId }
-      : { isThread: () => false },
+      ? { isThread: () => true, parentId: options.thread.parentId, type: 11 }
+      : { isThread: () => false, type: 0 },
     attachments: new Map(
       (options.attachments ?? []).map((a, i) => [String(i), a]),
     ),
@@ -78,7 +78,7 @@ test("通る発言は handle に渡る", async () => {
 
   assert.equal(handle.mock.callCount(), 1);
   assert.deepEqual(handle.mock.calls[0].arguments[0], {
-    place: { kind: "channel", channelId: "chan-1" },
+    place: { kind: "channel", channelId: "chan-1", voice: false },
     messageId: "msg-1",
     authorId: "user-1",
     text: "こんにちは",
