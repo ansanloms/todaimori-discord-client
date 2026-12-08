@@ -61,6 +61,7 @@ import { definitionSummaries, loadSettings } from "./settings/load.ts";
 import { watchConfig } from "./settings/watch.ts";
 import type { Settings } from "./settings/load.ts";
 import { resolveVoice, usesTriggerAll } from "./settings/resolve.ts";
+import { isSchedulerConversationId } from "./settings/schedulerId.ts";
 import { conversationStatus } from "./status.ts";
 
 // 設定ディレクトリの変更を読み直すまでに待つ時間。連続した書き込みを 1 回にまとめる。
@@ -70,6 +71,16 @@ const ORPHAN_SWEEP_MS = 30_000;
 
 async function run(config: Config) {
   const logger = createLogger({ level: config.logLevel });
+
+  // 読み込んだ設定の件数をログに出す。起動時と読み直しで文言だけが違う。
+  const logSettings = (message: string, loaded: Settings) => {
+    logger.info(message, {
+      "todaimori.settings.channel_count": loaded.conversations.channels.size,
+      "todaimori.settings.thread_count": loaded.conversations.threads.size,
+      "todaimori.settings.scheduler_count": loaded.schedulers.definitions.size,
+      "todaimori.settings.task_count": loaded.tasks.definitions.size,
+    });
+  };
 
   let settings: Settings;
   try {
@@ -87,12 +98,7 @@ async function run(config: Config) {
   logger.info("音声の依存を調べた。", {
     "todaimori.voice.dependency_report": generateDependencyReport(),
   });
-  logger.info("設定を読み込んだ。", {
-    "todaimori.settings.channel_count": settings.conversations.channels.size,
-    "todaimori.settings.thread_count": settings.conversations.threads.size,
-    "todaimori.settings.scheduler_count": settings.schedulers.definitions.size,
-    "todaimori.settings.task_count": settings.tasks.definitions.size,
-  });
+  logSettings("設定を読み込んだ。", settings);
 
   const api = createApi(config.serverUrl);
   // path の prefix まで含めて出す。userinfo と query は秘密を含みうるので出さない。
@@ -102,6 +108,9 @@ async function run(config: Config) {
   });
   // 本文を受け取る intent は Client を作る時点で決まる。ファイル監視の読み直しでは付け直せない。
   const messageContent = usesTriggerAll(settings.conversations);
+  // trigger: all の設定があるのに、起動時に本文を受け取る設定になっていない。反映には再起動が要る。
+  const needsRestart = (conversations: Settings["conversations"]) =>
+    usesTriggerAll(conversations) && !messageContent;
   const schedulerApi = createSchedulerApi(api, { logger });
   const reloader = createReloader({
     load: () => loadSettings(config.configDir, config.idPrefix),
@@ -110,7 +119,7 @@ async function run(config: Config) {
       // VC ごとの autoJoin が変わりうるので、再読込のたびに揃える。sync は状況が同じなら何もしない。
       // voiceFollow は後で作るので遅延参照する。
       syncVoice();
-      if (usesTriggerAll(next.conversations) && !messageContent) {
+      if (needsRestart(next.conversations)) {
         const notice =
           "trigger: all の設定が入ったが、発言の本文を受け取る設定は起動時に決まる。反映には再起動が要る。";
         logger.warn(notice);
@@ -177,16 +186,7 @@ async function run(config: Config) {
             "todaimori.warning.message": warning,
           });
         }
-        logger.info("設定を読み直した。", {
-          "todaimori.settings.channel_count":
-            outcome.settings.conversations.channels.size,
-          "todaimori.settings.thread_count":
-            outcome.settings.conversations.threads.size,
-          "todaimori.settings.scheduler_count":
-            outcome.settings.schedulers.definitions.size,
-          "todaimori.settings.task_count":
-            outcome.settings.tasks.definitions.size,
-        });
+        logSettings("設定を読み直した。", outcome.settings);
         logSync("定期実行を server と揃えた。", outcome.sync);
         break;
     }
@@ -349,8 +349,7 @@ async function run(config: Config) {
           configDir: config.configDir,
           conversations: settings.conversations,
           state,
-          restartRequired:
-            usesTriggerAll(settings.conversations) && !messageContent,
+          restartRequired: needsRestart(settings.conversations),
         },
         place,
       ),
@@ -373,8 +372,9 @@ async function run(config: Config) {
   });
   // 部品と modal の submit は custom_id の種別で承認か質問の処理へ、それ以外は slash command へ渡す。
   // approvals と questions は poster と client の後に作るので、遅延参照する。
+  const allowed = { guildId: config.guildId, userIds: config.userIds };
   const onInteraction = createInteractionEntry({
-    allowed: { guildId: config.guildId, userIds: config.userIds },
+    allowed,
     logger,
     handle: (interaction) => {
       if (interaction.isMessageComponent() || interaction.isModalSubmit()) {
@@ -387,7 +387,7 @@ async function run(config: Config) {
     },
   });
   const onMessage = createMessageEntry({
-    allowed: { guildId: config.guildId, userIds: config.userIds },
+    allowed,
     logger,
     handle: bridge.send,
   });
@@ -431,10 +431,12 @@ async function run(config: Config) {
       },
     );
   });
+  const resolveChannel = discordChannels(client);
+  const lookupPlace = discordPlaces(client);
   const poster = createPoster({
     idPrefix: config.idPrefix,
     guildId: config.guildId,
-    resolveChannel: discordChannels(client),
+    resolveChannel,
     logger,
     speaker: (correlationId) => speakers.take(correlationId),
   });
@@ -486,7 +488,7 @@ async function run(config: Config) {
   const typing = createTyping({
     idPrefix: config.idPrefix,
     guildId: config.guildId,
-    resolveChannel: discordChannels(client),
+    resolveChannel,
     logger,
   });
   const pendingTable = createPendingTable();
@@ -520,10 +522,11 @@ async function run(config: Config) {
     schedulers: () => settings.schedulers,
     conversations: () => settings.conversations,
     sender,
-    lookupPlace: discordPlaces(client),
+    lookupPlace,
     queue: createSerialQueue(),
     notify: (id, notice) => notifyFailure(id, notice),
-    isSchedulerConversation: (id) => id.startsWith(`${config.idPrefix}:sched:`),
+    isSchedulerConversation: (id) =>
+      isSchedulerConversationId(config.idPrefix, id),
     logger,
     templateVars,
   });
@@ -533,7 +536,7 @@ async function run(config: Config) {
     guildId: config.guildId,
     tasks: () => settings.tasks,
     sender,
-    lookupPlace: discordPlaces(client),
+    lookupPlace,
     queue: createSerialQueue(),
     logger,
     templateVars,
@@ -703,10 +706,7 @@ async function run(config: Config) {
     }
     logger.error("設定の監視が止まった。", { err: stopped.err });
     process.exitCode = 1;
-    lifecycle.shutdown().catch((error: unknown) => {
-      logger.error("終了処理に失敗した。", { err: error });
-      process.exitCode = 1;
-    });
+    shutdown();
   });
 
   try {
@@ -715,10 +715,7 @@ async function run(config: Config) {
     logger.error("Discord へのログインに失敗した。", { err: error });
     process.exitCode = 1;
     // 先に始めたファイル監視がイベントループを保つので、止めないとプロセスが終わらない。
-    lifecycle.shutdown().catch((shutdownError: unknown) => {
-      logger.error("終了処理に失敗した。", { err: shutdownError });
-      process.exitCode = 1;
-    });
+    shutdown();
   }
 }
 
