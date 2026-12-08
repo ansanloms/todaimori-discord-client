@@ -12,7 +12,7 @@ bot をサーバに入れるときの OAuth2 の scope は `bot` である。sla
 
 ## 権限
 
-bot に要る権限は次の 4 つである。
+bot に要る権限は次の 5 つである。
 
 | 権限                       | 値        | 用途                                                                                    |
 | -------------------------- | --------- | --------------------------------------------------------------------------------------- |
@@ -20,8 +20,9 @@ bot に要る権限は次の 4 つである。
 | `SEND_MESSAGES`            | `1 << 11` | 応答・承認・質問・失敗の通知を投稿する。                                                |
 | `SEND_MESSAGES_IN_THREADS` | `1 << 38` | スレッド (フォーラムの投稿を含む) で投稿する。スレッドでは `SEND_MESSAGES` が効かない。 |
 | `CONNECT`                  | `1 << 20` | VC に入る (`/todaimori voice join`)。                                                   |
+| `SPEAK`                    | `1 << 21` | VC で応答を読み上げる。                                                                 |
 
-4 つの合計は `274878958592` である。スレッドで使わないなら `1051648` でよい。VC を使わないなら `CONNECT` は要らず、合計は `274877910016` (スレッドで使わないなら `3072`) になる。
+5 つの合計は `274881055744` である。スレッドで使わないなら `3148800` でよい。VC を使わないなら `CONNECT` と `SPEAK` は要らず、合計は `274877910016` (スレッドで使わないなら `3072`) になる。
 
 権限は bot のロールで付けても、`@everyone` などほかのロールから得てもよい。権限を 0 にして招待し、ロールを 1 つも持たない bot が、`@everyone` の権限だけで動くことを 2026-12-01 に確かめた。
 
@@ -120,6 +121,7 @@ mention された発言に、bot のロールへの mention は含まれない�
 | slash command・ボタンなどの操作       | `applications.commands` (`bot` に含まれる) | bot には不要。使う人に `USE_APPLICATION_COMMANDS` | —                                                | —                                                       |
 | 添付の受信                            | `bot`                                      | —                                                 | `trigger: all` なら `MESSAGE_CONTENT`            | `trigger: all` なら Message Content Intent を有効にする |
 | VC への出入り (`voice join`・`leave`) | `bot`                                      | `VIEW_CHANNEL`・`CONNECT`                         | `GUILD_VOICE_STATES`                             | —                                                       |
+| VC での応答の読み上げ                 | `bot`                                      | `VIEW_CHANNEL`・`CONNECT`・`SPEAK`                | `GUILD_VOICE_STATES`                             | —                                                       |
 | ロールへの mention の判定             | `bot`                                      | bot のロールがあること                            | `GUILDS`                                         | —                                                       |
 
 注: 公式ドキュメントで、発言のイベントの節に要る権限を明記した文は無い。`VIEW_CHANNEL` の説明が「テキストチャンネルの発言を読む」ことを含み、見えないスレッドは Gateway で通知されないとあるので、要ると読んでいる。

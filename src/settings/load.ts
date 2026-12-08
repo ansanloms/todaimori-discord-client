@@ -119,6 +119,23 @@ function defaultStt(): SttSettings {
   return { language: "ja", segmentOverrunSec: 1, boilerplates: [] };
 }
 
+export type VoicevoxSettings = {
+  speaker: number;
+  // null は上書きしない (audio_query が返す値のまま)。
+  speedScale: number | null;
+  pitchScale: number | null;
+  intonationScale: number | null;
+};
+
+function defaultVoicevox(): VoicevoxSettings {
+  return {
+    speaker: 3,
+    speedScale: null,
+    pitchScale: null,
+    intonationScale: null,
+  };
+}
+
 export type Settings = {
   conversations: {
     general: GeneralConversationSettings;
@@ -133,15 +150,26 @@ export type Settings = {
     general: TaskGeneralSettings | null;
     definitions: Map<string, TaskDefinition>; // キーは名前
   };
-  voice: { autoJoin: boolean; stt: SttSettings };
+  voice: {
+    autoJoin: boolean;
+    stt: SttSettings;
+    voicevox: VoicevoxSettings;
+  };
   warnings: string[];
 };
 
 const EXTENSION = ".md";
 const THREAD_SUFFIX = ".thread";
 const GENERAL_FILE_NAME = "general.md";
-const VOICE_KEYS = ["autoJoin", "stt"] as const;
+const VOICE_KEYS = ["autoJoin", "stt", "voicevox"] as const;
 const STT_KEYS = ["language", "segmentOverrunSec", "boilerplates"] as const;
+
+const VOICEVOX_KEYS = [
+  "speaker",
+  "speedScale",
+  "pitchScale",
+  "intonationScale",
+] as const;
 
 // server の ID の上限。
 const MAX_ID_LENGTH = 128;
@@ -431,6 +459,53 @@ class Checker {
         this.fail("stt.boilerplates は空でない文字列の配列である必要がある。");
       } else {
         result.boilerplates = [...(boilerplates as string[])];
+      }
+    }
+    return result;
+  }
+
+  // 入れ子の mapping voicevox を読む。省いた項目は既定にし、不正な値は報告して既定にする。
+  voicevox(): VoicevoxSettings {
+    const result = defaultVoicevox();
+    const value = this.frontmatter.voicevox;
+    if (value === undefined) {
+      return result;
+    }
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      this.fail("voicevox は mapping である必要がある。");
+      return result;
+    }
+    const block = value as Record<string, unknown>;
+    for (const key of Object.keys(block)) {
+      if (!(VOICEVOX_KEYS as readonly string[]).includes(key)) {
+        this.fail(`voicevox に未知のキー ${key} がある。`);
+      }
+    }
+    const { speaker } = block;
+    if (speaker !== undefined) {
+      if (
+        typeof speaker !== "number" ||
+        !Number.isInteger(speaker) ||
+        speaker < 0
+      ) {
+        this.fail("voicevox.speaker は 0 以上の整数である必要がある。");
+      } else {
+        result.speaker = speaker;
+      }
+    }
+    for (const key of [
+      "speedScale",
+      "pitchScale",
+      "intonationScale",
+    ] as const) {
+      const scale = block[key];
+      if (scale === undefined) {
+        continue;
+      }
+      if (typeof scale !== "number" || !Number.isFinite(scale)) {
+        this.fail(`voicevox.${key} は有限の数値である必要がある。`);
+      } else {
+        result[key] = scale;
       }
     }
     return result;
@@ -893,6 +968,7 @@ export async function loadSettings(
   // voices/ に置けるのは general.md だけ。本文は使わない。
   let autoJoin = false;
   let stt = defaultStt();
+  let voicevox = defaultVoicevox();
   for (const { fileName, filePath } of voiceEntries) {
     if (fileName !== GENERAL_FILE_NAME) {
       errors.push(
@@ -910,6 +986,7 @@ export async function loadSettings(
     const checker = new Checker(filePath, parsed.frontmatter, VOICE_KEYS);
     autoJoin = checker.autoJoin();
     stt = checker.stt();
+    voicevox = checker.voicevox();
     errors.push(...checker.problems);
   }
 
@@ -948,7 +1025,7 @@ export async function loadSettings(
     },
     schedulers: { general: schedulerGeneral, definitions },
     tasks: { general: taskGeneral, definitions: taskDefinitions },
-    voice: { autoJoin, stt },
+    voice: { autoJoin, stt, voicevox },
     warnings,
   };
 }

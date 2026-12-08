@@ -16,13 +16,18 @@ workspace からの相対パスで `config/voices/general.md` である。`voice
 
 ## frontmatter
 
-| キー                    | 内容                                                                          |
-| ----------------------- | ----------------------------------------------------------------------------- |
-| `autoJoin`              | 真偽値 (`true` か `false`)。任意で、省くと `false` になる。                   |
-| `stt`                   | mapping。任意で、省くと中の項目はすべて既定になる。知らないキーは誤りになる。 |
-| `stt.language`          | 空でない文字列。任意で、省くと `ja` になる。                                  |
-| `stt.segmentOverrunSec` | 0 以上の有限の数値。任意で、省くと `1` になる。                               |
-| `stt.boilerplates`      | 空でない文字列の配列。任意で、省くと空になる。                                |
+| キー                       | 内容                                                                          |
+| -------------------------- | ----------------------------------------------------------------------------- |
+| `autoJoin`                 | 真偽値 (`true` か `false`)。任意で、省くと `false` になる。                   |
+| `stt`                      | mapping。任意で、省くと中の項目はすべて既定になる。知らないキーは誤りになる。 |
+| `stt.language`             | 空でない文字列。任意で、省くと `ja` になる。                                  |
+| `stt.segmentOverrunSec`    | 0 以上の有限の数値。任意で、省くと `1` になる。                               |
+| `stt.boilerplates`         | 空でない文字列の配列。任意で、省くと空になる。                                |
+| `voicevox`                 | mapping。任意で、省くと中の項目はすべて既定になる。知らないキーは誤りになる。 |
+| `voicevox.speaker`         | 0 以上の整数。任意で、省くと `3` になる。                                     |
+| `voicevox.speedScale`      | 有限の数値。任意で、省くと上書きしない (VOICEVOX が返す値のまま)。            |
+| `voicevox.pitchScale`      | 有限の数値。任意で、省くと上書きしない。                                      |
+| `voicevox.intonationScale` | 有限の数値。任意で、省くと上書きしない。                                      |
 
 型が違う値や未知のキーは誤りになる。本文は使われない。
 
@@ -37,6 +42,9 @@ workspace からの相対パスで `config/voices/general.md` である。`voice
 - `stt.segmentOverrunSec`: 聞き取りの結果の区間の終わりが、音声の長さをこの秒数より多く超えたら、雑音の誤認識として捨てる。小さくすると捨てやすくなり、本物の発話を捨てる恐れが増える。
 - `stt.boilerplates`: 聞き取った文が、この一覧のどれかと完全に一致したら捨てる (末尾の句読点と空白は無視)。普通の会話で言う文 (「ありがとうございました」等) を入れると、本当にそう言ったときも捨てる。
 - `stt` の変更は再起動なしで、次の発話から効く。
+- bot のいる VC の会話の応答は、VC で読み上げられる。許可ユーザが 0.5 秒以上話すと、読み上げを止めて残りも捨てる。ほかの会話や定期実行の応答は読み上げない。
+- `voicevox.speaker` は、VOICEVOX のスタイルの ID である。
+- `voicevox` の変更は再起動なしで、次の読み上げから効く。
 
 `/todaimori voice join`・`/todaimori voice leave` は Discord の slash command で、ユーザが打つ。agent は打てない。
 
@@ -76,5 +84,5 @@ workspace からの相対パスで `config/voices/general.md` である。`voice
 
 - `voices/` に `general.md` 以外の md を置く: 読み込みが誤りになる。その md を消す。
 - 値を文字列で書く (`autoJoin: "true"`): 真偽値でないので誤りになる。引用符を外して `true` か `false` と書く。
-- `stt` の下のキーを最上位に書く (`language: ja`): 未知のキーなので誤りになる。`stt:` の下にインデントして書く。
+- `stt` の下のキーを最上位に書く (`language: ja`): 未知のキーなので誤りになる。`stt:` の下にインデントして書く。`voicevox` の下のキーも同じ。
 - false にすれば bot がその場で出ると思い込む: 出ない。出すには、ユーザに `/todaimori voice leave` を打ってもらう。

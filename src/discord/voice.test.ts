@@ -5,6 +5,7 @@ import { createVoice } from "./voice.ts";
 import type {
   Utterance,
   VoiceConnectionLike,
+  VoicePlayerLike,
   VoiceStreamLike,
 } from "./voice.ts";
 import { collectingLogger } from "../testing/logs.ts";
@@ -45,10 +46,15 @@ function setup(options: {
   waitReady?: (connection: FakeConnection) => Promise<void>;
   waitReconnect?: (connection: FakeConnection) => Promise<void>;
   connect?: (channelId: string) => void;
+  onEnded?: () => void;
 }) {
   const { logger, byLevel } = collectingLogger();
   const connections: FakeConnection[] = [];
   const utterances: Utterance[] = [];
+  const played: Buffer[] = [];
+  const halts: FakeConnection[] = [];
+  let speakingCount = 0;
+  let endedCount = 0;
   const voice = createVoice({
     logger,
     userIds: ["s1"],
@@ -58,6 +64,21 @@ function setup(options: {
       return stream as unknown as VoiceStreamLike;
     },
     onUtterance: (utterance) => utterances.push(utterance),
+    onUserSpeaking: () => {
+      speakingCount += 1;
+    },
+    onPlaybackEnded: () => {
+      endedCount += 1;
+      options.onEnded?.();
+    },
+    createPlayer: (connection): VoicePlayerLike => ({
+      play: async (pcm) => {
+        played.push(pcm);
+      },
+      halt: () => {
+        halts.push(connection as unknown as FakeConnection);
+      },
+    }),
     userChannel: (userId) => options.channels?.[userId] ?? null,
     connect: (channelId) => {
       options.connect?.(channelId);
@@ -76,7 +97,16 @@ function setup(options: {
       );
     },
   });
-  return { voice, connections, byLevel, utterances };
+  return {
+    voice,
+    connections,
+    byLevel,
+    utterances,
+    played,
+    halts,
+    speakingCount: () => speakingCount,
+    endedCount: () => endedCount,
+  };
 }
 
 test("VC にいない実行者は not_in_voice で、接続しない", async () => {
@@ -435,4 +465,113 @@ test("waitReady が解決する前の [NW] [DAVE] の debug 行も、debug ロ�
     lines[0].attributes["todaimori.voice.dave_message"],
     "[NW] [DAVE] 鍵交換",
   );
+});
+
+test("接続している間は play が PCM を再生の口へ渡し、halt が止める", async () => {
+  const { voice, connections, played, halts } = setup({
+    channels: { u1: "vc-1" },
+  });
+  await voice.join("u1");
+
+  await voice.play(Buffer.from([1, 2]));
+  voice.halt();
+
+  assert.deepEqual(played, [Buffer.from([1, 2])]);
+  assert.deepEqual(halts, [connections[0]]);
+});
+
+test("VC にいなければ play はすぐ解決し、halt は何もしない", async () => {
+  const { voice, played, halts } = setup({});
+
+  await voice.play(Buffer.from([1]));
+  voice.halt();
+
+  assert.equal(played.length, 0);
+  assert.equal(halts.length, 0);
+});
+
+test("currentChannelId は今いる VC の ID を返し、出たら null を返す", async () => {
+  const { voice } = setup({ channels: { u1: "vc-1" } });
+  assert.equal(voice.currentChannelId(), null);
+
+  await voice.join("u1");
+  assert.equal(voice.currentChannelId(), "vc-1");
+
+  await voice.leave();
+  assert.equal(voice.currentChannelId(), null);
+});
+
+test("leave と destroy は再生を止める", async () => {
+  const { voice, connections, halts } = setup({ channels: { u1: "vc-1" } });
+  await voice.join("u1");
+  await voice.leave();
+  assert.deepEqual(halts, [connections[0]]);
+
+  await voice.join("u1");
+  await voice.destroy();
+  assert.deepEqual(halts, [connections[0], connections[1]]);
+});
+
+test("切断から戻らなければ再生を止める", async () => {
+  const { voice, connections, halts } = setup({
+    channels: { u1: "vc-1" },
+    waitReconnect: async () => {
+      throw new Error("戻らない");
+    },
+  });
+  await voice.join("u1");
+
+  connections[0].emit("disconnected");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(halts, [connections[0]]);
+  assert.equal(voice.currentChannelId(), null);
+});
+
+test("許可ユーザの発話が 25 パケットに達したら onUserSpeaking を 1 回呼び、許可しないユーザでは呼ばない", async () => {
+  const { voice, connections, speakingCount } = setup({
+    channels: { u1: "vc-1" },
+  });
+  await voice.join("u1");
+
+  connections[0].speaking.emit("start", "other");
+  assert.equal(connections[0].subscribed.length, 0);
+  assert.equal(speakingCount(), 0);
+
+  connections[0].speaking.emit("start", "s1");
+  const stream = connections[0].subscribed[0];
+  // 話し始めただけでは呼ばない。
+  assert.equal(speakingCount(), 0);
+  for (let i = 0; i < 24; i += 1) {
+    stream.emit("data", Buffer.from([0]));
+  }
+  assert.equal(speakingCount(), 0);
+  stream.emit("data", Buffer.from([0]));
+  assert.equal(speakingCount(), 1);
+  // 同じ発話では 1 回だけ。
+  stream.emit("data", Buffer.from([0]));
+  assert.equal(speakingCount(), 1);
+});
+
+test("leave は接続を壊すとき onPlaybackEnded を呼ぶ", async () => {
+  const { voice, endedCount } = setup({ channels: { u1: "vc-1" } });
+  await voice.join("u1");
+  assert.equal(endedCount(), 0);
+  await voice.leave();
+  assert.equal(endedCount(), 1);
+});
+
+test("通知の中から halt を呼ばれても、壊れた接続を拾い直さず、通知は 1 回だけ呼ぶ", async () => {
+  const hook: { run?: () => void } = {};
+  const { voice, connections, endedCount } = setup({
+    channels: { u1: "vc-1" },
+    onEnded: () => hook.run?.(),
+  });
+  hook.run = () => voice.halt();
+  await voice.join("u1");
+  connections[0].state.status = "destroyed";
+  assert.equal(voice.currentChannelId(), null);
+  assert.equal(endedCount(), 1);
+  voice.halt();
+  assert.equal(endedCount(), 1);
 });

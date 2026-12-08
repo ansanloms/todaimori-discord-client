@@ -15,6 +15,14 @@ export type VoiceConnectionLike = {
   destroy(): void;
 };
 
+// 1 つの接続に付く再生の口。
+export type VoicePlayerLike = {
+  // PCM (48 kHz・2ch・s16le) を再生する。再生が終わるか halt で止められたら解決する。
+  play(pcm: Buffer): Promise<void>;
+  // 再生中の音声を止める。
+  halt(): void;
+};
+
 export type VoiceStreamLike = {
   on(event: "data", listener: (chunk: Buffer) => void): unknown;
   on(event: "error", listener: (error: Error) => void): unknown;
@@ -50,6 +58,12 @@ export type VoiceDeps = {
   ) => VoiceStreamLike;
   // 許可ユーザの発話。同期で返す。
   onUtterance: (utterance: Utterance) => void;
+  // 許可ユーザが 0.5 秒以上話した (1 発話につき 1 回)。再生の割り込みに使う。同期で返す。
+  onUserSpeaking?: () => void;
+  // 接続の再生を止めた (接続を壊すとき、壊れた接続を拾ったとき)。待ちの読み上げを捨てるのに使う。同期で返す。
+  onPlaybackEnded?: () => void;
+  // 接続に再生の口を付ける。Ready になった後に 1 回だけ呼ぶ。接続が destroy されれば口も使えなくなる。
+  createPlayer: (connection: VoiceConnectionLike) => VoicePlayerLike;
   // 実行者がいる VC の ID。いなければ null。
   userChannel: (userId: string) => string | null;
   connect: (channelId: string) => VoiceConnectionLike;
@@ -62,6 +76,12 @@ export type VoiceDeps = {
 export type Voice = {
   join: (userId: string) => Promise<JoinResult>;
   leave: () => Promise<LeaveResult>;
+  // bot が VC にいなければすぐ解決する。
+  play: (pcm: Buffer) => Promise<void>;
+  // 再生中の音声を止める。
+  halt: () => void;
+  // bot が今いる VC の ID。いなければ null。
+  currentChannelId: () => string | null;
   // 終了処理用。接続があれば閉じる。
   destroy: () => Promise<void>;
 };
@@ -72,6 +92,8 @@ export function createVoice(deps: VoiceDeps): Voice {
   let current: { channelId: string; connection: VoiceConnectionLike } | null =
     null;
   let tail: Promise<unknown> = Promise.resolve();
+  // Ready になった接続の再生の口。
+  const players = new WeakMap<VoiceConnectionLike, VoicePlayerLike>();
 
   const serial = <T>(task: () => Promise<T>): Promise<T> => {
     const result = tail.then(task);
@@ -88,7 +110,10 @@ export function createVoice(deps: VoiceDeps): Voice {
   ): void => {
     const active = new Map<string, { finish: () => void; empty: () => void }>();
     connection.receiver.speaking.on("start", (speakerId) => {
-      if (!deps.userIds.includes(speakerId) || active.has(speakerId)) {
+      if (!deps.userIds.includes(speakerId)) {
+        return;
+      }
+      if (active.has(speakerId)) {
         return;
       }
       const packets: Buffer[] = [];
@@ -133,6 +158,9 @@ export function createVoice(deps: VoiceDeps): Voice {
           return;
         }
         packets.push(chunk);
+        if (packets.length === MIN_UTTERANCE_PACKETS) {
+          deps.onUserSpeaking?.();
+        }
         if (packets.length >= MAX_UTTERANCE_PACKETS) {
           stream.destroy();
           finish();
@@ -155,16 +183,23 @@ export function createVoice(deps: VoiceDeps): Voice {
   };
 
   // destroyed の接続の destroy() は throw するので、状態を見てから呼ぶ。
+  // 再生は接続より先に止める。destroy しても player は止まらない。
   const destroyConnection = (connection: VoiceConnectionLike): void => {
+    players.get(connection)?.halt();
+    deps.onPlaybackEnded?.();
     if (connection.state.status !== "destroyed") {
       connection.destroy();
     }
   };
 
   // 外から destroyed にされた接続は、持っていないものとして扱う。
+  // 通知の中から voice を呼ばれても同じ接続を拾い直さないよう、current を先に外す。
   const dropDestroyed = (): void => {
     if (current?.connection.state.status === "destroyed") {
+      const { connection } = current;
       current = null;
+      players.get(connection)?.halt();
+      deps.onPlaybackEnded?.();
     }
   };
 
@@ -240,6 +275,7 @@ export function createVoice(deps: VoiceDeps): Voice {
       });
       return "failed";
     }
+    players.set(connection, deps.createPlayer(connection));
     receive(connection, channelId);
     logger.info("VC に入った。", { "todaimori.discord.channel.id": channelId });
     return "joined";
@@ -268,7 +304,20 @@ export function createVoice(deps: VoiceDeps): Voice {
     destroyConnection(connection);
   };
 
+  const currentPlayer = (): VoicePlayerLike | undefined => {
+    dropDestroyed();
+    return current === null ? undefined : players.get(current.connection);
+  };
+
   return {
+    play: (pcm) => currentPlayer()?.play(pcm) ?? Promise.resolve(),
+    halt: () => currentPlayer()?.halt(),
+    currentChannelId: () => {
+      dropDestroyed();
+      return current === null
+        ? null
+        : (current.connection.joinConfig.channelId ?? current.channelId);
+    },
     join: (userId) => serial(() => join(userId)),
     leave: () => serial(leave),
     destroy: () => serial(destroy),

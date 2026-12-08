@@ -1568,6 +1568,105 @@ test("loadSettings は stt の項目を省けば、その項目だけ既定に�
   );
 });
 
+test("loadSettings は voicevox を省けば既定にする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "voices/general.md": "---\nautoJoin: true\n---\n",
+    },
+    async (dir) => {
+      const { voice } = await loadSettings(dir, "discord");
+      assert.deepEqual(voice.voicevox, {
+        speaker: 3,
+        speedScale: null,
+        pitchScale: null,
+        intonationScale: null,
+      });
+    },
+  );
+});
+
+test("loadSettings は voices/general.md の voicevox を読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "voices/general.md":
+        "---\nvoicevox:\n  speaker: 8\n  speedScale: 1.2\n  pitchScale: -0.05\n  intonationScale: 0.9\n---\n",
+    },
+    async (dir) => {
+      const { voice } = await loadSettings(dir, "discord");
+      assert.deepEqual(voice.voicevox, {
+        speaker: 8,
+        speedScale: 1.2,
+        pitchScale: -0.05,
+        intonationScale: 0.9,
+      });
+    },
+  );
+});
+
+test("loadSettings は voicevox の項目を省けば、その項目だけ既定にする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "voices/general.md": "---\nvoicevox:\n  speedScale: 1.5\n---\n",
+    },
+    async (dir) => {
+      const { voice } = await loadSettings(dir, "discord");
+      assert.deepEqual(voice.voicevox, {
+        speaker: 3,
+        speedScale: 1.5,
+        pitchScale: null,
+        intonationScale: null,
+      });
+    },
+  );
+});
+
+for (const [name, frontmatter, pattern] of [
+  ["voicevox が mapping でない", "voicevox: 3", /voicevox は mapping/],
+  [
+    "voicevox に未知のキーがある",
+    "voicevox:\n  foo: 1",
+    /voicevox に未知のキー foo/,
+  ],
+  [
+    "voicevox.speaker が負の数",
+    "voicevox:\n  speaker: -1",
+    /voicevox\.speaker は 0 以上の整数/,
+  ],
+  [
+    "voicevox.speaker が整数でない",
+    "voicevox:\n  speaker: 1.5",
+    /voicevox\.speaker は 0 以上の整数/,
+  ],
+  [
+    "voicevox.speedScale が数値でない",
+    "voicevox:\n  speedScale: fast",
+    /voicevox\.speedScale は有限の数値/,
+  ],
+  [
+    "voicevox.pitchScale が有限でない",
+    "voicevox:\n  pitchScale: .inf",
+    /voicevox\.pitchScale は有限の数値/,
+  ],
+] as const) {
+  test(`loadSettings は ${name}とエラーを投げる`, async () => {
+    await withConfigDir(
+      {
+        "conversations/general.md": GENERAL,
+        "voices/general.md": `---\n${frontmatter}\n---\n`,
+      },
+      async (dir) => {
+        await assert.rejects(
+          () => loadSettings(dir, "discord"),
+          new RegExp(`voices/general\\.md.*${pattern.source}`),
+        );
+      },
+    );
+  });
+}
+
 for (const [name, frontmatter, pattern] of [
   ["stt が mapping でない", "stt: ja", /stt は mapping/],
   ["stt に未知のキーがある", "stt:\n  foo: 1", /stt に未知のキー foo/],
