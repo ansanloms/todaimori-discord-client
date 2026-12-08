@@ -53,7 +53,6 @@ function setup(options: {
   const utterances: Utterance[] = [];
   const played: Buffer[] = [];
   const halts: FakeConnection[] = [];
-  let speakingCount = 0;
   let endedCount = 0;
   const voice = createVoice({
     logger,
@@ -64,9 +63,6 @@ function setup(options: {
       return stream as unknown as VoiceStreamLike;
     },
     onUtterance: (utterance) => utterances.push(utterance),
-    onUserSpeaking: () => {
-      speakingCount += 1;
-    },
     onPlaybackEnded: () => {
       endedCount += 1;
       options.onEnded?.();
@@ -104,7 +100,6 @@ function setup(options: {
     utterances,
     played,
     halts,
-    speakingCount: () => speakingCount,
     endedCount: () => endedCount,
   };
 }
@@ -526,31 +521,6 @@ test("切断から戻らなければ再生を止める", async () => {
 
   assert.deepEqual(halts, [connections[0]]);
   assert.equal(voice.currentChannelId(), null);
-});
-
-test("許可ユーザの発話が 25 パケットに達したら onUserSpeaking を 1 回呼び、許可しないユーザでは呼ばない", async () => {
-  const { voice, connections, speakingCount } = setup({
-    channels: { u1: "vc-1" },
-  });
-  await voice.join("u1");
-
-  connections[0].speaking.emit("start", "other");
-  assert.equal(connections[0].subscribed.length, 0);
-  assert.equal(speakingCount(), 0);
-
-  connections[0].speaking.emit("start", "s1");
-  const stream = connections[0].subscribed[0];
-  // 話し始めただけでは呼ばない。
-  assert.equal(speakingCount(), 0);
-  for (let i = 0; i < 24; i += 1) {
-    stream.emit("data", Buffer.from([0]));
-  }
-  assert.equal(speakingCount(), 0);
-  stream.emit("data", Buffer.from([0]));
-  assert.equal(speakingCount(), 1);
-  // 同じ発話では 1 回だけ。
-  stream.emit("data", Buffer.from([0]));
-  assert.equal(speakingCount(), 1);
 });
 
 test("leave は接続を壊すとき onPlaybackEnded を呼ぶ", async () => {

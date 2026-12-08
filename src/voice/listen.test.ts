@@ -81,6 +81,9 @@ function setup(
         return true;
       },
     },
+    onHeard: () => {
+      calls.push("heard");
+    },
     bridge: {
       send: async (message) => {
         calls.push("send");
@@ -110,7 +113,7 @@ test("聞き取った文を引用で投稿してから、会話に入力する",
   listener(utterance());
   await settled();
 
-  assert.deepEqual(calls, ["transcribe", "post", "send"]);
+  assert.deepEqual(calls, ["transcribe", "heard", "post", "send"]);
   assert.deepEqual(posted, [
     { conversationId: "discord:c1", channelId: "c1", text: "> こんにちは" },
   ]);
@@ -141,7 +144,7 @@ test("postTranscript が false なら、投稿せずに会話へ入力する", a
   listener(utterance());
   await settled();
 
-  assert.deepEqual(calls, ["transcribe", "send"]);
+  assert.deepEqual(calls, ["transcribe", "heard", "send"]);
   assert.deepEqual(posted, []);
   assert.equal(sent[0].text, "こんにちは");
 });
@@ -204,7 +207,7 @@ test("segment の超過が閾値以内なら捨てず、閾値を小さくする
   const loose = setup(async () => over(), { segmentOverrunSec: 2 });
   loose.listener(utterance());
   await loose.settled();
-  assert.deepEqual(loose.calls, ["transcribe", "post", "send"]);
+  assert.deepEqual(loose.calls, ["transcribe", "heard", "post", "send"]);
 
   const strict = setup(async () => over(), { segmentOverrunSec: 1 });
   strict.listener(utterance());
@@ -221,7 +224,7 @@ test("定型文の一覧が空なら、定型文でも捨てない", async () =>
   listener(utterance());
   await settled();
 
-  assert.deepEqual(calls, ["transcribe", "post", "send"]);
+  assert.deepEqual(calls, ["transcribe", "heard", "post", "send"]);
 });
 
 test("聞き取った文が定型文なら、投稿も入力もしない", async () => {
@@ -265,7 +268,13 @@ test("2 つの発話は、前の処理が終わってから次に進む", async 
 
   release[0]();
   await settled();
-  assert.deepEqual(calls, ["transcribe", "post", "send", "transcribe"]);
+  assert.deepEqual(calls, [
+    "transcribe",
+    "heard",
+    "post",
+    "send",
+    "transcribe",
+  ]);
 
   release[1]();
   await settled();
@@ -290,6 +299,7 @@ test("投稿が失敗しても、入力は続ける", async () => {
       postTranscript: true,
     }),
     poster: { run: async () => false },
+    onHeard: () => {},
     bridge: { send: async (message) => void sent.push(message) },
   });
 

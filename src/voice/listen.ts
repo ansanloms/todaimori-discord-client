@@ -26,6 +26,8 @@ export type ListenerDeps = {
   voiceSettings: (channelId: string) => ListenSettings;
   poster: Pick<Poster, "run">;
   bridge: Pick<InputBridge, "send">;
+  // 聞き取りの足切りをすべて通ったときに、投稿と会話への入力より前に呼ぶ。再生の割り込みに使う。同期で返す。
+  onHeard: () => void;
 };
 
 // 発話を届いた順に 1 つずつ、復号 → STT → VC のチャットへ投稿 → 会話へ入力、と処理する。
@@ -73,6 +75,7 @@ export function createListener(
         return;
       }
       logger.info("VC の発話を聞き取った。", attributes);
+      deps.onHeard();
       // VC のチャットの channel の ID は VC と同じ。
       if (voice.postTranscript) {
         await deps.poster.run(
