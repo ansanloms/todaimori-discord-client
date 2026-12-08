@@ -17,6 +17,8 @@ export type ListenerDeps = {
   // 設定の再読込を次の発話から効かせるため、発話のたびに引く。
   segmentOverrunSec: () => number;
   boilerplates: () => readonly string[];
+  // false なら、聞き取った文を VC のチャットに投稿しない (会話への入力はする)。
+  postTranscript: () => boolean;
   poster: Pick<Poster, "run">;
   bridge: Pick<InputBridge, "send">;
 };
@@ -66,12 +68,14 @@ export function createListener(
       }
       logger.info("VC の発話を聞き取った。", attributes);
       // VC のチャットの channel の ID は VC と同じ。
-      await deps.poster.run(
-        `${deps.idPrefix}:${channelId}`,
-        channelId,
-        (channel) => channel.send(`> ${text}`),
-        "聞き取った文の投稿に失敗した。",
-      );
+      if (deps.postTranscript()) {
+        await deps.poster.run(
+          `${deps.idPrefix}:${channelId}`,
+          channelId,
+          (channel) => channel.send(`> ${text}`),
+          "聞き取った文の投稿に失敗した。",
+        );
+      }
       await deps.bridge.send({
         place: { kind: "channel", channelId },
         messageId: `voice-${userId}-${Temporal.Now.instant().epochMilliseconds}`,

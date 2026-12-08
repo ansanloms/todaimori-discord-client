@@ -136,6 +136,17 @@ function defaultVoicevox(): VoicevoxSettings {
   };
 }
 
+export type ChatSettings = {
+  // 聞き取った文を VC のチャットに投稿するか。
+  transcript: boolean;
+  // 読み上げた応答を VC のチャットに投稿するか。
+  response: boolean;
+};
+
+function defaultChat(): ChatSettings {
+  return { transcript: true, response: true };
+}
+
 export type Settings = {
   conversations: {
     general: GeneralConversationSettings;
@@ -154,6 +165,7 @@ export type Settings = {
     autoJoin: boolean;
     stt: SttSettings;
     voicevox: VoicevoxSettings;
+    chat: ChatSettings;
   };
   warnings: string[];
 };
@@ -161,7 +173,8 @@ export type Settings = {
 const EXTENSION = ".md";
 const THREAD_SUFFIX = ".thread";
 const GENERAL_FILE_NAME = "general.md";
-const VOICE_KEYS = ["autoJoin", "stt", "voicevox"] as const;
+const VOICE_KEYS = ["autoJoin", "stt", "voicevox", "chat"] as const;
+const CHAT_KEYS = ["transcript", "response"] as const;
 const STT_KEYS = ["language", "segmentOverrunSec", "boilerplates"] as const;
 
 const VOICEVOX_KEYS = [
@@ -506,6 +519,37 @@ class Checker {
         this.fail(`voicevox.${key} は有限の数値である必要がある。`);
       } else {
         result[key] = scale;
+      }
+    }
+    return result;
+  }
+
+  // 入れ子の mapping chat を読む。省いた項目は既定にし、不正な値は報告して既定にする。
+  chat(): ChatSettings {
+    const result = defaultChat();
+    const value = this.frontmatter.chat;
+    if (value === undefined) {
+      return result;
+    }
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      this.fail("chat は mapping である必要がある。");
+      return result;
+    }
+    const block = value as Record<string, unknown>;
+    for (const key of Object.keys(block)) {
+      if (!(CHAT_KEYS as readonly string[]).includes(key)) {
+        this.fail(`chat に未知のキー ${key} がある。`);
+      }
+    }
+    for (const key of CHAT_KEYS) {
+      const flag = block[key];
+      if (flag === undefined) {
+        continue;
+      }
+      if (typeof flag !== "boolean") {
+        this.fail(`chat.${key} は真偽値である必要がある。`);
+      } else {
+        result[key] = flag;
       }
     }
     return result;
@@ -969,6 +1013,7 @@ export async function loadSettings(
   let autoJoin = false;
   let stt = defaultStt();
   let voicevox = defaultVoicevox();
+  let chat = defaultChat();
   for (const { fileName, filePath } of voiceEntries) {
     if (fileName !== GENERAL_FILE_NAME) {
       errors.push(
@@ -987,6 +1032,7 @@ export async function loadSettings(
     autoJoin = checker.autoJoin();
     stt = checker.stt();
     voicevox = checker.voicevox();
+    chat = checker.chat();
     errors.push(...checker.problems);
   }
 
@@ -1025,7 +1071,7 @@ export async function loadSettings(
     },
     schedulers: { general: schedulerGeneral, definitions },
     tasks: { general: taskGeneral, definitions: taskDefinitions },
-    voice: { autoJoin, stt, voicevox },
+    voice: { autoJoin, stt, voicevox, chat },
     warnings,
   };
 }

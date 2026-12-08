@@ -1707,6 +1707,76 @@ for (const [name, frontmatter, pattern] of [
   });
 }
 
+test("loadSettings は chat を省けば既定にする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "voices/general.md": "---\nautoJoin: true\n---\n",
+    },
+    async (dir) => {
+      const { voice } = await loadSettings(dir, "discord");
+      assert.deepEqual(voice.chat, { transcript: true, response: true });
+    },
+  );
+});
+
+test("loadSettings は voices/general.md の chat を読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "voices/general.md":
+        "---\nchat:\n  transcript: false\n  response: false\n---\n",
+    },
+    async (dir) => {
+      const { voice } = await loadSettings(dir, "discord");
+      assert.deepEqual(voice.chat, { transcript: false, response: false });
+    },
+  );
+});
+
+test("loadSettings は chat の項目を省けば、その項目だけ既定にする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "voices/general.md": "---\nchat:\n  response: false\n---\n",
+    },
+    async (dir) => {
+      const { voice } = await loadSettings(dir, "discord");
+      assert.deepEqual(voice.chat, { transcript: true, response: false });
+    },
+  );
+});
+
+for (const [name, frontmatter, pattern] of [
+  ["chat が mapping でない", "chat: true", /chat は mapping/],
+  ["chat に未知のキーがある", "chat:\n  foo: 1", /chat に未知のキー foo/],
+  [
+    "chat.transcript が真偽値でない",
+    'chat:\n  transcript: "no"',
+    /chat\.transcript は真偽値/,
+  ],
+  [
+    "chat.response が真偽値でない",
+    "chat:\n  response: 1",
+    /chat\.response は真偽値/,
+  ],
+] as const) {
+  test(`loadSettings は ${name}とエラーを投げる`, async () => {
+    await withConfigDir(
+      {
+        "conversations/general.md": GENERAL,
+        "voices/general.md": `---\n${frontmatter}\n---\n`,
+      },
+      async (dir) => {
+        await assert.rejects(
+          () => loadSettings(dir, "discord"),
+          new RegExp(`voices/general\\.md.*${pattern.source}`),
+        );
+      },
+    );
+  });
+}
+
 test("loadSettings は voices/general.md の未知のキーをエラーにする", async () => {
   await withConfigDir(
     {

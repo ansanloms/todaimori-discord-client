@@ -28,6 +28,9 @@ workspace からの相対パスで `config/voices/general.md` である。`voice
 | `voicevox.speedScale`      | 有限の数値。任意で、省くと上書きしない (VOICEVOX が返す値のまま)。            |
 | `voicevox.pitchScale`      | 有限の数値。任意で、省くと上書きしない。                                      |
 | `voicevox.intonationScale` | 有限の数値。任意で、省くと上書きしない。                                      |
+| `chat`                     | mapping。任意で、省くと中の項目はすべて既定になる。知らないキーは誤りになる。 |
+| `chat.transcript`          | 真偽値。任意で、省くと `true` になる。                                        |
+| `chat.response`            | 真偽値。任意で、省くと `true` になる。                                        |
 
 型が違う値や未知のキーは誤りになる。本文は使われない。
 
@@ -45,6 +48,9 @@ workspace からの相対パスで `config/voices/general.md` である。`voice
 - bot のいる VC の会話の応答は、VC で読み上げられる。許可ユーザが 0.5 秒以上話すと、読み上げを止めて残りも捨てる。ほかの会話や定期実行の応答は読み上げない。
 - `voicevox.speaker` は、VOICEVOX のスタイルの ID である。
 - `voicevox` の変更は再起動なしで、次の読み上げから効く。
+- `chat.transcript`: false にすると、聞き取った文を VC のチャットに投稿しない。聞き間違いに気づきにくくなる。
+- `chat.response`: false にすると、読み上げた応答を VC のチャットに投稿しない。bot が VC にいないときの応答は、この設定に関係なく投稿される。読み上げる文が無い応答 (コードブロックだけ・URL だけ等) は、この設定に関係なく投稿される。読み上げに失敗した文と、許可ユーザの割り込み (0.5 秒以上話す) や bot の VC からの退出で読み上げが止まって残った文は、声にもチャットにも出ない。
+- `chat` の変更は再起動なしで、次の発話・次の応答から効く。
 
 `/todaimori voice join`・`/todaimori voice leave` は Discord の slash command で、ユーザが打つ。agent は打てない。
 
@@ -84,5 +90,5 @@ workspace からの相対パスで `config/voices/general.md` である。`voice
 
 - `voices/` に `general.md` 以外の md を置く: 読み込みが誤りになる。その md を消す。
 - 値を文字列で書く (`autoJoin: "true"`): 真偽値でないので誤りになる。引用符を外して `true` か `false` と書く。
-- `stt` の下のキーを最上位に書く (`language: ja`): 未知のキーなので誤りになる。`stt:` の下にインデントして書く。`voicevox` の下のキーも同じ。
+- `stt` の下のキーを最上位に書く (`language: ja`): 未知のキーなので誤りになる。`stt:` の下にインデントして書く。`voicevox`・`chat` の下のキーも同じ。
 - false にすれば bot がその場で出ると思い込む: 出ない。出すには、ユーザに `/todaimori voice leave` を打ってもらう。
