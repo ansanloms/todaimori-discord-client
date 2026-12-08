@@ -1,58 +1,23 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { InteractionType } from "discord.js";
-import { slashCommand } from "../slash.ts";
 import { scheduler } from "./scheduler.ts";
-import { collectingLogger } from "../../testing/logs.ts";
+import {
+  fakeInteraction as fakeInteractionOf,
+  setupCommand,
+} from "./fixture.ts";
 import type { DefinitionSummary } from "../../settings/load.ts";
 import type { SchedulerItem } from "../../server/schedulers.ts";
 
-function fakeInteraction(subcommand: string, name?: string) {
-  const editReply = mock.fn(async (_options: unknown) => {});
-  const interaction: any = {
-    type: InteractionType.ApplicationCommand,
-    channelId: "channel-1",
-    user: { id: "user-1" },
-    commandName: "todaimori",
-    isChatInputCommand: () => true,
-    options: {
-      getSubcommandGroup: () => null,
-      getSubcommand: () => subcommand,
-      getString: () => name,
-    },
-    deferReply: async () => {},
-    editReply,
-  };
-  const content = () =>
-    (editReply.mock.calls[0].arguments[0] as { content: string }).content;
-  return { interaction, content };
-}
+const fakeInteraction = (subcommand: string, name?: string) =>
+  fakeInteractionOf({ subcommand, name });
 
 function setup(env: {
   listSchedulers?: () => Promise<{ status: number; items: SchedulerItem[] }>;
   triggerScheduler?: (id: string) => Promise<number>;
   listLocalSchedulers?: () => DefinitionSummary[];
 }) {
-  const { logger, byLevel } = collectingLogger();
-  const handle = slashCommand("todaimori", "説明。", scheduler).handler({
-    logger,
-    idPrefix: "prefix",
-    stopConversation: async () => 204,
-    resetConversation: async () => ({ kind: "done", existed: true }),
-    conversationStatus: () => {
-      throw new Error("未使用である。");
-    },
-    listSchedulers:
-      env.listSchedulers ?? (async () => ({ status: 200, items: [] })),
-    triggerScheduler: env.triggerScheduler ?? (async () => 204),
-    runTask: async () => ({ kind: "ok" }),
-    listTasks: () => [],
-    listLocalSchedulers: env.listLocalSchedulers ?? (() => []),
-    joinVoice: async () => "joined",
-    leaveVoice: async () => "left",
-    restart: () => {},
-  });
-  return { handle, byLevel };
+  return setupCommand(scheduler, env);
 }
 
 const item = (id: string, schedule = "0 9 * * *", once = false) => ({
