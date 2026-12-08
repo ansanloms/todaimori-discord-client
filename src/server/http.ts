@@ -21,14 +21,14 @@ export async function readDetail(response: {
   return undefined;
 }
 
-// request ごとに新しい signal を作る。使い回すと 2 回目以降が即座に打ち切られる。
+// 呼ぶたびに新しい signal を作る。signal を使い回すと、全 request が最初の signal の期限を共有する。
+// 後の request は残り時間が短くなり、期限を過ぎてから始めた request は即座に abort される。
 export function timeoutInit(timeoutMs: number): {
   init: { signal: AbortSignal };
 } {
   return { init: { signal: AbortSignal.timeout(timeoutMs) } };
 }
 
-// status に、取り出せれば detail を添えた結果を作る。
 export async function statusWithDetail(response: {
   status: number;
   json(): Promise<unknown>;
