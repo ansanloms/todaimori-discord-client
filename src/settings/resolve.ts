@@ -1,4 +1,12 @@
-import type { ConversationSettings, PermissionMode, Settings } from "./load.ts";
+import { defaultChat, defaultStt, defaultVoicevox } from "./load.ts";
+import type {
+  ChatSettings,
+  ConversationSettings,
+  PermissionMode,
+  Settings,
+  SttSettings,
+  VoicevoxSettings,
+} from "./load.ts";
 
 // discord.js の ChannelType.GuildVoice の値。settings/ は discord.js を import できないので数値で持ち、src/discord/place.test.ts が一致を確かめる。
 export const GUILD_VOICE = 2;
@@ -97,6 +105,58 @@ export function resolveConversation(
     resolved.permissionMode = permissionMode;
   }
   return resolved;
+}
+
+export type ResolvedVoice = {
+  autoJoin: boolean;
+  stt: SttSettings;
+  voicevox: VoicevoxSettings;
+  chat: ChatSettings;
+};
+
+// VC の音声の設定を、個別ファイル → vc.md → 既定の順に、項目単位で引いて返す。boilerplates は一覧ごと置き換える。
+export function resolveVoice(
+  conversations: Settings["conversations"],
+  channelId: string,
+): ResolvedVoice {
+  const own = conversations.channels.get(channelId);
+  const { vc } = conversations;
+  const stt = defaultStt();
+  const voicevox = defaultVoicevox();
+  const chat = defaultChat();
+  return {
+    autoJoin: own?.autoJoin ?? vc?.autoJoin ?? false,
+    stt: {
+      language: own?.stt?.language ?? vc?.stt?.language ?? stt.language,
+      segmentOverrunSec:
+        own?.stt?.segmentOverrunSec ??
+        vc?.stt?.segmentOverrunSec ??
+        stt.segmentOverrunSec,
+      boilerplates:
+        own?.stt?.boilerplates ?? vc?.stt?.boilerplates ?? stt.boilerplates,
+    },
+    voicevox: {
+      speaker:
+        own?.voicevox?.speaker ?? vc?.voicevox?.speaker ?? voicevox.speaker,
+      speedScale:
+        own?.voicevox?.speedScale ??
+        vc?.voicevox?.speedScale ??
+        voicevox.speedScale,
+      pitchScale:
+        own?.voicevox?.pitchScale ??
+        vc?.voicevox?.pitchScale ??
+        voicevox.pitchScale,
+      intonationScale:
+        own?.voicevox?.intonationScale ??
+        vc?.voicevox?.intonationScale ??
+        voicevox.intonationScale,
+    },
+    chat: {
+      transcript:
+        own?.chat?.transcript ?? vc?.chat?.transcript ?? chat.transcript,
+      response: own?.chat?.response ?? vc?.chat?.response ?? chat.response,
+    },
+  };
 }
 
 // general・vc・channels・threads のどれかが trigger: "all" を持つか。

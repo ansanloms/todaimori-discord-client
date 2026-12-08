@@ -22,13 +22,11 @@ const FAILED: Transcript = {
 
 export type Stt = {
   // 失敗したときは warn を出して text が空の結果を返す。投げない。
-  transcribe(wav: Buffer): Promise<Transcript>;
+  transcribe(wav: Buffer, language: string): Promise<Transcript>;
 };
 
 export type SttOptions = {
   url: string;
-  // 要求のたびに引く。設定の再読込を次の発話から効かせるため。
-  language: () => string;
   fetch: typeof globalThis.fetch;
   logger: Logger;
 };
@@ -41,11 +39,11 @@ export function createStt(options: SttOptions): Stt {
   const base = new URL("asr", url.endsWith("/") ? url : `${url}/`);
 
   return {
-    transcribe: async (wav) => {
+    transcribe: async (wav, language) => {
       try {
         const endpoint = new URL(base);
         endpoint.search = new URLSearchParams({
-          language: options.language(),
+          language,
           output: "json",
           vad_filter: "true",
           encode: "true",

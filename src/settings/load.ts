@@ -39,6 +39,11 @@ export type ConversationSettings = {
   permissionMode?: PermissionMode;
   trigger?: "all" | "mention";
   mention?: boolean;
+  // 音声のキー。vc.md と個別ファイル (<名前>.<ID>.md) だけが持つ。書かれた分だけを持ち、書いていない項目は無い。
+  autoJoin?: boolean;
+  stt?: Partial<SttSettings>;
+  voicevox?: Partial<VoicevoxSettings>;
+  chat?: Partial<ChatSettings>;
   body: string; // 無ければ ""
 };
 
@@ -116,7 +121,7 @@ export type SttSettings = {
   boilerplates: string[];
 };
 
-function defaultStt(): SttSettings {
+export function defaultStt(): SttSettings {
   return { language: "ja", segmentOverrunSec: 1, boilerplates: [] };
 }
 
@@ -128,7 +133,7 @@ export type VoicevoxSettings = {
   intonationScale: number | null;
 };
 
-function defaultVoicevox(): VoicevoxSettings {
+export function defaultVoicevox(): VoicevoxSettings {
   return {
     speaker: 3,
     speedScale: null,
@@ -144,7 +149,7 @@ export type ChatSettings = {
   response: boolean;
 };
 
-function defaultChat(): ChatSettings {
+export function defaultChat(): ChatSettings {
   return { transcript: true, response: true };
 }
 
@@ -163,12 +168,6 @@ export type Settings = {
     general: TaskGeneralSettings | null;
     definitions: Map<string, TaskDefinition>; // キーは名前
   };
-  voice: {
-    autoJoin: boolean;
-    stt: SttSettings;
-    voicevox: VoicevoxSettings;
-    chat: ChatSettings;
-  };
   warnings: string[];
 };
 
@@ -176,7 +175,6 @@ const EXTENSION = ".md";
 const THREAD_SUFFIX = ".thread";
 const GENERAL_FILE_NAME = "general.md";
 const VC_FILE_NAME = "vc.md";
-const VOICE_KEYS = ["autoJoin", "stt", "voicevox", "chat"] as const;
 const CHAT_KEYS = ["transcript", "response"] as const;
 const STT_KEYS = ["language", "segmentOverrunSec", "boilerplates"] as const;
 
@@ -428,20 +426,20 @@ class Checker {
     return this.boolean("once") ?? false;
   }
 
-  autoJoin(): boolean {
-    return this.boolean("autoJoin") ?? false;
+  autoJoin(): boolean | undefined {
+    return this.boolean("autoJoin");
   }
 
-  // 入れ子の mapping stt を読む。省いた項目は既定にし、不正な値は報告して既定にする。
-  stt(): SttSettings {
-    const result = defaultStt();
+  // 入れ子の mapping stt を読む。省いた項目は省いたままにし、不正な値は報告して省く。
+  stt(): Partial<SttSettings> | undefined {
+    const result: Partial<SttSettings> = {};
     const value = this.frontmatter.stt;
     if (value === undefined) {
-      return result;
+      return undefined;
     }
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       this.fail("stt は mapping である必要がある。");
-      return result;
+      return undefined;
     }
     const block = value as Record<string, unknown>;
     for (const key of Object.keys(block)) {
@@ -483,16 +481,16 @@ class Checker {
     return result;
   }
 
-  // 入れ子の mapping voicevox を読む。省いた項目は既定にし、不正な値は報告して既定にする。
-  voicevox(): VoicevoxSettings {
-    const result = defaultVoicevox();
+  // 入れ子の mapping voicevox を読む。省いた項目は省いたままにし、不正な値は報告して省く。
+  voicevox(): Partial<VoicevoxSettings> | undefined {
+    const result: Partial<VoicevoxSettings> = {};
     const value = this.frontmatter.voicevox;
     if (value === undefined) {
-      return result;
+      return undefined;
     }
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       this.fail("voicevox は mapping である必要がある。");
-      return result;
+      return undefined;
     }
     const block = value as Record<string, unknown>;
     for (const key of Object.keys(block)) {
@@ -530,16 +528,16 @@ class Checker {
     return result;
   }
 
-  // 入れ子の mapping chat を読む。省いた項目は既定にし、不正な値は報告して既定にする。
-  chat(): ChatSettings {
-    const result = defaultChat();
+  // 入れ子の mapping chat を読む。省いた項目は省いたままにし、不正な値は報告して省く。
+  chat(): Partial<ChatSettings> | undefined {
+    const result: Partial<ChatSettings> = {};
     const value = this.frontmatter.chat;
     if (value === undefined) {
-      return result;
+      return undefined;
     }
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       this.fail("chat は mapping である必要がある。");
-      return result;
+      return undefined;
     }
     const block = value as Record<string, unknown>;
     for (const key of Object.keys(block)) {
@@ -605,6 +603,8 @@ const CONVERSATION_KEYS = [
   "trigger",
   "mention",
 ] as const;
+// vc.md と個別ファイルだけが書ける音声のキー。
+const VOICE_KEYS = ["autoJoin", "stt", "voicevox", "chat"] as const;
 const SCHEDULER_GENERAL_KEYS = ["model", "effort", "permissionMode"] as const;
 const TASK_GENERAL_KEYS = ["model", "effort", "permissionMode"] as const;
 const TASK_KEYS = [...TASK_GENERAL_KEYS, "description"] as const;
@@ -625,7 +625,7 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// 設定ディレクトリ (conversations/・schedulers/・tasks/・voices/) の md を読み込んで検査する。
+// 設定ディレクトリ (conversations/・schedulers/・tasks/) の md を読み込んで検査する。
 // 不備は全件集めて 1 つの Error にまとめて投げる。状態は持たない。
 export async function loadSettings(
   configDir: string,
@@ -637,7 +637,7 @@ export async function loadSettings(
   const conversationsDir = path.join(configDir, "conversations");
   const schedulersDir = path.join(configDir, "schedulers");
   const tasksDir = path.join(configDir, "tasks");
-  const voiceDir = path.join(configDir, "voices");
+  const legacyVoiceDir = path.join(configDir, "voices");
 
   let conversationEntries: Entry[] = [];
   let conversationsReadable = true;
@@ -674,16 +674,15 @@ export async function loadSettings(
     }
   }
 
-  // voices/ も存在しないときだけ無いものとして扱う。
-  let voiceEntries: Entry[] = [];
+  // voices/ は読まない。残っていたら知らせる。
   try {
-    voiceEntries = await listMarkdownFiles(voiceDir, errors);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      errors.push(
-        `設定ディレクトリ ${voiceDir} が読めない: ${describeError(error)}`,
+    if ((await stat(legacyVoiceDir)).isDirectory()) {
+      warnings.push(
+        `${legacyVoiceDir}: voices/ は読まない。音声の設定は conversations/ の vc.md と個別ファイルに移す。`,
       );
     }
+  } catch {
+    // 読めないなら無いものとして扱う。
   }
 
   let generalFound = false;
@@ -711,10 +710,13 @@ export async function loadSettings(
       continue;
     }
 
+    // 音声のキーは vc.md と個別ファイルだけが書ける。general.md と thread のファイルでは未知のキーになる。
+    const takesVoice =
+      parsedName.kind === "vc" || parsedName.kind === "channel";
     const checker = new Checker(
       filePath,
       parsed.frontmatter,
-      CONVERSATION_KEYS,
+      takesVoice ? [...CONVERSATION_KEYS, ...VOICE_KEYS] : CONVERSATION_KEYS,
     );
     const settings: ConversationSettings = {
       path: filePath,
@@ -739,6 +741,24 @@ export async function loadSettings(
     }
     if (mention !== undefined) {
       settings.mention = mention;
+    }
+    if (takesVoice) {
+      const autoJoin = checker.autoJoin();
+      const stt = checker.stt();
+      const voicevox = checker.voicevox();
+      const chat = checker.chat();
+      if (autoJoin !== undefined) {
+        settings.autoJoin = autoJoin;
+      }
+      if (stt !== undefined) {
+        settings.stt = stt;
+      }
+      if (voicevox !== undefined) {
+        settings.voicevox = voicevox;
+      }
+      if (chat !== undefined) {
+        settings.chat = chat;
+      }
     }
     errors.push(...checker.problems);
 
@@ -1020,33 +1040,6 @@ export async function loadSettings(
     taskDefinitions.set(parsedName.name, definition);
   }
 
-  // voices/ に置けるのは general.md だけ。本文は使わない。
-  let autoJoin = false;
-  let stt = defaultStt();
-  let voicevox = defaultVoicevox();
-  let chat = defaultChat();
-  for (const { fileName, filePath } of voiceEntries) {
-    if (fileName !== GENERAL_FILE_NAME) {
-      errors.push(
-        `${filePath}: voices/ に置けるのは ${GENERAL_FILE_NAME} だけである。`,
-      );
-      continue;
-    }
-    let parsed: Parsed;
-    try {
-      parsed = await readMarkdown(filePath);
-    } catch (error) {
-      errors.push(`${filePath}: ${describeError(error)}`);
-      continue;
-    }
-    const checker = new Checker(filePath, parsed.frontmatter, VOICE_KEYS);
-    autoJoin = checker.autoJoin();
-    stt = checker.stt();
-    voicevox = checker.voicevox();
-    chat = checker.chat();
-    errors.push(...checker.problems);
-  }
-
   // task は一時的な会話を作るので、model と effort が要る。
   for (const settings of taskDefinitions.values()) {
     const filePath = settings.path;
@@ -1083,7 +1076,6 @@ export async function loadSettings(
     },
     schedulers: { general: schedulerGeneral, definitions },
     tasks: { general: taskGeneral, definitions: taskDefinitions },
-    voice: { autoJoin, stt, voicevox, chat },
     warnings,
   };
 }

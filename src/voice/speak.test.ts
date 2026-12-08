@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collectingLogger } from "../testing/logs.ts";
+import type { VoicevoxSettings } from "../settings/load.ts";
 import { createSpeaker } from "./speak.ts";
+
+const VOICEVOX: VoicevoxSettings = {
+  speaker: 3,
+  speedScale: null,
+  pitchScale: null,
+  intonationScale: null,
+};
 
 // 外から解決できる Promise。
 function deferred<T>() {
@@ -19,12 +27,14 @@ function setup(
 ) {
   const { logger, byLevel } = collectingLogger();
   const synthesized: string[] = [];
+  const voicevoxes: VoicevoxSettings[] = [];
   const plays: { pcm: string; done: () => void }[] = [];
   let halts = 0;
   const speaker = createSpeaker({
     logger,
-    synthesize: async (text) => {
+    synthesize: async (text, voicevox) => {
       synthesized.push(text);
+      voicevoxes.push(voicevox);
       return options.synthesize
         ? options.synthesize(text)
         : Buffer.from(`pcm:${text}`);
@@ -42,13 +52,36 @@ function setup(
       }
     },
   });
-  return { speaker, synthesized, plays, halts: () => halts, byLevel };
+  return {
+    speaker,
+    synthesized,
+    voicevoxes,
+    plays,
+    halts: () => halts,
+    byLevel,
+  };
 }
+
+test("応答の全部の文を、speak に渡した voicevox で合成する", async () => {
+  const { speaker, voicevoxes, plays } = setup();
+  const first = { ...VOICEVOX, speaker: 8 };
+  const second = { ...VOICEVOX, speaker: 1 };
+
+  speaker.speak("一。二。", first);
+  speaker.speak("三。", second);
+  await tick();
+  plays[0].done();
+  await tick();
+  plays[1].done();
+  await tick();
+
+  assert.deepEqual(voicevoxes, [first, first, second]);
+});
 
 test("文ごとに元の順で再生し、次の文は再生中に合成を始める", async () => {
   const { speaker, synthesized, plays } = setup();
 
-  speaker.speak("一。二。三。");
+  speaker.speak("一。二。三。", VOICEVOX);
   await tick();
   assert.deepEqual(synthesized, ["一。", "二。"]);
   assert.deepEqual(
@@ -80,7 +113,7 @@ test("合成の結果が空の文は飛ばす", async () => {
       text === "二。" ? Buffer.alloc(0) : Buffer.from(text),
   });
 
-  speaker.speak("一。二。三。");
+  speaker.speak("一。二。三。", VOICEVOX);
   await tick();
   plays[0].done();
   await tick();
@@ -94,8 +127,8 @@ test("合成の結果が空の文は飛ばす", async () => {
 test("重ねて呼ばれた speak は前の分の後ろに並ぶ", async () => {
   const { speaker, plays } = setup();
 
-  speaker.speak("一。");
-  speaker.speak("二。");
+  speaker.speak("一。", VOICEVOX);
+  speaker.speak("二。", VOICEVOX);
   await tick();
   assert.deepEqual(
     plays.map((p) => p.pcm),
@@ -113,8 +146,8 @@ test("重ねて呼ばれた speak は前の分の後ろに並ぶ", async () => {
 test("stop は halt を呼び、残りと並んでいる分を再生しない", async () => {
   const { speaker, plays, halts, byLevel } = setup();
 
-  speaker.speak("一。二。");
-  speaker.speak("三。");
+  speaker.speak("一。二。", VOICEVOX);
+  speaker.speak("三。", VOICEVOX);
   await tick();
   speaker.stop();
   await tick();
@@ -131,7 +164,7 @@ test("stop の前に始まった合成が終わっても再生しない", async 
   const gate = deferred<Buffer>();
   const { speaker, plays } = setup({ synthesize: () => gate.promise });
 
-  speaker.speak("一。");
+  speaker.speak("一。", VOICEVOX);
   await tick();
   speaker.stop();
   gate.resolve(Buffer.from("遅れた"));
@@ -143,10 +176,10 @@ test("stop の前に始まった合成が終わっても再生しない", async 
 test("stop の後の speak は再生される", async () => {
   const { speaker, plays } = setup();
 
-  speaker.speak("一。");
+  speaker.speak("一。", VOICEVOX);
   await tick();
   speaker.stop();
-  speaker.speak("二。");
+  speaker.speak("二。", VOICEVOX);
   await tick();
 
   assert.deepEqual(
@@ -161,7 +194,7 @@ test("止めるものが無い stop は止めたログを出さない。文そ�
   speaker.stop();
   assert.equal(byLevel("INFO").length, 0);
 
-  speaker.speak("秘密の文。");
+  speaker.speak("秘密の文。", VOICEVOX);
   await tick();
   plays[0].done();
   await tick();
@@ -175,7 +208,7 @@ test("止めるものが無い stop は止めたログを出さない。文そ�
 test("読む文が無ければ何もしない", async () => {
   const { speaker, synthesized, byLevel } = setup();
 
-  speaker.speak("https://example.com");
+  speaker.speak("https://example.com", VOICEVOX);
   await tick();
 
   assert.equal(synthesized.length, 0);
@@ -189,10 +222,10 @@ test("合成が返らないまま stop しても、次の speak は古い合成�
       text === "古い。" ? stuck.promise : Promise.resolve(Buffer.from(text)),
   });
 
-  speaker.speak("古い。");
+  speaker.speak("古い。", VOICEVOX);
   await tick();
   speaker.stop();
-  speaker.speak("新しい。");
+  speaker.speak("新しい。", VOICEVOX);
   await tick();
   assert.deepEqual(synthesized, ["古い。", "新しい。"]);
   assert.deepEqual(

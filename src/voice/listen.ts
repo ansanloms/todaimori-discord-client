@@ -8,17 +8,22 @@ import { PCM_CHANNELS, PCM_SAMPLE_RATE } from "./opus.ts";
 import type { Transcript } from "./stt.ts";
 import { encodeWav } from "./wav.ts";
 
+export type ListenSettings = {
+  language: string;
+  segmentOverrunSec: number;
+  boilerplates: readonly string[];
+  // false なら、聞き取った文を VC のチャットに投稿しない (会話への入力はする)。
+  postTranscript: boolean;
+};
+
 export type ListenerDeps = {
   logger: Logger;
   idPrefix: string;
   // Opus パケットを PCM (48 kHz・mono・s16le) に復号する。
   decode: (packets: Buffer[]) => Buffer;
-  transcribe: (wav: Buffer) => Promise<Transcript>;
-  // 設定の再読込を次の発話から効かせるため、発話のたびに引く。
-  segmentOverrunSec: () => number;
-  boilerplates: () => readonly string[];
-  // false なら、聞き取った文を VC のチャットに投稿しない (会話への入力はする)。
-  postTranscript: () => boolean;
+  transcribe: (wav: Buffer, language: string) => Promise<Transcript>;
+  // 発話の VC の設定。設定の再読込を次の発話から効かせるため、発話のたびに 1 回だけ引く。
+  voiceSettings: (channelId: string) => ListenSettings;
   poster: Pick<Poster, "run">;
   bridge: Pick<InputBridge, "send">;
 };
@@ -33,6 +38,7 @@ export function createListener(
   const handle = async (utterance: Utterance): Promise<void> => {
     const { userId, channelId } = utterance;
     try {
+      const voice = deps.voiceSettings(channelId);
       const wav = encodeWav(
         deps.decode(utterance.packets),
         PCM_SAMPLE_RATE,
@@ -40,7 +46,7 @@ export function createListener(
       );
       const startedAt = Temporal.Now.instant().epochMilliseconds;
       const { text, durationSec, segmentEndSec, avgLogprob } =
-        await deps.transcribe(wav);
+        await deps.transcribe(wav, voice.language);
       const sttMs = Temporal.Now.instant().epochMilliseconds - startedAt;
       if (text === "") {
         return;
@@ -58,17 +64,17 @@ export function createListener(
       };
       // 2026-12-08 の実測では、幻聴の segment は 1 秒の音声に対して end が 30 秒だった。
       // 本物の発話は end が音声の長さに収まっていたので、超えた分は幻聴として捨てる。
-      if (segmentEndSec > durationSec + deps.segmentOverrunSec()) {
+      if (segmentEndSec > durationSec + voice.segmentOverrunSec) {
         logger.info("VC の聞き取りを幻聴と判定して捨てた。", attributes);
         return;
       }
-      if (isBoilerplate(text, deps.boilerplates())) {
+      if (isBoilerplate(text, voice.boilerplates)) {
         logger.info("VC の聞き取りが定型文だったので捨てた。", attributes);
         return;
       }
       logger.info("VC の発話を聞き取った。", attributes);
       // VC のチャットの channel の ID は VC と同じ。
-      if (deps.postTranscript()) {
+      if (voice.postTranscript) {
         await deps.poster.run(
           `${deps.idPrefix}:${channelId}`,
           channelId,
