@@ -35,7 +35,7 @@ import type { VoiceStreamLike } from "./discord/voice.ts";
 import { createListener } from "./voice/listen.ts";
 import { decodeOpus } from "./voice/opus.ts";
 import { createSpeaker } from "./voice/speak.ts";
-import { decideSpoken, type SpokenDecision } from "./voice/respond.ts";
+import { createResponder, type SpokenDecision } from "./voice/respond.ts";
 import { createStt } from "./voice/stt.ts";
 import { createTts } from "./voice/tts.ts";
 import { createVoiceFollow } from "./discord/voice-follow.ts";
@@ -226,6 +226,8 @@ async function run(config: Config) {
     templateVars: (place) => templateVars.forPlace(place),
   });
   // VC への出入り。client は後で作るので遅延参照する。
+  // 応答の読み上げの、message ごとの状態。止めたことを伝える先でもあるので、voice より先に作る。
+  const responder = createResponder();
   const voice = createVoice({
     logger,
     userIds: config.userIds,
@@ -237,7 +239,10 @@ async function run(config: Config) {
     // poster は後で作るので遅延参照する。
     onUtterance: (utterance) => onUtterance(utterance),
     // speaker は後で作るので遅延参照する。
-    onPlaybackEnded: () => speaker?.stop(),
+    onPlaybackEnded: () => {
+      speaker?.stop();
+      responder.stopped();
+    },
     // 再生の口は接続の Ready の後に 1 回だけ作る。接続の subscription は再接続の遷移で残る。
     createPlayer: (connection) => {
       const player = createAudioPlayer();
@@ -456,7 +461,10 @@ async function run(config: Config) {
           poster,
           bridge,
           // 聞き取れた発話で読み上げを止める。speaker は後で作るので遅延参照する。
-          onHeard: () => speaker?.stop(),
+          onHeard: () => {
+            speaker?.stop();
+            responder.stopped();
+          },
         });
   // TTS の URL が無ければ、応答を読み上げない。
   const speaker =
@@ -591,28 +599,26 @@ async function run(config: Config) {
             taskBridge.onEvent(event);
             // bot のいる VC の会話の応答だけを読み上げる。
             let decision: SpokenDecision = {
-              spoken: null,
+              sentences: [],
+              voicevox: null,
+              started: false,
               skipPost: false,
-              conversationId: null,
             };
             // bot のいる VC とその設定は 1 回だけ引き、判定と読み上げで使い回す。
-            let voiceChannelId: string | null = null;
-            let voiceSettings: ReturnType<typeof resolveVoice> | null = null;
             try {
-              voiceChannelId = voice.currentChannelId();
-              if (voiceChannelId !== null) {
-                voiceSettings = resolveVoice(
-                  settings.conversations,
-                  voiceChannelId,
-                );
-              }
-              decision = decideSpoken({
+              const voiceChannelId = voice.currentChannelId();
+              const voiceSettings =
+                voiceChannelId === null
+                  ? null
+                  : resolveVoice(settings.conversations, voiceChannelId);
+              decision = responder.onEvent({
                 event,
                 ttsEnabled: speaker !== null,
                 channelId: voiceChannelId,
                 idPrefix: config.idPrefix,
-                // VC にいなければ decideSpoken は何も読まないので、値は使われない。
+                // VC にいなければ何も読まないので、値は使われない。
                 response: voiceSettings?.chat.response ?? true,
+                voicevox: voiceSettings?.voicevox ?? null,
               });
             } catch (error) {
               // 読み上げの判定の失敗で投稿を止めない。
@@ -626,18 +632,23 @@ async function run(config: Config) {
                 "読み上げる応答なので、VC のチャットへの投稿を省いた。",
                 {
                   "todaimori.conversation.id":
-                    decision.conversationId ?? undefined,
+                    event.type === "message.created"
+                      ? event.conversation.id
+                      : undefined,
                 },
               );
             } else {
               poster.onEvent(event);
             }
             try {
-              if (decision.spoken !== null) {
-                // 判定のときに引いた設定で、その応答の全部の文を合成する。
-                if (voiceSettings !== null) {
-                  speaker?.speak(decision.spoken, voiceSettings.voicevox);
+              if (decision.voicevox !== null) {
+                if (decision.started) {
+                  logger.info("VC で応答の読み上げを始めた。", {
+                    "todaimori.voice.sentence_count": decision.sentences.length,
+                  });
                 }
+                // message の最初の delta の時点で引いた設定で、その message の全部の文を合成する。
+                speaker?.enqueue(decision.sentences, decision.voicevox);
               }
             } catch (error) {
               // 読み上げの失敗で投稿を止めない。

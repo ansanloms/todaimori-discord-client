@@ -241,3 +241,69 @@ test("合成が返らないまま stop しても、次の speak は古い合成�
     ["新しい。"],
   );
 });
+
+test("enqueue は積んだ単位をまたいで元の順に再生する", async () => {
+  const { speaker, plays } = setup();
+
+  speaker.enqueue(["一。"], VOICEVOX);
+  speaker.enqueue(["二。", "三。"], VOICEVOX);
+  await tick();
+  for (let i = 0; i < 3; i += 1) {
+    plays[i]?.done();
+    await tick();
+  }
+
+  assert.deepEqual(
+    plays.map((p) => p.pcm),
+    ["pcm:一。", "pcm:二。", "pcm:三。"],
+  );
+});
+
+test("再生中に積んだ文の合成は、再生の終わりを待たずに始まる", async () => {
+  const { speaker, synthesized, plays } = setup();
+
+  speaker.enqueue(["一。"], VOICEVOX);
+  await tick();
+  assert.deepEqual(synthesized, ["一。"]);
+
+  speaker.enqueue(["二。", "三。"], VOICEVOX);
+  await tick();
+  assert.deepEqual(synthesized, ["一。", "二。"]);
+  assert.equal(plays.length, 1);
+});
+
+test("待ちが空になった後に積んでも再生される", async () => {
+  const { speaker, plays } = setup();
+
+  speaker.enqueue(["一。"], VOICEVOX);
+  await tick();
+  plays[0].done();
+  await tick();
+  speaker.enqueue(["二。"], VOICEVOX);
+  await tick();
+
+  assert.deepEqual(
+    plays.map((p) => p.pcm),
+    ["pcm:一。", "pcm:二。"],
+  );
+});
+
+test("enqueue の後の stop は待ちを捨て、その後に積んだ文は再生される", async () => {
+  const { speaker, plays } = setup();
+
+  speaker.enqueue(["一。", "二。"], VOICEVOX);
+  await tick();
+  speaker.stop();
+  await tick();
+  assert.deepEqual(
+    plays.map((p) => p.pcm),
+    ["pcm:一。"],
+  );
+
+  speaker.enqueue(["三。"], VOICEVOX);
+  await tick();
+  assert.deepEqual(
+    plays.map((p) => p.pcm),
+    ["pcm:一。", "pcm:三。"],
+  );
+});

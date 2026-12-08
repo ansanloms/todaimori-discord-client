@@ -11,6 +11,7 @@ const knownTypes: Record<ServerEvent["type"], true> = {
   "conversation.idle": true,
   "conversation.updated": true,
   "message.created": true,
+  "message.delta": true,
   failure: true,
   "approval.requested": true,
   "approval.resolved": true,
