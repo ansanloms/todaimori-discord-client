@@ -7,16 +7,14 @@ import type {
 import type { LogAttributes, Logger } from "../logger.ts";
 import { parseInstant } from "../time.ts";
 import type { PendingEntry, PendingTable } from "./pending.ts";
-import type { Poster } from "./post.ts";
+import type { ComponentMessage, Poster } from "./post.ts";
 import { staleContent } from "./text.ts";
 
 // 承認と質問が共有する、部品付きの投稿の書き換えと、interaction の応答の部品。
 
-export const STALE_NOTICE =
-  "この投稿は無効になった。新しい投稿が別にありうる。";
-export const NOT_FOUND_NOTICE =
-  "既に答えが出たか、期限が切れたか、打ち切られた。";
-export const REJECTED_NOTICE = "送れなかった。";
+const STALE_NOTICE = "この投稿は無効になった。新しい投稿が別にありうる。";
+const NOT_FOUND_NOTICE = "既に答えが出たか、期限が切れたか、打ち切られた。";
+const REJECTED_NOTICE = "送れなかった。";
 export const RETRY_NOTICE = "送れなかった。もう一度押す。";
 // 投稿先の無い定期実行の承認・質問を自動で断るときの理由。
 export const NO_CHANNEL_APPROVAL_COMMENT =
@@ -50,7 +48,7 @@ export type RewriterOptions<Result> = {
 };
 
 // 閉じた鍵を覚える件数の上限。超えたら最も古い鍵を捨てる。
-export const CLOSED_LIMIT = 1000;
+const CLOSED_LIMIT = 1000;
 
 export type Rewriter<Result> = {
   // 結果の表示に書き換え、成否に関わらず項目を消す。
@@ -145,7 +143,7 @@ export function createRewriter<Result>(
 // 期限を過ぎても終了のイベントが届かない投稿を、期限切れとみなすまでの猶予。
 // server の SEEN_GRACE と同じ値にする。server と client の時計のずれと、期限の直後に届くイベントを見込むため。
 // src/discord/ は src/server/ を値では import できないので、ここに置く。
-export const ORPHAN_GRACE = Temporal.Duration.from({ seconds: 60 });
+const ORPHAN_GRACE = Temporal.Duration.from({ seconds: 60 });
 
 export type OrphanSettlers = {
   // 期限 + ORPHAN_GRACE を過ぎた項目を「結果を受け取れなかった」で閉じる。期限が日時として読めない項目は触らない。
@@ -216,6 +214,87 @@ export function createOrphanSettlers<
       }
     },
   };
+}
+
+// 投稿先の無い会話の承認・質問を自動で断る。失敗してもログに残すだけで、投げない。
+export function autoRefuse(options: {
+  logger: Logger;
+  send(): Promise<{ status: number }>;
+  fields: LogAttributes;
+  // 断れたときと、断れなかったとき (warn と error で共通) のログの文。
+  done: string;
+  failed: string;
+}): void {
+  const { logger, fields } = options;
+  options.send().then(
+    (result) => {
+      if (result.status === 204) {
+        logger.info(options.done, fields);
+      } else {
+        logger.warn(options.failed, {
+          ...fields,
+          "http.response.status_code": result.status,
+        });
+      }
+    },
+    (error: unknown) => {
+      logger.error(options.failed, { ...fields, err: error });
+    },
+  );
+}
+
+// 項目を対応表に足した後で投稿し、投稿の ID を項目に記録する。投稿できなければ項目を消す。
+export function postTracked(options: {
+  poster: Pick<Poster, "run">;
+  table: PendingTable;
+  logger: Logger;
+  key: string;
+  conversationId: string;
+  channelId: string;
+  // 投稿する中身。待ち行列で走る時点で組む。
+  message(): ComponentMessage;
+  postedMessage: string;
+  postedFields: LogAttributes;
+  cleanupFailedMessage: string;
+}): void {
+  const { poster, table, logger, key } = options;
+  poster
+    .run(options.conversationId, options.channelId, async (channel) => {
+      const messageId = await channel.post(options.message());
+      table.setMessageId(key, messageId);
+      logger.debug(options.postedMessage, options.postedFields);
+    })
+    .then(
+      (posted) => {
+        if (!posted) {
+          // 答えは期限切れに任せる。
+          table.delete(key);
+        }
+      },
+      (error: unknown) => {
+        logger.error(options.cleanupFailedMessage, { err: error });
+      },
+    );
+}
+
+// 解決または却下のイベントを、投稿している項目の書き換えに回す。
+export function settleEvent<Result>(options: {
+  table: PendingTable;
+  rewriter: Pick<Rewriter<Result>, "settle">;
+  logger: Logger;
+  kind: PendingEntry["kind"];
+  id: string;
+  outcome: Result;
+  ignoredMessage: string;
+  ignoredFields: LogAttributes;
+}): void {
+  const { table, rewriter, logger } = options;
+  const entry = table.findByServerId(options.kind, options.id);
+  if (entry === undefined) {
+    logger.debug(options.ignoredMessage, options.ignoredFields);
+    return;
+  }
+  rewriter.settle(entry.key, options.outcome);
 }
 
 // 鍵が対応表に無い、または別の投稿の鍵。部品を外して無効にし、新しい投稿が別にありうることを伝える。
