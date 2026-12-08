@@ -117,6 +117,8 @@ export type LogAttributes = {
   "todaimori.voice.segment_end_ms"?: number;
   // STT の segments の avg_logprob の最小値。
   "todaimori.voice.avg_logprob"?: number;
+  // 読み上げる文の数。
+  "todaimori.voice.sentence_count"?: number;
   // DEBUG に限る。
   "todaimori.voice.dave_message"?: string;
   "todaimori.voice.dependency_report"?: string;

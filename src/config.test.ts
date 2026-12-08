@@ -282,3 +282,26 @@ test("TODAIMORI_STT_URL が URL でないか http(s) でないなら変数名を
     );
   }
 });
+
+test("TODAIMORI_TTS_URL が未設定か空文字なら null になる", () => {
+  assert.equal(loadConfig({ ...BASE_ENV }).ttsUrl, null);
+  assert.equal(loadConfig({ ...BASE_ENV, TODAIMORI_TTS_URL: "" }).ttsUrl, null);
+});
+
+test("TODAIMORI_TTS_URL があれば ttsUrl に入る", () => {
+  const config = loadConfig({
+    ...BASE_ENV,
+    TODAIMORI_TTS_URL: "https://tts.example.com",
+  });
+
+  assert.equal(config.ttsUrl, "https://tts.example.com");
+});
+
+test("TODAIMORI_TTS_URL が URL でないか http(s) でないなら変数名を含むエラーを投げる", () => {
+  for (const value of ["not a url", "ftp://tts.example.com"]) {
+    assert.throws(
+      () => loadConfig({ ...BASE_ENV, TODAIMORI_TTS_URL: value }),
+      /TODAIMORI_TTS_URL/,
+    );
+  }
+});

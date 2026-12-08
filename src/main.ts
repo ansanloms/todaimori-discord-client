@@ -1,8 +1,13 @@
+import { Readable } from "node:stream";
 import {
+  AudioPlayerStatus,
+  createAudioPlayer,
+  createAudioResource,
   EndBehaviorType,
   entersState,
   generateDependencyReport,
   joinVoiceChannel,
+  StreamType,
   VoiceConnectionStatus,
 } from "@discordjs/voice";
 import type { VoiceConnection } from "@discordjs/voice";
@@ -29,7 +34,9 @@ import { createVoice } from "./discord/voice.ts";
 import type { VoiceStreamLike } from "./discord/voice.ts";
 import { createListener } from "./voice/listen.ts";
 import { decodeOpus } from "./voice/opus.ts";
+import { createSpeaker } from "./voice/speak.ts";
 import { createStt } from "./voice/stt.ts";
+import { createTts } from "./voice/tts.ts";
 import { createVoiceFollow } from "./discord/voice-follow.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { subscribeEvents } from "./server/events.ts";
@@ -52,7 +59,7 @@ import { createEventState } from "./server/state.ts";
 import { definitionSummaries, loadSettings } from "./settings/load.ts";
 import { watchConfig } from "./settings/watch.ts";
 import type { Settings } from "./settings/load.ts";
-import { usesTriggerAll } from "./settings/resolve.ts";
+import { conversationId, usesTriggerAll } from "./settings/resolve.ts";
 import { conversationStatus } from "./status.ts";
 
 // 設定ディレクトリの変更を読み直すまでに待つ時間。連続した書き込みを 1 回にまとめる。
@@ -232,6 +239,50 @@ async function run(config: Config) {
       }) as unknown as VoiceStreamLike,
     // poster は後で作るので遅延参照する。
     onUtterance: (utterance) => onUtterance(utterance),
+    // speaker は後で作るので遅延参照する。
+    onUserSpeaking: () => speaker?.stop(),
+    onPlaybackEnded: () => speaker?.stop(),
+    // 再生の口は接続の Ready の後に 1 回だけ作る。接続の subscription は再接続の遷移で残る。
+    createPlayer: (connection) => {
+      const player = createAudioPlayer();
+      player.on("error", (error) => {
+        logger.error("VC の再生でエラーが起きた。", { err: error });
+      });
+      (connection as VoiceConnection).subscribe(player);
+      // 再生中の音声の解決。Idle になる (終わるか止められる) と解決する。
+      let release: (() => void) | null = null;
+      player.on("stateChange", (_previous, next) => {
+        if (next.status === AudioPlayerStatus.Idle) {
+          release?.();
+        }
+      });
+      return {
+        play: (pcm) =>
+          new Promise<void>((resolve) => {
+            release?.();
+            release = () => {
+              release = null;
+              resolve();
+            };
+            try {
+              player.play(
+                createAudioResource(
+                  Readable.from([pcm], { objectMode: false }),
+                  {
+                    inputType: StreamType.Raw,
+                  },
+                ),
+              );
+            } catch (error) {
+              logger.error("VC の再生を始められなかった。", { err: error });
+              release();
+            }
+          }),
+        halt: () => {
+          player.stop(true);
+        },
+      };
+    },
     userChannel: (userId) => userChannel(userId),
     connect: (channelId) => {
       const guild = client.guilds.cache.get(config.guildId);
@@ -242,7 +293,7 @@ async function run(config: Config) {
         channelId,
         guildId: guild.id,
         adapterCreator: guild.voiceAdapterCreator,
-        selfMute: true,
+        selfMute: false,
         selfDeaf: false,
         debug: true,
       });
@@ -404,6 +455,24 @@ async function run(config: Config) {
           poster,
           bridge,
         });
+  // TTS の URL が無ければ、応答を読み上げない。
+  const speaker =
+    config.ttsUrl === null
+      ? null
+      : (() => {
+          const tts = createTts({
+            url: config.ttsUrl,
+            fetch: globalThis.fetch,
+            logger,
+          });
+          return createSpeaker({
+            logger,
+            // 再読込で差し替わるので、合成のたびに読む。
+            synthesize: (text) => tts.synthesize(text, settings.voice.voicevox),
+            play: (pcm) => voice.play(pcm),
+            halt: () => voice.halt(),
+          });
+        })();
   const typing = createTyping({
     idPrefix: config.idPrefix,
     guildId: config.guildId,
@@ -519,6 +588,28 @@ async function run(config: Config) {
             schedulerBridge.onEvent(event);
             taskBridge.onEvent(event);
             poster.onEvent(event);
+            try {
+              // bot のいる VC の会話の応答だけを読み上げる。
+              const channelId = voice.currentChannelId();
+              if (
+                speaker !== null &&
+                event.type === "message.created" &&
+                channelId !== null &&
+                event.conversation.id ===
+                  conversationId(config.idPrefix, {
+                    kind: "channel",
+                    channelId,
+                  })
+              ) {
+                speaker.speak(event.message.text);
+              }
+            } catch (error) {
+              // 読み上げの失敗で投稿を止めない。
+              logger.error("イベントを読み上げへ渡せなかった。", {
+                err: error,
+                "todaimori.event.type": event.type,
+              });
+            }
             speakers.onEvent(event);
             approvals.onEvent(event, { duplicate });
             questions.onEvent(event, { duplicate });
@@ -529,6 +620,7 @@ async function run(config: Config) {
       clearInterval(orphanTimer);
       watchAbort.abort();
       typing.stopAll();
+      speaker?.stop();
       // poster.drain() は待ち行列を閉じるので、待ちの投稿の書き換えは閉じる前に積む。
       approvals.stop();
       questions.stop();
