@@ -218,6 +218,9 @@ export function createSchedulerBridge(
           attributes,
         );
         notifyFailure?.("process", "model または effort を決められなかった。");
+        // 実行が始まらなかった一時的な会話の後始末。PUT が通っていたかもしれない会話を消す。
+        // PUT が通ったかどうかを問わずに DELETE する。会話が無ければ 404 で成功になる。
+        // DELETE が失敗しても error のログを出すだけで、やり直さない。
         await deleteConversation(id);
         return;
       }
