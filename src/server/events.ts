@@ -1,5 +1,6 @@
 import type { ServerEvent } from "@ansanloms/todaimori-server";
 import { EventSourceParserStream } from "eventsource-parser/stream";
+import { messageOf } from "../error-message.ts";
 import type { Logger } from "../logger.ts";
 
 // 他のディレクトリが server の型を使うときは、ここを経由する。
@@ -124,10 +125,6 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 // GET /events (SSE) を購読する。切断と無通信では間隔を置いて繋ぎ直す。
 // 切断中のイベントはサーバが再送しないので、取りこぼしは呼び出し側が許容する。
 export function subscribeEvents(
@@ -244,7 +241,7 @@ export function subscribeEvents(
       }
       return idled === "body"
         ? `${idleTimeoutMs}ms 無通信だった`
-        : describeError(error);
+        : messageOf(error);
     } finally {
       clearTimeout(idleTimer);
       ac.abort();

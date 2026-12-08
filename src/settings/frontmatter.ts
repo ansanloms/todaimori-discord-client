@@ -1,4 +1,5 @@
 import { parse } from "yaml";
+import { messageOf } from "../error-message.ts";
 
 export type SplitResult = { frontmatter: string | null; body: string };
 
@@ -45,7 +46,7 @@ export function parseFrontmatter(
   try {
     parsed = parse(yamlText);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = messageOf(error);
     throw new Error(`frontmatter の YAML を解析できない: ${message}`, {
       cause: error,
     });
