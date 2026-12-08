@@ -124,6 +124,31 @@ test("segment の end が音声の長さを超えるときは、捨てて投稿�
   assert.equal(JSON.stringify(line).includes("ご視聴"), false);
 });
 
+test("聞き取った文が定型文なら、投稿も入力もしない", async () => {
+  const { listener, calls, byLevel, settled } = setup(async () =>
+    heard("ご視聴ありがとうございました。", {
+      durationSec: 2,
+      segmentEndSec: 1.5,
+      avgLogprob: -0.2,
+    }),
+  );
+
+  listener(utterance());
+  await settled();
+
+  assert.deepEqual(calls, ["transcribe"]);
+  const infos = byLevel("INFO");
+  assert.equal(
+    infos.some((log) => log.body === "VC の発話を聞き取った。"),
+    false,
+  );
+  const line = infos.find(
+    (log) => log.body === "VC の聞き取りが定型文だったので捨てた。",
+  );
+  assert.equal(line?.attributes["todaimori.voice.segment_end_ms"], 1500);
+  assert.equal(JSON.stringify(line).includes("ご視聴"), false);
+});
+
 test("2 つの発話は、前の処理が終わってから次に進む", async () => {
   const release: (() => void)[] = [];
   const { listener, calls, sent, settled } = setup(

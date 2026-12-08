@@ -3,6 +3,7 @@ import type { Poster } from "../discord/post.ts";
 import { createSerialQueue } from "../discord/queue.ts";
 import type { Utterance } from "../discord/voice.ts";
 import type { LogAttributes, Logger } from "../logger.ts";
+import { isBoilerplate } from "./boilerplate.ts";
 import { PCM_CHANNELS, PCM_SAMPLE_RATE } from "./opus.ts";
 import type { Transcript } from "./stt.ts";
 import { encodeWav } from "./wav.ts";
@@ -56,6 +57,10 @@ export function createListener(
       };
       if (segmentEndSec > durationSec + SEGMENT_OVERRUN_SEC) {
         logger.info("VC の聞き取りを幻聴と判定して捨てた。", attributes);
+        return;
+      }
+      if (isBoilerplate(text)) {
+        logger.info("VC の聞き取りが定型文だったので捨てた。", attributes);
         return;
       }
       logger.info("VC の発話を聞き取った。", attributes);
