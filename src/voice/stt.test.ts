@@ -26,12 +26,13 @@ test("path と field を送り、text を trim して返す", async () => {
 
   assert.equal(text, "こんにちは");
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, "http://stt.example.com/v1/audio/transcriptions");
+  assert.equal(
+    calls[0].url,
+    "http://stt.example.com/asr?language=ja&output=json&vad_filter=true&encode=true",
+  );
   assert.equal(calls[0].init.method, "POST");
   const form = calls[0].init.body as FormData;
-  assert.equal(form.get("model"), "whisper-1");
-  assert.equal(form.get("language"), "ja");
-  const file = form.get("file") as File;
+  const file = form.get("audio_file") as File;
   assert.equal(file.size, 3);
 });
 
@@ -51,7 +52,7 @@ test("url が / で終わっていても path が重ならない", async () => {
 
   assert.equal(
     requested,
-    "http://stt.example.com/base/v1/audio/transcriptions",
+    "http://stt.example.com/base/asr?language=ja&output=json&vad_filter=true&encode=true",
   );
 });
 
