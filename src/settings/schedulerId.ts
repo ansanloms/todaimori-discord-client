@@ -15,7 +15,7 @@ export const RUN_ID_LENGTH = 36;
 const RUN_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-// 定期実行の一時的な会話の、1 回の実行を区別する ID の部品。
+// 一時的な会話 (定期実行と task) の、1 回の実行を区別する ID の部品。
 export function newRunId(): string {
   return randomUUID();
 }
@@ -86,4 +86,12 @@ export function parseSchedulerConversationId(
   id: string,
 ): { runId: string; channel: string | undefined; name: string } | undefined {
   return parseTemporaryConversationId(idPrefix, "sched", id);
+}
+
+// 定期実行 (sched) の会話 ID の接頭辞で始まるか。旧形式の ID も含めて true になる。
+export function isSchedulerConversationId(
+  idPrefix: string,
+  id: string,
+): boolean {
+  return id.startsWith(`${idPrefix}:sched:`);
 }
