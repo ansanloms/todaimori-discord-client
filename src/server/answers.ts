@@ -1,5 +1,9 @@
 import type { Api } from "./api.ts";
-import { DEFAULT_REQUEST_TIMEOUT_MS, readDetail } from "./http.ts";
+import {
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  statusWithDetail,
+  timeoutInit,
+} from "./http.ts";
 
 export type ApprovalAnswer =
   | { answer: "allow" }
@@ -40,10 +44,7 @@ export function createAnswerApi(
     if (res.status === 204) {
       return { status: 204 };
     }
-    const detail = await readDetail(res);
-    return detail === undefined
-      ? { status: res.status }
-      : { status: res.status, detail };
+    return statusWithDetail(res);
   };
 
   return {
@@ -51,7 +52,7 @@ export function createAnswerApi(
       return toResult(
         await api.approvals[":id"].answer.$post(
           { param: { id }, json },
-          { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
+          timeoutInit(requestTimeoutMs),
         ),
       );
     },
@@ -59,7 +60,7 @@ export function createAnswerApi(
       return toResult(
         await api.questions[":id"].answer.$post(
           { param: { id }, json },
-          { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
+          timeoutInit(requestTimeoutMs),
         ),
       );
     },
