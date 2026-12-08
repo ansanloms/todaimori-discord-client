@@ -8,15 +8,18 @@ import type { Logger } from "../logger.ts";
 import type { Api } from "../server/api.ts";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "../server/http.ts";
 import type { SchedulerDefinition, Settings } from "../settings/load.ts";
-import { resolveConversation } from "../settings/resolve.ts";
+import { resolveConversation, schedulerId } from "../settings/resolve.ts";
 import {
   newRunId as defaultNewRunId,
   schedulerConversationId,
 } from "../settings/schedulerId.ts";
-import { replaceTemplateVariables } from "../settings/template.ts";
 import { conversationConfig, errorReason } from "./send.ts";
-import { checkPlace, createDeleteConversation } from "./temporary.ts";
-import type { ConversationConfig, Notify, Sender } from "./send.ts";
+import {
+  checkPlace,
+  createDeleteConversation,
+  resolveTemporaryConfig,
+} from "./temporary.ts";
+import type { Notify, Sender } from "./send.ts";
 
 export type SchedulerBridgeOptions = {
   api: Api;
@@ -71,8 +74,16 @@ export function createSchedulerBridge(
     logger,
     templateVars,
   } = options;
-  // server が持つ定期実行の ID。
-  const schedulerId = (name: string): string => `${idPrefix}:${name}`;
+  // ログに出す、定期実行と会話を特定する attribute。
+  const attributesOf = (
+    id: string,
+    name: string,
+    trigger: Trigger,
+  ): Record<string, string> => ({
+    "todaimori.scheduler.id": schedulerId(idPrefix, name),
+    "todaimori.conversation.id": id,
+    "todaimori.scheduler.trigger": trigger,
+  });
   const removeFile = options.removeFile ?? ((path: string) => unlink(path));
   const newRunId = options.newRunId ?? defaultNewRunId;
   const requestTimeoutMs =
@@ -108,41 +119,13 @@ export function createSchedulerBridge(
         logger.error(
           "once の定義ファイルを削除できなかった。ファイルが残るので、次の読み直しで登録し直される。",
           {
-            "todaimori.scheduler.id": schedulerId(definition.name),
+            "todaimori.scheduler.id": schedulerId(idPrefix, definition.name),
             "file.path": definition.path,
             err: error,
           },
         );
       }
     });
-  };
-
-  const pickConfig = (
-    definition: SchedulerDefinition,
-    vars: Record<string, string>,
-  ): ConversationConfig | undefined => {
-    const general = schedulers().general;
-    const model = definition.model ?? general?.model;
-    const effort = definition.effort ?? general?.effort;
-    if (model === undefined || effort === undefined) {
-      return undefined;
-    }
-    const config: ConversationConfig = { model, effort };
-    if (general !== null && general.body !== "") {
-      config.systemPrompt = replaceTemplateVariables(general.body, vars);
-    }
-    const permissionMode = definition.permissionMode ?? general?.permissionMode;
-    if (permissionMode !== undefined) {
-      config.permissionMode = permissionMode;
-    }
-    return config;
-  };
-
-  // 実行が始まらなかった一時的な会話の後始末。PUT が通っていたかもしれない会話を消す。
-  // PUT が通ったかどうかを問わずに DELETE する。会話が無ければ 404 で成功になる。
-  // DELETE が失敗しても error のログを出すだけで、やり直さない。
-  const abandon = async (id: string): Promise<void> => {
-    await deleteConversation(id);
   };
 
   // 送り先の channel を検査する。通れば場所を返す。通らなければ error のログを出して undefined を返す。
@@ -152,11 +135,7 @@ export function createSchedulerBridge(
     definition: SchedulerDefinition,
     trigger: Trigger,
   ): Promise<Place | undefined> => {
-    const attributes = {
-      "todaimori.scheduler.id": schedulerId(definition.name),
-      "todaimori.conversation.id": id,
-      "todaimori.scheduler.trigger": trigger,
-    };
+    const attributes = attributesOf(id, definition.name, trigger);
     const check = await checkPlace(lookupPlace, guildId, channelId);
     if (check.kind === "ok") {
       return check.place;
@@ -211,11 +190,7 @@ export function createSchedulerBridge(
     text: string,
     trigger: Trigger,
   ): Promise<void> => {
-    const attributes = {
-      "todaimori.scheduler.id": schedulerId(definition.name),
-      "todaimori.conversation.id": id,
-      "todaimori.scheduler.trigger": trigger,
-    };
+    const attributes = attributesOf(id, definition.name, trigger);
     let place: Place | undefined;
     if (definition.channel !== undefined) {
       place = await validatePlace(id, definition.channel, definition, trigger);
@@ -229,20 +204,21 @@ export function createSchedulerBridge(
         : failureNotifier(id, definition, attributes);
     try {
       // channel を持たない一時的な会話は guild の変数だけを渡す。
-      const config = pickConfig(
-        definition,
+      const vars =
         place === undefined
           ? await templateVars.forGuild()
-          : await templateVars.forPlace(place),
-      );
+          : await templateVars.forPlace(place);
+      const config = resolveTemporaryConfig(
+        definition,
+        schedulers().general,
+      )?.(vars);
       if (config === undefined) {
-        logger.error("定期実行の model または effort を決められなかった。", {
-          "todaimori.scheduler.id": schedulerId(definition.name),
-          "todaimori.conversation.id": id,
-          "todaimori.scheduler.trigger": trigger,
-        });
+        logger.error(
+          "定期実行の model または effort を決められなかった。",
+          attributes,
+        );
         notifyFailure?.("process", "model または effort を決められなかった。");
-        await abandon(id);
+        await deleteConversation(id);
         return;
       }
       const result = await sender.send({
@@ -250,14 +226,14 @@ export function createSchedulerBridge(
         config,
         text,
         context: {
-          "todaimori.scheduler.id": schedulerId(definition.name),
+          "todaimori.scheduler.id": schedulerId(idPrefix, definition.name),
           "todaimori.scheduler.trigger": trigger,
         },
       });
       if (!result.ok) {
         // 実行が始まらないので idle は来ない。
         notifyFailure?.("send", result.reason);
-        await abandon(id);
+        await deleteConversation(id);
         return;
       }
     } catch (error) {
@@ -274,11 +250,7 @@ export function createSchedulerBridge(
     text: string,
     trigger: Trigger,
   ): Promise<void> => {
-    const attributes = {
-      "todaimori.scheduler.id": schedulerId(definition.name),
-      "todaimori.conversation.id": id,
-      "todaimori.scheduler.trigger": trigger,
-    };
+    const attributes = attributesOf(id, definition.name, trigger);
     const place = await validatePlace(id, channelId, definition, trigger);
     if (place === undefined) {
       return;
@@ -295,7 +267,7 @@ export function createSchedulerBridge(
         ),
         text,
         context: {
-          "todaimori.scheduler.id": schedulerId(definition.name),
+          "todaimori.scheduler.id": schedulerId(idPrefix, definition.name),
           "todaimori.scheduler.trigger": trigger,
         },
       });
@@ -337,7 +309,7 @@ export function createSchedulerBridge(
     const definition = schedulers().definitions.get(name);
     if (definition === undefined) {
       logger.warn("定義に無い定期実行の発火を無視した。", {
-        "todaimori.scheduler.id": schedulerId(name),
+        "todaimori.scheduler.id": schedulerId(idPrefix, name),
         "todaimori.scheduler.trigger": trigger,
       });
       return;
@@ -354,7 +326,7 @@ export function createSchedulerBridge(
         logger.warn(
           "once が server と手元の定義で食い違うので、定義ファイルを消さなかった。",
           {
-            "todaimori.scheduler.id": schedulerId(name),
+            "todaimori.scheduler.id": schedulerId(idPrefix, name),
             "todaimori.scheduler.trigger": trigger,
             "todaimori.scheduler.once": String(scheduler.once),
             "todaimori.scheduler.local_once": String(definition.once),
@@ -364,7 +336,7 @@ export function createSchedulerBridge(
     }
 
     logger.debug("定期実行の入力を受け取った。", {
-      "todaimori.scheduler.id": schedulerId(name),
+      "todaimori.scheduler.id": schedulerId(idPrefix, name),
       "todaimori.scheduler.trigger": trigger,
       "todaimori.message.text": scheduler.input,
     });
@@ -375,7 +347,7 @@ export function createSchedulerBridge(
       // 同じ名前の実行は並行して走りうるが、ID が実行ごとに一意なので、それぞれ別の会話になる。
       const id = schedulerConversationId(idPrefix, newRunId(), channel, name);
       logger.info("定期実行の入力を送る。", {
-        "todaimori.scheduler.id": schedulerId(name),
+        "todaimori.scheduler.id": schedulerId(idPrefix, name),
         "todaimori.conversation.id": id,
         "todaimori.scheduler.trigger": trigger,
         "todaimori.message.text_length": scheduler.input.length,
@@ -385,11 +357,11 @@ export function createSchedulerBridge(
           await runTemporary(id, definition, scheduler.input, trigger);
         } catch (error) {
           logger.error("定期実行の処理に失敗した。", {
-            "todaimori.scheduler.id": schedulerId(name),
+            "todaimori.scheduler.id": schedulerId(idPrefix, name),
             "todaimori.conversation.id": id,
             err: error,
           });
-          await abandon(id);
+          await deleteConversation(id);
         }
       });
       return;
@@ -398,14 +370,14 @@ export function createSchedulerBridge(
     // mode が conversation の定義は load が channel を保証する。
     if (channel === undefined) {
       logger.error("mode が conversation の定義に channel が無い。", {
-        "todaimori.scheduler.id": schedulerId(name),
+        "todaimori.scheduler.id": schedulerId(idPrefix, name),
         "todaimori.scheduler.trigger": trigger,
       });
       return;
     }
     const id = `${idPrefix}:${channel}`;
     logger.info("定期実行の入力を既存の会話へ送る。", {
-      "todaimori.scheduler.id": schedulerId(name),
+      "todaimori.scheduler.id": schedulerId(idPrefix, name),
       "todaimori.conversation.id": id,
       "todaimori.scheduler.trigger": trigger,
       "todaimori.message.text_length": scheduler.input.length,

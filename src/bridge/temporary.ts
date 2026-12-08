@@ -1,7 +1,10 @@
 import type { PlaceLookup } from "../discord/place.ts";
 import type { Logger } from "../logger.ts";
 import type { Api } from "../server/api.ts";
+import type { PermissionMode } from "../settings/load.ts";
 import type { Place } from "../settings/resolve.ts";
+import { replaceTemplateVariables } from "../settings/template.ts";
+import type { ConversationConfig } from "./send.ts";
 
 // 一時的な会話 (定期実行と task) が共有する処理。
 
@@ -68,4 +71,38 @@ export async function checkPlace(
     return { kind: "guild-mismatch", guildId: lookup.guildId };
   }
   return { kind: "ok", place: lookup.place };
+}
+
+// 定義と general.md から PUT の config を組む関数を返す。
+// model と effort は定義を先にし、無ければ general の値を使う。どちらかを決められなければ undefined を返す。
+// テンプレート変数は返した関数の引数で渡す。呼び出し側が取得の時機を選べる。
+export function resolveTemporaryConfig(
+  definition: {
+    model?: string;
+    effort?: string;
+    permissionMode?: PermissionMode;
+  },
+  general: {
+    model?: string;
+    effort?: string;
+    permissionMode?: PermissionMode;
+    body: string;
+  } | null,
+): ((vars: Record<string, string>) => ConversationConfig) | undefined {
+  const model = definition.model ?? general?.model;
+  const effort = definition.effort ?? general?.effort;
+  if (model === undefined || effort === undefined) {
+    return undefined;
+  }
+  const permissionMode = definition.permissionMode ?? general?.permissionMode;
+  return (vars) => {
+    const config: ConversationConfig = { model, effort };
+    if (general !== null && general.body !== "") {
+      config.systemPrompt = replaceTemplateVariables(general.body, vars);
+    }
+    if (permissionMode !== undefined) {
+      config.permissionMode = permissionMode;
+    }
+    return config;
+  };
 }

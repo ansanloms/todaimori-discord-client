@@ -15,8 +15,12 @@ import {
   taskConversationId,
 } from "../settings/taskId.ts";
 import { errorReason } from "./send.ts";
-import type { ConversationConfig, Sender } from "./send.ts";
-import { checkPlace, createDeleteConversation } from "./temporary.ts";
+import type { Sender } from "./send.ts";
+import {
+  checkPlace,
+  createDeleteConversation,
+  resolveTemporaryConfig,
+} from "./temporary.ts";
 
 export type TaskBridgeOptions = {
   api: Api;
@@ -113,16 +117,13 @@ export function createTaskBridge(options: TaskBridgeOptions): TaskBridge {
       return { kind: "place", reason: "対象のギルドの場所ではない。" };
     }
 
-    const { general } = current;
-    const model = definition.model ?? general?.model;
-    const effort = definition.effort ?? general?.effort;
-    if (model === undefined || effort === undefined) {
+    const buildConfig = resolveTemporaryConfig(definition, current.general);
+    if (buildConfig === undefined) {
       logger.error("task の model または effort を決められなかった。", {
         ...attributes,
       });
       return { kind: "config", reason: "model または effort を決められない。" };
     }
-    const permissionMode = definition.permissionMode ?? general?.permissionMode;
 
     // 実行ごとに新しい ID を作る。既存の会話とは衝突しない。
     const id = taskConversationId(idPrefix, newRunId(), placeId, name);
@@ -131,13 +132,7 @@ export function createTaskBridge(options: TaskBridgeOptions): TaskBridge {
     const execute = async (): Promise<TaskRunResult> => {
       try {
         const vars = await templateVars.forPlace(check.place);
-        const config: ConversationConfig = { model, effort };
-        if (general !== null && general.body !== "") {
-          config.systemPrompt = replaceTemplateVariables(general.body, vars);
-        }
-        if (permissionMode !== undefined) {
-          config.permissionMode = permissionMode;
-        }
+        const config = buildConfig(vars);
         const text = replaceTemplateVariables(definition.body, vars);
         logger.info("task の入力を送る。", {
           ...attributes,
