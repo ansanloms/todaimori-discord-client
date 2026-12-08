@@ -111,6 +111,12 @@ export type LogAttributes = {
   "todaimori.voice.stt_ms"?: number;
   // 聞き取った文の文字数。
   "todaimori.voice.text_length"?: number;
+  // STT の応答の duration (ミリ秒)。
+  "todaimori.voice.duration_ms"?: number;
+  // STT の segments の end の最大値 (ミリ秒)。
+  "todaimori.voice.segment_end_ms"?: number;
+  // STT の segments の avg_logprob の最小値。
+  "todaimori.voice.avg_logprob"?: number;
   // DEBUG に限る。
   "todaimori.voice.dave_message"?: string;
   "todaimori.voice.dependency_report"?: string;

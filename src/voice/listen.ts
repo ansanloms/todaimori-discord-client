@@ -2,17 +2,22 @@ import type { InputBridge } from "../bridge/input.ts";
 import type { Poster } from "../discord/post.ts";
 import { createSerialQueue } from "../discord/queue.ts";
 import type { Utterance } from "../discord/voice.ts";
-import type { Logger } from "../logger.ts";
+import type { LogAttributes, Logger } from "../logger.ts";
 import { isBoilerplate } from "./boilerplate.ts";
 import { PCM_CHANNELS, PCM_SAMPLE_RATE } from "./opus.ts";
+import type { Transcript } from "./stt.ts";
 import { encodeWav } from "./wav.ts";
+
+// 2026-12-08 の実測では、幻聴の segment は 1 秒の音声に対して end が 30 秒だった。
+// 本物の発話は end が音声の長さに収まっていたので、超えた分は幻聴として捨てる。
+const SEGMENT_OVERRUN_SEC = 1;
 
 export type ListenerDeps = {
   logger: Logger;
   idPrefix: string;
   // Opus パケットを PCM (48 kHz・mono・s16le) に復号する。
   decode: (packets: Buffer[]) => Buffer;
-  transcribe: (wav: Buffer) => Promise<string>;
+  transcribe: (wav: Buffer) => Promise<Transcript>;
   poster: Pick<Poster, "run">;
   bridge: Pick<InputBridge, "send">;
 };
@@ -33,26 +38,32 @@ export function createListener(
         PCM_CHANNELS,
       );
       const startedAt = Temporal.Now.instant().epochMilliseconds;
-      const text = await deps.transcribe(wav);
+      const { text, durationSec, segmentEndSec, avgLogprob } =
+        await deps.transcribe(wav);
       const sttMs = Temporal.Now.instant().epochMilliseconds - startedAt;
       if (text === "") {
         return;
       }
-      if (isBoilerplate(text)) {
-        logger.info("VC の聞き取りが定型文だったので捨てた。", {
-          "todaimori.discord.user.id": userId,
-          "todaimori.discord.channel.id": channelId,
-          "todaimori.voice.stt_ms": sttMs,
-          "todaimori.voice.text_length": text.length,
-        });
-        return;
-      }
-      logger.info("VC の発話を聞き取った。", {
+      const attributes: LogAttributes = {
         "todaimori.discord.user.id": userId,
         "todaimori.discord.channel.id": channelId,
         "todaimori.voice.stt_ms": sttMs,
         "todaimori.voice.text_length": text.length,
-      });
+        "todaimori.voice.duration_ms": Math.round(durationSec * 1000),
+        "todaimori.voice.segment_end_ms": Math.round(segmentEndSec * 1000),
+        ...(avgLogprob === null
+          ? {}
+          : { "todaimori.voice.avg_logprob": avgLogprob }),
+      };
+      if (segmentEndSec > durationSec + SEGMENT_OVERRUN_SEC) {
+        logger.info("VC の聞き取りを幻聴と判定して捨てた。", attributes);
+        return;
+      }
+      if (isBoilerplate(text)) {
+        logger.info("VC の聞き取りが定型文だったので捨てた。", attributes);
+        return;
+      }
+      logger.info("VC の発話を聞き取った。", attributes);
       // VC のチャットの channel の ID は VC と同じ。
       await deps.poster.run(
         `${deps.idPrefix}:${channelId}`,
