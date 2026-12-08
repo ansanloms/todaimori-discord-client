@@ -237,7 +237,6 @@ async function run(config: Config) {
     // poster は後で作るので遅延参照する。
     onUtterance: (utterance) => onUtterance(utterance),
     // speaker は後で作るので遅延参照する。
-    onUserSpeaking: () => speaker?.stop(),
     onPlaybackEnded: () => speaker?.stop(),
     // 再生の口は接続の Ready の後に 1 回だけ作る。接続の subscription は再接続の遷移で残る。
     createPlayer: (connection) => {
@@ -456,6 +455,8 @@ async function run(config: Config) {
           },
           poster,
           bridge,
+          // 聞き取れた発話で読み上げを止める。speaker は後で作るので遅延参照する。
+          onHeard: () => speaker?.stop(),
         });
   // TTS の URL が無ければ、応答を読み上げない。
   const speaker =

@@ -58,8 +58,6 @@ export type VoiceDeps = {
   ) => VoiceStreamLike;
   // 許可ユーザの発話。同期で返す。
   onUtterance: (utterance: Utterance) => void;
-  // 許可ユーザが 0.5 秒以上話した (1 発話につき 1 回)。再生の割り込みに使う。同期で返す。
-  onUserSpeaking?: () => void;
   // 接続の再生を止めた (接続を壊すとき、壊れた接続を拾ったとき)。待ちの読み上げを捨てるのに使う。同期で返す。
   onPlaybackEnded?: () => void;
   // 接続に再生の口を付ける。Ready になった後に 1 回だけ呼ぶ。接続が destroy されれば口も使えなくなる。
@@ -158,9 +156,6 @@ export function createVoice(deps: VoiceDeps): Voice {
           return;
         }
         packets.push(chunk);
-        if (packets.length === MIN_UTTERANCE_PACKETS) {
-          deps.onUserSpeaking?.();
-        }
         if (packets.length >= MAX_UTTERANCE_PACKETS) {
           stream.destroy();
           finish();
