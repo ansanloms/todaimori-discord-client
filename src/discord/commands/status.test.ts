@@ -1,29 +1,14 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { InteractionType } from "discord.js";
 import type { ConversationStatus } from "../../status.ts";
-import { slashCommand } from "../slash.ts";
 import { status } from "./status.ts";
-import { collectingLogger } from "../../testing/logs.ts";
+import {
+  fakeInteraction as fakeInteractionOf,
+  setupCommand,
+} from "./fixture.ts";
 
-function fakeInteraction(channelId = "channel-1", channel: unknown = null) {
-  const editReply = mock.fn(async (_options: unknown) => {});
-  const interaction: any = {
-    type: InteractionType.ApplicationCommand,
-    channelId,
-    user: { id: "user-1" },
-    channel,
-    commandName: "todaimori",
-    isChatInputCommand: () => true,
-    options: {
-      getSubcommandGroup: () => null,
-      getSubcommand: () => "status",
-    },
-    deferReply: async () => {},
-    editReply,
-  };
-  return { interaction, editReply };
-}
+const fakeInteraction = (channelId?: string, channel?: unknown) =>
+  fakeInteractionOf({ subcommand: "status", channelId, channel });
 
 function base(values: Partial<ConversationStatus> = {}): ConversationStatus {
   return {
@@ -41,23 +26,7 @@ function base(values: Partial<ConversationStatus> = {}): ConversationStatus {
 }
 
 function setup(conversationStatus: (place: any) => ConversationStatus) {
-  const { logger, logs } = collectingLogger("DEBUG");
-  const handle = slashCommand("todaimori", "説明。", status).handler({
-    logger,
-    idPrefix: "prefix",
-    stopConversation: async () => 204,
-    resetConversation: async () => ({ kind: "done", existed: true }),
-    conversationStatus,
-    listSchedulers: async () => ({ status: 200, items: [] }),
-    triggerScheduler: async () => 204,
-    runTask: async () => ({ kind: "ok" }),
-    listTasks: () => [],
-    listLocalSchedulers: () => [],
-    joinVoice: async () => "joined",
-    leaveVoice: async () => "left",
-    restart: () => {},
-  });
-  return { handle, logs };
+  return setupCommand(status, { conversationStatus });
 }
 
 async function content(value: ConversationStatus) {

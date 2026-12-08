@@ -1,54 +1,17 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { InteractionType } from "discord.js";
-import { slashCommand } from "../slash.ts";
 import { stop } from "./stop.ts";
-import { collectingLogger } from "../../testing/logs.ts";
-
-function fakeInteraction(channelId = "channel-1") {
-  const deferReply = mock.fn(async (_options: unknown) => {});
-  const editReply = mock.fn(async (_options: unknown) => {});
-  const interaction: any = {
-    type: InteractionType.ApplicationCommand,
-    channelId,
-    user: { id: "user-1" },
-    commandName: "todaimori",
-    isChatInputCommand: () => true,
-    options: {
-      getSubcommandGroup: () => null,
-      getSubcommand: () => "stop",
-    },
-    deferReply,
-    editReply,
-  };
-  return { interaction, editReply };
-}
+import {
+  fakeInteraction as fakeInteractionOf,
+  setupCommand,
+} from "./fixture.ts";
 
 function setup(stopConversation: (id: string) => Promise<number>) {
-  const { logger, byLevel } = collectingLogger();
-  const handle = slashCommand(
-    "todaimori",
-    "todaimori を操作する。",
-    stop,
-  ).handler({
-    logger,
-    idPrefix: "prefix",
-    stopConversation,
-    resetConversation: async () => ({ kind: "done", existed: true }),
-    conversationStatus: () => {
-      throw new Error("未使用である。");
-    },
-    listSchedulers: async () => ({ status: 200, items: [] }),
-    triggerScheduler: async () => 204,
-    runTask: async () => ({ kind: "ok" }),
-    listTasks: () => [],
-    listLocalSchedulers: () => [],
-    joinVoice: async () => "joined",
-    leaveVoice: async () => "left",
-    restart: () => {},
-  });
-  return { handle, byLevel };
+  return setupCommand(stop, { stopConversation });
 }
+
+const fakeInteraction = (channelId?: string) =>
+  fakeInteractionOf({ subcommand: "stop", channelId });
 
 test("会話 ID で stopConversation を呼ぶ", async () => {
   const stopConversation = mock.fn(async (_id: string) => 204);
