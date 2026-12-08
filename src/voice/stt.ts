@@ -27,6 +27,8 @@ export type Stt = {
 
 export type SttOptions = {
   url: string;
+  // 要求のたびに引く。設定の再読込を次の発話から効かせるため。
+  language: () => string;
   fetch: typeof globalThis.fetch;
   logger: Logger;
 };
@@ -36,17 +38,18 @@ export type SttOptions = {
 // 無音や雑音に定型文 (「ご視聴ありがとうございました」等) を返すため。
 export function createStt(options: SttOptions): Stt {
   const { url, logger } = options;
-  const endpoint = new URL("asr", url.endsWith("/") ? url : `${url}/`);
-  endpoint.search = new URLSearchParams({
-    language: "ja",
-    output: "json",
-    vad_filter: "true",
-    encode: "true",
-  }).toString();
+  const base = new URL("asr", url.endsWith("/") ? url : `${url}/`);
 
   return {
     transcribe: async (wav) => {
       try {
+        const endpoint = new URL(base);
+        endpoint.search = new URLSearchParams({
+          language: options.language(),
+          output: "json",
+          vad_filter: "true",
+          encode: "true",
+        }).toString();
         const form = new FormData();
         form.set("audio_file", new Blob([new Uint8Array(wav)]), "speech.wav");
         const response = await options.fetch(endpoint, {

@@ -25,7 +25,12 @@ function heard(text: string, overrides: Partial<Transcript> = {}): Transcript {
   };
 }
 
-function setup(transcribe: (wav: Buffer) => Promise<Transcript>) {
+const BOILERPLATES = ["ご視聴ありがとうございました"];
+
+function setup(
+  transcribe: (wav: Buffer) => Promise<Transcript>,
+  options: { segmentOverrunSec?: number; boilerplates?: string[] } = {},
+) {
   const { logger, byLevel } = collectingLogger();
   const calls: string[] = [];
   const sent: IncomingMessage[] = [];
@@ -41,6 +46,8 @@ function setup(transcribe: (wav: Buffer) => Promise<Transcript>) {
       wavs.push(wav);
       return transcribe(wav);
     },
+    segmentOverrunSec: () => options.segmentOverrunSec ?? 1,
+    boilerplates: () => options.boilerplates ?? BOILERPLATES,
     poster: {
       run: async (conversationId, channelId, task) => {
         calls.push("post");
@@ -124,6 +131,32 @@ test("segment の end が音声の長さを超えるときは、捨てて投稿�
   assert.equal(JSON.stringify(line).includes("ご視聴"), false);
 });
 
+test("segment の超過が閾値以内なら捨てず、閾値を小さくすると捨てる", async () => {
+  const over = () =>
+    heard("こんにちは", { durationSec: 1, segmentEndSec: 2.5 });
+  const loose = setup(async () => over(), { segmentOverrunSec: 2 });
+  loose.listener(utterance());
+  await loose.settled();
+  assert.deepEqual(loose.calls, ["transcribe", "post", "send"]);
+
+  const strict = setup(async () => over(), { segmentOverrunSec: 1 });
+  strict.listener(utterance());
+  await strict.settled();
+  assert.deepEqual(strict.calls, ["transcribe"]);
+});
+
+test("定型文の一覧が空なら、定型文でも捨てない", async () => {
+  const { listener, calls, settled } = setup(
+    async () => heard("ご視聴ありがとうございました"),
+    { boilerplates: [] },
+  );
+
+  listener(utterance());
+  await settled();
+
+  assert.deepEqual(calls, ["transcribe", "post", "send"]);
+});
+
 test("聞き取った文が定型文なら、投稿も入力もしない", async () => {
   const { listener, calls, byLevel, settled } = setup(async () =>
     heard("ご視聴ありがとうございました。", {
@@ -183,6 +216,8 @@ test("投稿が失敗しても、入力は続ける", async () => {
     idPrefix: "discord",
     decode: () => Buffer.alloc(2),
     transcribe: async () => heard("こんにちは"),
+    segmentOverrunSec: () => 1,
+    boilerplates: () => [],
     poster: { run: async () => false },
     bridge: { send: async (message) => void sent.push(message) },
   });

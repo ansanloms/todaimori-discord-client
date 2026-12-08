@@ -395,9 +395,12 @@ async function run(config: Config) {
           decode: decodeOpus,
           transcribe: createStt({
             url: config.sttUrl,
+            language: () => settings.voice.stt.language,
             fetch: globalThis.fetch,
             logger,
           }).transcribe,
+          segmentOverrunSec: () => settings.voice.stt.segmentOverrunSec,
+          boilerplates: () => settings.voice.stt.boilerplates,
           poster,
           bridge,
         });

@@ -109,6 +109,16 @@ export function definitionSummaries(
     });
 }
 
+export type SttSettings = {
+  language: string;
+  segmentOverrunSec: number;
+  boilerplates: string[];
+};
+
+function defaultStt(): SttSettings {
+  return { language: "ja", segmentOverrunSec: 1, boilerplates: [] };
+}
+
 export type Settings = {
   conversations: {
     general: GeneralConversationSettings;
@@ -123,14 +133,15 @@ export type Settings = {
     general: TaskGeneralSettings | null;
     definitions: Map<string, TaskDefinition>; // キーは名前
   };
-  voice: { autoJoin: boolean };
+  voice: { autoJoin: boolean; stt: SttSettings };
   warnings: string[];
 };
 
 const EXTENSION = ".md";
 const THREAD_SUFFIX = ".thread";
 const GENERAL_FILE_NAME = "general.md";
-const VOICE_KEYS = ["autoJoin"] as const;
+const VOICE_KEYS = ["autoJoin", "stt"] as const;
+const STT_KEYS = ["language", "segmentOverrunSec", "boilerplates"] as const;
 
 // server の ID の上限。
 const MAX_ID_LENGTH = 128;
@@ -372,6 +383,57 @@ class Checker {
 
   autoJoin(): boolean {
     return this.boolean("autoJoin") ?? false;
+  }
+
+  // 入れ子の mapping stt を読む。省いた項目は既定にし、不正な値は報告して既定にする。
+  stt(): SttSettings {
+    const result = defaultStt();
+    const value = this.frontmatter.stt;
+    if (value === undefined) {
+      return result;
+    }
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      this.fail("stt は mapping である必要がある。");
+      return result;
+    }
+    const block = value as Record<string, unknown>;
+    for (const key of Object.keys(block)) {
+      if (!(STT_KEYS as readonly string[]).includes(key)) {
+        this.fail(`stt に未知のキー ${key} がある。`);
+      }
+    }
+    const { language, segmentOverrunSec, boilerplates } = block;
+    if (language !== undefined) {
+      if (typeof language !== "string" || language.trim() === "") {
+        this.fail("stt.language は空でない文字列である必要がある。");
+      } else {
+        result.language = language;
+      }
+    }
+    if (segmentOverrunSec !== undefined) {
+      if (
+        typeof segmentOverrunSec !== "number" ||
+        !Number.isFinite(segmentOverrunSec) ||
+        segmentOverrunSec < 0
+      ) {
+        this.fail(
+          "stt.segmentOverrunSec は 0 以上の有限の数値である必要がある。",
+        );
+      } else {
+        result.segmentOverrunSec = segmentOverrunSec;
+      }
+    }
+    if (boilerplates !== undefined) {
+      if (
+        !Array.isArray(boilerplates) ||
+        !boilerplates.every((v) => typeof v === "string" && v.trim() !== "")
+      ) {
+        this.fail("stt.boilerplates は空でない文字列の配列である必要がある。");
+      } else {
+        result.boilerplates = [...(boilerplates as string[])];
+      }
+    }
+    return result;
   }
 
   // 不正な値は報告して undefined を返す。呼び出し側は mode に依る検査を飛ばす。
@@ -830,6 +892,7 @@ export async function loadSettings(
 
   // voices/ に置けるのは general.md だけ。本文は使わない。
   let autoJoin = false;
+  let stt = defaultStt();
   for (const { fileName, filePath } of voiceEntries) {
     if (fileName !== GENERAL_FILE_NAME) {
       errors.push(
@@ -846,6 +909,7 @@ export async function loadSettings(
     }
     const checker = new Checker(filePath, parsed.frontmatter, VOICE_KEYS);
     autoJoin = checker.autoJoin();
+    stt = checker.stt();
     errors.push(...checker.problems);
   }
 
@@ -884,7 +948,7 @@ export async function loadSettings(
     },
     schedulers: { general: schedulerGeneral, definitions },
     tasks: { general: taskGeneral, definitions: taskDefinitions },
-    voice: { autoJoin },
+    voice: { autoJoin, stt },
     warnings,
   };
 }
