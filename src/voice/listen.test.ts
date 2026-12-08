@@ -29,7 +29,11 @@ const BOILERPLATES = ["ご視聴ありがとうございました"];
 
 function setup(
   transcribe: (wav: Buffer) => Promise<Transcript>,
-  options: { segmentOverrunSec?: number; boilerplates?: string[] } = {},
+  options: {
+    segmentOverrunSec?: number;
+    boilerplates?: string[];
+    postTranscript?: boolean;
+  } = {},
 ) {
   const { logger, byLevel } = collectingLogger();
   const calls: string[] = [];
@@ -48,6 +52,7 @@ function setup(
     },
     segmentOverrunSec: () => options.segmentOverrunSec ?? 1,
     boilerplates: () => options.boilerplates ?? BOILERPLATES,
+    postTranscript: () => options.postTranscript ?? true,
     poster: {
       run: async (conversationId, channelId, task) => {
         calls.push("post");
@@ -99,6 +104,20 @@ test("聞き取った文を引用で投稿してから、会話に入力する",
   );
   assert.equal(line?.attributes["todaimori.voice.text_length"], 5);
   assert.equal(JSON.stringify(line).includes("こんにちは"), false);
+});
+
+test("postTranscript が false なら、投稿せずに会話へ入力する", async () => {
+  const { listener, calls, sent, posted, settled } = setup(
+    async () => heard("こんにちは"),
+    { postTranscript: false },
+  );
+
+  listener(utterance());
+  await settled();
+
+  assert.deepEqual(calls, ["transcribe", "send"]);
+  assert.deepEqual(posted, []);
+  assert.equal(sent[0].text, "こんにちは");
 });
 
 test("聞き取った文が空なら、投稿も入力もしない", async () => {
@@ -218,6 +237,7 @@ test("投稿が失敗しても、入力は続ける", async () => {
     transcribe: async () => heard("こんにちは"),
     segmentOverrunSec: () => 1,
     boilerplates: () => [],
+    postTranscript: () => true,
     poster: { run: async () => false },
     bridge: { send: async (message) => void sent.push(message) },
   });

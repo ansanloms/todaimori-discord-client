@@ -35,6 +35,7 @@ import type { VoiceStreamLike } from "./discord/voice.ts";
 import { createListener } from "./voice/listen.ts";
 import { decodeOpus } from "./voice/opus.ts";
 import { createSpeaker } from "./voice/speak.ts";
+import { decideSpoken, type SpokenDecision } from "./voice/respond.ts";
 import { createStt } from "./voice/stt.ts";
 import { createTts } from "./voice/tts.ts";
 import { createVoiceFollow } from "./discord/voice-follow.ts";
@@ -59,7 +60,7 @@ import { createEventState } from "./server/state.ts";
 import { definitionSummaries, loadSettings } from "./settings/load.ts";
 import { watchConfig } from "./settings/watch.ts";
 import type { Settings } from "./settings/load.ts";
-import { conversationId, usesTriggerAll } from "./settings/resolve.ts";
+import { usesTriggerAll } from "./settings/resolve.ts";
 import { conversationStatus } from "./status.ts";
 
 // 設定ディレクトリの変更を読み直すまでに待つ時間。連続した書き込みを 1 回にまとめる。
@@ -452,6 +453,7 @@ async function run(config: Config) {
           }).transcribe,
           segmentOverrunSec: () => settings.voice.stt.segmentOverrunSec,
           boilerplates: () => settings.voice.stt.boilerplates,
+          postTranscript: () => settings.voice.chat.transcript,
           poster,
           bridge,
         });
@@ -587,21 +589,41 @@ async function run(config: Config) {
             // 状態に idle を当ててから bridge に渡す。
             schedulerBridge.onEvent(event);
             taskBridge.onEvent(event);
-            poster.onEvent(event);
+            // bot のいる VC の会話の応答だけを読み上げる。
+            let decision: SpokenDecision = {
+              spoken: null,
+              skipPost: false,
+              conversationId: null,
+            };
             try {
-              // bot のいる VC の会話の応答だけを読み上げる。
-              const channelId = voice.currentChannelId();
-              if (
-                speaker !== null &&
-                event.type === "message.created" &&
-                channelId !== null &&
-                event.conversation.id ===
-                  conversationId(config.idPrefix, {
-                    kind: "channel",
-                    channelId,
-                  })
-              ) {
-                speaker.speak(event.message.text);
+              decision = decideSpoken({
+                event,
+                ttsEnabled: speaker !== null,
+                channelId: voice.currentChannelId(),
+                idPrefix: config.idPrefix,
+                response: settings.voice.chat.response,
+              });
+            } catch (error) {
+              // 読み上げの判定の失敗で投稿を止めない。
+              logger.error("イベントを読み上げへ渡せなかった。", {
+                err: error,
+                "todaimori.event.type": event.type,
+              });
+            }
+            if (decision.skipPost) {
+              logger.debug(
+                "読み上げる応答なので、VC のチャットへの投稿を省いた。",
+                {
+                  "todaimori.conversation.id":
+                    decision.conversationId ?? undefined,
+                },
+              );
+            } else {
+              poster.onEvent(event);
+            }
+            try {
+              if (decision.spoken !== null) {
+                speaker?.speak(decision.spoken);
               }
             } catch (error) {
               // 読み上げの失敗で投稿を止めない。

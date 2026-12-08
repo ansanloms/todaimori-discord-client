@@ -31,4 +31,11 @@ voicevox:
   pitchScale: 0.0
   # 抑揚の強さ。省くと上書きしない。
   intonationScale: 1.0
+# VC のチャットへの投稿の設定。省くと、中の項目はすべて既定になる。
+chat:
+  # false にすると、聞き取った文を VC のチャットに投稿しない。省くと true。
+  transcript: true
+  # false にすると、読み上げた応答を VC のチャットに投稿しない。省くと true。
+  # bot が VC にいないときの応答は、この値に関係なく投稿する。
+  response: true
 ---
