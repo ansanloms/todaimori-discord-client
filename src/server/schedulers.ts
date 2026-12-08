@@ -1,6 +1,10 @@
 import type { Logger } from "../logger.ts";
 import type { Api } from "./api.ts";
-import { DEFAULT_REQUEST_TIMEOUT_MS, readDetail } from "./http.ts";
+import {
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  statusWithDetail,
+  timeoutInit,
+} from "./http.ts";
 import type { SchedulerDefinition } from "../settings/load.ts";
 import { schedulerId } from "../settings/resolve.ts";
 
@@ -36,9 +40,7 @@ export function createSchedulerApi(
 ): SchedulerApi {
   const requestTimeoutMs =
     options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
-  const init = () => ({
-    init: { signal: AbortSignal.timeout(requestTimeoutMs) },
-  });
+  const init = () => timeoutInit(requestTimeoutMs);
 
   return {
     async put(id, body) {
@@ -49,10 +51,7 @@ export function createSchedulerApi(
       if (res.status === 200 || res.status === 201) {
         return { status: res.status };
       }
-      const detail = await readDetail(res);
-      return detail === undefined
-        ? { status: res.status }
-        : { status: res.status, detail };
+      return statusWithDetail(res);
     },
     async list(page) {
       const res = await api.schedulers.$get(

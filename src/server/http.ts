@@ -20,3 +20,21 @@ export async function readDetail(response: {
   }
   return undefined;
 }
+
+// request ごとに新しい signal を作る。使い回すと 2 回目以降が即座に打ち切られる。
+export function timeoutInit(timeoutMs: number): {
+  init: { signal: AbortSignal };
+} {
+  return { init: { signal: AbortSignal.timeout(timeoutMs) } };
+}
+
+// status に、取り出せれば detail を添えた結果を作る。
+export async function statusWithDetail(response: {
+  status: number;
+  json(): Promise<unknown>;
+}): Promise<{ status: number; detail?: string }> {
+  const detail = await readDetail(response);
+  return detail === undefined
+    ? { status: response.status }
+    : { status: response.status, detail };
+}
