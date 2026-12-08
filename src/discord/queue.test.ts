@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createSerialQueue } from "./queue.ts";
+import { flushMicrotasks as flush } from "../testing/flush.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -8,12 +9,6 @@ function deferred() {
     resolve = res;
   });
   return { promise, resolve };
-}
-
-async function flush() {
-  for (let i = 0; i < 20; i++) {
-    await Promise.resolve();
-  }
 }
 
 test("createSerialQueue: 同じ key の task は push した順に 1 件ずつ走る", async () => {

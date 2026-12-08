@@ -10,12 +10,7 @@ import { createPendingTable } from "./pending.ts";
 import { createPoster } from "./post.ts";
 import type { ComponentMessage } from "./post.ts";
 import { STOPPED_NOTICE } from "./text.ts";
-
-async function flush() {
-  for (let i = 0; i < 20; i++) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
-}
+import { flush } from "../testing/flush.ts";
 
 function approval(overrides: Partial<Approval> = {}): Approval {
   return {
