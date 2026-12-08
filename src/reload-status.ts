@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Logger } from "./logger.ts";
 import type { ReloadOutcome } from "./reload.ts";
 
-export const RELOAD_STATUS_FILE = ".reload-status.json";
+const RELOAD_STATUS_FILE = ".reload-status.json";
 
 // 同時に書く呼び出し同士が一時ファイルを奪い合わないよう、書き込みごとに名前を変える。
 let counter = 0;

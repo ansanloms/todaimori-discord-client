@@ -26,8 +26,8 @@ import {
 // 複数選択の select の min_values。メッセージ上で 0 が効かなければ 1 にする。
 export const MULTI_MIN_VALUES = 0;
 
-export const TEXT_MODAL_TITLE = "自由入力";
-export const DECLINE_MODAL_TITLE = "断る";
+const TEXT_MODAL_TITLE = "自由入力";
+const DECLINE_MODAL_TITLE = "断る";
 // 断る理由を受ける text input の custom_id。
 export const COMMENT_INPUT_ID = "comment";
 // 自由入力の modal の text input の custom_id。問いの位置を付ける。
