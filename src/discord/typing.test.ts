@@ -4,18 +4,13 @@ import type { ServerEvent } from "../server/events.ts";
 import { collectingLogger } from "../testing/logs.ts";
 import type { ChannelLookup } from "./post.ts";
 import { createTyping } from "./typing.ts";
+import { flush } from "../testing/flush.ts";
 
 // ChannelLookup の ok が要る部品付きの投稿の偽物。typing は使わない。
 const componentStubs = {
   post: async () => "m",
   edit: async () => {},
 };
-
-async function flush() {
-  for (let i = 0; i < 20; i++) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
-}
 
 const config = {} as never;
 

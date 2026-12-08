@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createLifecycle } from "./lifecycle.ts";
 import { collectingLogger } from "./testing/logs.ts";
+import { flushMicrotasks as flush } from "./testing/flush.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -11,13 +12,6 @@ function deferred() {
     reject = rej;
   });
   return { promise, resolve, reject };
-}
-
-// マイクロタスクを十分に進める。実時間には頼らない。
-async function flush() {
-  for (let i = 0; i < 20; i++) {
-    await Promise.resolve();
-  }
 }
 
 function nextMacrotask() {
