@@ -4,6 +4,7 @@ import type { IncomingMessage } from "../discord/messages.ts";
 import type { Utterance } from "../discord/voice.ts";
 import { collectingLogger } from "../testing/logs.ts";
 import { createListener } from "./listen.ts";
+import type { Transcript } from "./stt.ts";
 
 function utterance(userId = "u1"): Utterance {
   return {
@@ -14,7 +15,17 @@ function utterance(userId = "u1"): Utterance {
   };
 }
 
-function setup(transcribe: (wav: Buffer) => Promise<string>) {
+function heard(text: string, overrides: Partial<Transcript> = {}): Transcript {
+  return {
+    text,
+    durationSec: 1,
+    segmentEndSec: text === "" ? 0 : 1,
+    avgLogprob: -0.3,
+    ...overrides,
+  };
+}
+
+function setup(transcribe: (wav: Buffer) => Promise<Transcript>) {
   const { logger, byLevel } = collectingLogger();
   const calls: string[] = [];
   const sent: IncomingMessage[] = [];
@@ -59,7 +70,7 @@ function setup(transcribe: (wav: Buffer) => Promise<string>) {
 
 test("聞き取った文を引用で投稿してから、会話に入力する", async () => {
   const { listener, calls, sent, posted, wavs, byLevel, settled } = setup(
-    async () => "こんにちは",
+    async () => heard("こんにちは"),
   );
 
   listener(utterance());
@@ -84,7 +95,7 @@ test("聞き取った文を引用で投稿してから、会話に入力する",
 });
 
 test("聞き取った文が空なら、投稿も入力もしない", async () => {
-  const { listener, calls, settled } = setup(async () => "");
+  const { listener, calls, settled } = setup(async () => heard(""));
 
   listener(utterance());
   await settled();
@@ -92,12 +103,33 @@ test("聞き取った文が空なら、投稿も入力もしない", async () =>
   assert.deepEqual(calls, ["transcribe"]);
 });
 
+test("segment の end が音声の長さを超えるときは、捨てて投稿も入力もしない", async () => {
+  const { listener, calls, byLevel, settled } = setup(async () =>
+    heard("ご視聴ありがとうございました", { segmentEndSec: 30 }),
+  );
+
+  listener(utterance());
+  await settled();
+
+  assert.deepEqual(calls, ["transcribe"]);
+  const infos = byLevel("INFO");
+  assert.equal(
+    infos.some((log) => log.body === "VC の発話を聞き取った。"),
+    false,
+  );
+  const line = infos.find(
+    (log) => log.body === "VC の聞き取りを幻聴と判定して捨てた。",
+  );
+  assert.equal(line?.attributes["todaimori.voice.segment_end_ms"], 30000);
+  assert.equal(JSON.stringify(line).includes("ご視聴"), false);
+});
+
 test("2 つの発話は、前の処理が終わってから次に進む", async () => {
   const release: (() => void)[] = [];
   const { listener, calls, sent, settled } = setup(
     (wav) =>
       new Promise((resolve) => {
-        release.push(() => resolve(`文 ${wav.length}`));
+        release.push(() => resolve(heard(`文 ${wav.length}`)));
       }),
   );
 
@@ -125,7 +157,7 @@ test("投稿が失敗しても、入力は続ける", async () => {
     logger,
     idPrefix: "discord",
     decode: () => Buffer.alloc(2),
-    transcribe: async () => "こんにちは",
+    transcribe: async () => heard("こんにちは"),
     poster: { run: async () => false },
     bridge: { send: async (message) => void sent.push(message) },
   });
