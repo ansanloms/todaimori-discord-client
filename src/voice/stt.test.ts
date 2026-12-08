@@ -19,12 +19,26 @@ function setup(respond: () => Response | Promise<Response>) {
 
 test("path と field を送り、text を trim して返す", async () => {
   const { stt, calls } = setup(() =>
-    Response.json({ text: "  こんにちは \n" }),
+    Response.json({
+      text: "  こんにちは \n",
+      duration: 1.5,
+      segments: [
+        { end: 0.8, avg_logprob: -0.2 },
+        { end: 1.2, avg_logprob: -0.5 },
+        "x",
+        { end: "a", avg_logprob: null },
+      ],
+    }),
   );
 
-  const text = await stt.transcribe(Buffer.from([1, 2, 3]));
+  const result = await stt.transcribe(Buffer.from([1, 2, 3]));
 
-  assert.equal(text, "こんにちは");
+  assert.deepEqual(result, {
+    text: "こんにちは",
+    durationSec: 1.5,
+    segmentEndSec: 1.2,
+    avgLogprob: -0.5,
+  });
   assert.equal(calls.length, 1);
   assert.equal(
     calls[0].url,
@@ -56,18 +70,31 @@ test("url が / で終わっていても path が重ならない", async () => {
   );
 });
 
-test("HTTP の失敗は warn を出して空文字を返す", async () => {
+const FAILED = {
+  text: "",
+  durationSec: 0,
+  segmentEndSec: 0,
+  avgLogprob: null,
+};
+
+test("HTTP の失敗は warn を出して空の結果を返す", async () => {
   const { stt, byLevel } = setup(() => new Response("x", { status: 500 }));
 
-  assert.equal(await stt.transcribe(Buffer.alloc(1)), "");
+  assert.deepEqual(await stt.transcribe(Buffer.alloc(1)), FAILED);
   assert.equal(byLevel("WARN").length, 1);
 });
 
-test("fetch が投げても warn を出して空文字を返す", async () => {
+test("fetch が投げても warn を出して空の結果を返す", async () => {
   const { stt, byLevel } = setup(() => {
     throw new Error("接続できない。");
   });
 
-  assert.equal(await stt.transcribe(Buffer.alloc(1)), "");
+  assert.deepEqual(await stt.transcribe(Buffer.alloc(1)), FAILED);
   assert.equal(byLevel("WARN").length, 1);
+});
+
+test("無音は text が空で segment が無い", async () => {
+  const { stt } = setup(() => Response.json({ text: "", segments: [] }));
+
+  assert.deepEqual(await stt.transcribe(Buffer.alloc(1)), FAILED);
 });
