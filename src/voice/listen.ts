@@ -3,6 +3,7 @@ import type { Poster } from "../discord/post.ts";
 import { createSerialQueue } from "../discord/queue.ts";
 import type { Utterance } from "../discord/voice.ts";
 import type { Logger } from "../logger.ts";
+import { isBoilerplate } from "./boilerplate.ts";
 import { PCM_CHANNELS, PCM_SAMPLE_RATE } from "./opus.ts";
 import { encodeWav } from "./wav.ts";
 
@@ -35,6 +36,15 @@ export function createListener(
       const text = await deps.transcribe(wav);
       const sttMs = Temporal.Now.instant().epochMilliseconds - startedAt;
       if (text === "") {
+        return;
+      }
+      if (isBoilerplate(text)) {
+        logger.info("VC の聞き取りが定型文だったので捨てた。", {
+          "todaimori.discord.user.id": userId,
+          "todaimori.discord.channel.id": channelId,
+          "todaimori.voice.stt_ms": sttMs,
+          "todaimori.voice.text_length": text.length,
+        });
         return;
       }
       logger.info("VC の発話を聞き取った。", {

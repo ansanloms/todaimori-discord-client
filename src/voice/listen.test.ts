@@ -92,6 +92,21 @@ test("聞き取った文が空なら、投稿も入力もしない", async () =>
   assert.deepEqual(calls, ["transcribe"]);
 });
 
+test("聞き取った文が定型文なら、投稿も入力もしない", async () => {
+  const { listener, calls, byLevel, settled } = setup(
+    async () => "ご視聴ありがとうございました。",
+  );
+
+  listener(utterance());
+  await settled();
+
+  assert.deepEqual(calls, ["transcribe"]);
+  assert.equal(
+    byLevel("INFO").some((log) => log.body === "VC の発話を聞き取った。"),
+    false,
+  );
+});
+
 test("2 つの発話は、前の処理が終わってから次に進む", async () => {
   const release: (() => void)[] = [];
   const { listener, calls, sent, settled } = setup(
