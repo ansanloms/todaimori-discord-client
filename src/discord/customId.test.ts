@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  CUSTOM_ID_ACTIONS,
+  APPROVAL_ACTIONS,
   QUESTION_ACTIONS,
   buildCustomId,
   parseCustomId,
 } from "./customId.ts";
 
 test("組み立てと解釈が往復する", () => {
-  for (const action of CUSTOM_ID_ACTIONS) {
+  for (const action of APPROVAL_ACTIONS) {
     const parts = { kind: "ap", key: "k7f3a9x2", action } as const;
     const id = buildCustomId(parts);
     assert.equal(id, `ap:k7f3a9x2:${action}`);
