@@ -38,12 +38,15 @@ export function placeOf(
   };
 }
 
+// 会話の送り先の ID。thread なら threadId、そうでなければ channelId。
+export function placeTargetId(place: Place): string {
+  return place.kind === "thread" ? place.threadId : place.channelId;
+}
+
 // thread の中で打った場合、channelId は thread の ID になる。
 // thread は親 channel とは別の会話として扱うので、threadId を会話 ID に使う。
 export function conversationId(idPrefix: string, place: Place): string {
-  return `${idPrefix}:${
-    place.kind === "thread" ? place.threadId : place.channelId
-  }`;
+  return `${idPrefix}:${placeTargetId(place)}`;
 }
 
 // server の scheduler の ID。会話の ID (<prefix>:<channelId>) と同じ接頭辞の形に揃える。

@@ -1,5 +1,6 @@
 import type { Client } from "discord.js";
 import type { Logger } from "../logger.ts";
+import { placeTargetId } from "../settings/resolve.ts";
 import type { Place } from "../settings/resolve.ts";
 
 export type TemplateVars = {
@@ -54,7 +55,7 @@ export function discordTemplateVars(
     },
     async forPlace(place) {
       const isThread = place.kind === "thread";
-      const channelId = isThread ? place.threadId : place.channelId;
+      const channelId = placeTargetId(place);
       const vars: Record<string, string> = {
         ...guildVars(),
         "discord.channel.id": channelId,

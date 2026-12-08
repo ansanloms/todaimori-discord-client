@@ -2,7 +2,7 @@ import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import type { SlashCommandSubcommandBuilder } from "discord.js";
 import type { Client, Interaction } from "discord.js";
 import { interactionTypeName } from "./interactions.ts";
-import { truncate } from "./text.ts";
+import { CONTENT_LIMIT, truncate } from "./text.ts";
 import type { Logger } from "../logger.ts";
 import { placeOf } from "../settings/resolve.ts";
 import type { Place } from "../settings/resolve.ts";
@@ -10,18 +10,16 @@ import type { Place } from "../settings/resolve.ts";
 // after は、応答を送る試行の後に走る。応答の送信に失敗しても走る。
 export type Reply = { content: string; after?: () => void };
 
-// Discord の応答 (content) の上限。
-const MAX_CONTENT_LENGTH = 2000;
 const TRUNCATED_NOTICE = "\n(長いので以降を省いた。)";
 
 // 上限を超える応答は、editReply が拒まれないよう末尾を切り、省いた旨を付ける。
 function fitContent(content: string): string {
-  if (content.length <= MAX_CONTENT_LENGTH) {
+  if (content.length <= CONTENT_LIMIT) {
     return content;
   }
   // 切れ目がサロゲートペアの途中なら、truncate が 1 つ手前で切る。
   return (
-    truncate(content, MAX_CONTENT_LENGTH - TRUNCATED_NOTICE.length) +
+    truncate(content, CONTENT_LIMIT - TRUNCATED_NOTICE.length) +
     TRUNCATED_NOTICE
   );
 }
