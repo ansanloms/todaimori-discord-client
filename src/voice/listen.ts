@@ -8,16 +8,15 @@ import { PCM_CHANNELS, PCM_SAMPLE_RATE } from "./opus.ts";
 import type { Transcript } from "./stt.ts";
 import { encodeWav } from "./wav.ts";
 
-// 2026-12-08 の実測では、幻聴の segment は 1 秒の音声に対して end が 30 秒だった。
-// 本物の発話は end が音声の長さに収まっていたので、超えた分は幻聴として捨てる。
-const SEGMENT_OVERRUN_SEC = 1;
-
 export type ListenerDeps = {
   logger: Logger;
   idPrefix: string;
   // Opus パケットを PCM (48 kHz・mono・s16le) に復号する。
   decode: (packets: Buffer[]) => Buffer;
   transcribe: (wav: Buffer) => Promise<Transcript>;
+  // 設定の再読込を次の発話から効かせるため、発話のたびに引く。
+  segmentOverrunSec: () => number;
+  boilerplates: () => readonly string[];
   poster: Pick<Poster, "run">;
   bridge: Pick<InputBridge, "send">;
 };
@@ -55,11 +54,13 @@ export function createListener(
           ? {}
           : { "todaimori.voice.avg_logprob": avgLogprob }),
       };
-      if (segmentEndSec > durationSec + SEGMENT_OVERRUN_SEC) {
+      // 2026-12-08 の実測では、幻聴の segment は 1 秒の音声に対して end が 30 秒だった。
+      // 本物の発話は end が音声の長さに収まっていたので、超えた分は幻聴として捨てる。
+      if (segmentEndSec > durationSec + deps.segmentOverrunSec()) {
         logger.info("VC の聞き取りを幻聴と判定して捨てた。", attributes);
         return;
       }
-      if (isBoilerplate(text)) {
+      if (isBoilerplate(text, deps.boilerplates())) {
         logger.info("VC の聞き取りが定型文だったので捨てた。", attributes);
         return;
       }

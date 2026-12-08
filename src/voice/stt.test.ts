@@ -3,11 +3,15 @@ import { test } from "node:test";
 import { collectingLogger } from "../testing/logs.ts";
 import { createStt } from "./stt.ts";
 
-function setup(respond: () => Response | Promise<Response>) {
+function setup(
+  respond: () => Response | Promise<Response>,
+  language: () => string = () => "ja",
+) {
   const { logger, byLevel } = collectingLogger();
   const calls: { url: string; init: RequestInit }[] = [];
   const stt = createStt({
     url: "http://stt.example.com",
+    language,
     logger,
     fetch: async (input, init) => {
       calls.push({ url: String(input), init: init ?? {} });
@@ -55,6 +59,7 @@ test("url が / で終わっていても path が重ならない", async () => {
   let requested = "";
   const stt = createStt({
     url: "http://stt.example.com/base/",
+    language: () => "ja",
     logger,
     fetch: async (input) => {
       requested = String(input);
@@ -68,6 +73,21 @@ test("url が / で終わっていても path が重ならない", async () => {
     requested,
     "http://stt.example.com/base/asr?language=ja&output=json&vad_filter=true&encode=true",
   );
+});
+
+test("language は要求のたびに query へ入れる", async () => {
+  let language = "en";
+  const { stt, calls } = setup(
+    () => Response.json({ text: "a" }),
+    () => language,
+  );
+
+  await stt.transcribe(Buffer.alloc(1));
+  language = "ko";
+  await stt.transcribe(Buffer.alloc(1));
+
+  assert.match(calls[0].url, /[?&]language=en&/);
+  assert.match(calls[1].url, /[?&]language=ko&/);
 });
 
 const FAILED = {

@@ -16,11 +16,15 @@ workspace からの相対パスで `config/voices/general.md` である。`voice
 
 ## frontmatter
 
-| キー       | 内容                                                        |
-| ---------- | ----------------------------------------------------------- |
-| `autoJoin` | 真偽値 (`true` か `false`)。任意で、省くと `false` になる。 |
+| キー                    | 内容                                                                          |
+| ----------------------- | ----------------------------------------------------------------------------- |
+| `autoJoin`              | 真偽値 (`true` か `false`)。任意で、省くと `false` になる。                   |
+| `stt`                   | mapping。任意で、省くと中の項目はすべて既定になる。知らないキーは誤りになる。 |
+| `stt.language`          | 空でない文字列。任意で、省くと `ja` になる。                                  |
+| `stt.segmentOverrunSec` | 0 以上の有限の数値。任意で、省くと `1` になる。                               |
+| `stt.boilerplates`      | 空でない文字列の配列。任意で、省くと空になる。                                |
 
-真偽値でない値や未知のキーは誤りになる。本文は使われない。
+型が違う値や未知のキーは誤りになる。本文は使われない。
 
 ## 挙動
 
@@ -29,6 +33,10 @@ workspace からの相対パスで `config/voices/general.md` である。`voice
 - `autoJoin` が false のとき、bot は自分からは入らない。`/todaimori voice join` を打つと、打ったユーザのいる VC に入る。
 - どちらの値でも、bot のいる VC に許可ユーザがいなくなれば bot は出る。
 - false に変えても、許可ユーザと同じ VC にいる bot は出ない。その場で出すには `/todaimori voice leave` を打つ。
+- `stt.language` は、音声認識に渡す言語である。
+- `stt.segmentOverrunSec`: 聞き取りの結果の区間の終わりが、音声の長さをこの秒数より多く超えたら、雑音の誤認識として捨てる。小さくすると捨てやすくなり、本物の発話を捨てる恐れが増える。
+- `stt.boilerplates`: 聞き取った文が、この一覧のどれかと完全に一致したら捨てる (末尾の句読点と空白は無視)。普通の会話で言う文 (「ありがとうございました」等) を入れると、本当にそう言ったときも捨てる。
+- `stt` の変更は再起動なしで、次の発話から効く。
 
 `/todaimori voice join`・`/todaimori voice leave` は Discord の slash command で、ユーザが打つ。agent は打てない。
 
@@ -68,4 +76,5 @@ workspace からの相対パスで `config/voices/general.md` である。`voice
 
 - `voices/` に `general.md` 以外の md を置く: 読み込みが誤りになる。その md を消す。
 - 値を文字列で書く (`autoJoin: "true"`): 真偽値でないので誤りになる。引用符を外して `true` か `false` と書く。
+- `stt` の下のキーを最上位に書く (`language: ja`): 未知のキーなので誤りになる。`stt:` の下にインデントして書く。
 - false にすれば bot がその場で出ると思い込む: 出ない。出すには、ユーザに `/todaimori voice leave` を打ってもらう。

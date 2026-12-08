@@ -758,6 +758,8 @@ test("voices の skill の例をそのまま読み込める", async () => {
 
     assert.equal(settings.warnings.length, 0);
     assert.equal(settings.voice.autoJoin, true);
+    assert.equal(settings.voice.stt.language, "ja");
+    assert.equal(settings.voice.stt.boilerplates.length, 9);
   });
 
   assert.deepEqual(names, ["general.md"]);
@@ -1513,6 +1515,98 @@ test("loadSettings は autoJoin が真偽値でなければエラーを投げる
     },
   );
 });
+
+test("loadSettings は stt を省けば既定にする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "voices/general.md": "---\nautoJoin: true\n---\n",
+    },
+    async (dir) => {
+      const { voice } = await loadSettings(dir, "discord");
+      assert.deepEqual(voice.stt, {
+        language: "ja",
+        segmentOverrunSec: 1,
+        boilerplates: [],
+      });
+    },
+  );
+});
+
+test("loadSettings は voices/general.md の stt を読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "voices/general.md":
+        "---\nstt:\n  language: en\n  segmentOverrunSec: 0.5\n  boilerplates:\n    - 次回もお楽しみに\n    - ご視聴ありがとうございました。\n---\n",
+    },
+    async (dir) => {
+      const { voice } = await loadSettings(dir, "discord");
+      assert.deepEqual(voice.stt, {
+        language: "en",
+        segmentOverrunSec: 0.5,
+        boilerplates: ["次回もお楽しみに", "ご視聴ありがとうございました。"],
+      });
+    },
+  );
+});
+
+test("loadSettings は stt の項目を省けば、その項目だけ既定にする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "voices/general.md": "---\nstt:\n  language: en\n---\n",
+    },
+    async (dir) => {
+      const { voice } = await loadSettings(dir, "discord");
+      assert.deepEqual(voice.stt, {
+        language: "en",
+        segmentOverrunSec: 1,
+        boilerplates: [],
+      });
+    },
+  );
+});
+
+for (const [name, frontmatter, pattern] of [
+  ["stt が mapping でない", "stt: ja", /stt は mapping/],
+  ["stt に未知のキーがある", "stt:\n  foo: 1", /stt に未知のキー foo/],
+  [
+    "stt.language が文字列でない",
+    "stt:\n  language: 1",
+    /stt\.language は空でない文字列/,
+  ],
+  [
+    "stt.segmentOverrunSec が負の数",
+    "stt:\n  segmentOverrunSec: -1",
+    /stt\.segmentOverrunSec は 0 以上の有限の数値/,
+  ],
+  [
+    "stt.boilerplates が配列でない",
+    "stt:\n  boilerplates: abc",
+    /stt\.boilerplates は空でない文字列の配列/,
+  ],
+  [
+    "stt.boilerplates に空の文字列がある",
+    'stt:\n  boilerplates:\n    - ""',
+    /stt\.boilerplates は空でない文字列の配列/,
+  ],
+] as const) {
+  test(`loadSettings は ${name}とエラーを投げる`, async () => {
+    await withConfigDir(
+      {
+        "conversations/general.md": GENERAL,
+        "voices/general.md": `---\n${frontmatter}\n---\n`,
+      },
+      async (dir) => {
+        await assert.rejects(
+          () => loadSettings(dir, "discord"),
+          new RegExp(`voices/general\\.md.*${pattern.source}`),
+        );
+      },
+    );
+  });
+}
 
 test("loadSettings は voices/general.md の未知のキーをエラーにする", async () => {
   await withConfigDir(
