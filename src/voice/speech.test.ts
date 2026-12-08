@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { splitForSpeech } from "./speech.ts";
+import { createSentenceBuffer, splitForSpeech } from "./speech.ts";
 
 test("文末の記号と改行で区切り、記号は文に残す", () => {
   assert.deepEqual(
@@ -40,4 +40,43 @@ test("markdown の記号を落とし、リンクは文だけ残す", () => {
 
 test("番号付きリストの番号は残す", () => {
   assert.deepEqual(splitForSpeech("1. 最初\n2. 次"), ["1. 最初", "2. 次"]);
+});
+
+test("sentence buffer: 1 回の push で文が完成すれば返す", () => {
+  const buffer = createSentenceBuffer();
+  assert.deepEqual(buffer.push("一です。二です。"), ["一です。", "二です。"]);
+  assert.deepEqual(buffer.flush(), []);
+});
+
+test("sentence buffer: 複数の断片にまたがって文が完成する", () => {
+  const buffer = createSentenceBuffer();
+  assert.deepEqual(buffer.push("こん"), []);
+  assert.deepEqual(buffer.push("にちは。また"), ["こんにちは。"]);
+  assert.deepEqual(buffer.push("明日"), []);
+  assert.deepEqual(buffer.push("ね！"), ["また明日ね！"]);
+});
+
+test("sentence buffer: 文末の無い断片は返さず flush で返す", () => {
+  const buffer = createSentenceBuffer();
+  assert.deepEqual(buffer.push("途中まで"), []);
+  assert.deepEqual(buffer.flush(), ["途中まで"]);
+  assert.deepEqual(buffer.flush(), []);
+});
+
+test("sentence buffer: コードブロックの途中では返さず、閉じたら続きを返す", () => {
+  const buffer = createSentenceBuffer();
+  assert.deepEqual(buffer.push("前。\n```\nコード。\n"), []);
+  assert.deepEqual(buffer.push("```\n続き。"), ["前。", "続き。"]);
+});
+
+test("sentence buffer: URL の中の ? では切らない", () => {
+  const buffer = createSentenceBuffer();
+  assert.deepEqual(buffer.push("見て https://example.com/?a=1"), []);
+  assert.deepEqual(buffer.push("&b=2 ね。"), ["見て  ね。"]);
+});
+
+test("sentence buffer: 改行で切る", () => {
+  const buffer = createSentenceBuffer();
+  assert.deepEqual(buffer.push("一行目\n二行"), ["一行目"]);
+  assert.deepEqual(buffer.flush(), ["二行"]);
 });
