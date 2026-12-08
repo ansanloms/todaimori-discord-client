@@ -5,6 +5,7 @@ import type {
 } from "discord.js";
 import type { ServerEvent } from "../server/events.ts";
 import type { Logger } from "../logger.ts";
+import type { Approval } from "../server/state.ts";
 import type { AnswerApi, ApprovalAnswer } from "../server/answers.ts";
 import {
   REASON_INPUT_ID,
@@ -19,11 +20,14 @@ import { interactionTypeName } from "./interactions.ts";
 import type { PendingEntry, PendingTable } from "./pending.ts";
 import {
   NO_CHANNEL_APPROVAL_COMMENT,
+  autoRefuse,
   createOrphanSettlers,
   createRewriter,
   RETRY_NOTICE,
   ephemeral,
+  postTracked,
   reportAnswer,
+  settleEvent,
   usableEntry,
 } from "./pendingPost.ts";
 import type { InvalidOutcome } from "./pendingPost.ts";
@@ -66,39 +70,23 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
 
   // 投稿先の無い会話の承認を拒否する。失敗してもログに残すだけで、投げない。
   const autoDeny = (approvalId: string, conversationId: string): void => {
-    const fields = {
-      "todaimori.conversation.id": conversationId,
-      "todaimori.approval.id": approvalId,
-    };
-    answers
-      .answerApproval(approvalId, {
-        answer: "deny",
-        comment: NO_CHANNEL_APPROVAL_COMMENT,
-      })
-      .then(
-        (result) => {
-          if (result.status === 204) {
-            logger.info("投稿先の無い定期実行の承認を拒否した。", fields);
-          } else {
-            logger.warn("投稿先の無い定期実行の承認を拒否できなかった。", {
-              ...fields,
-              "http.response.status_code": result.status,
-            });
-          }
-        },
-        (error: unknown) => {
-          logger.error("投稿先の無い定期実行の承認を拒否できなかった。", {
-            ...fields,
-            err: error,
-          });
-        },
-      );
+    autoRefuse({
+      logger,
+      send: () =>
+        answers.answerApproval(approvalId, {
+          answer: "deny",
+          comment: NO_CHANNEL_APPROVAL_COMMENT,
+        }),
+      fields: {
+        "todaimori.conversation.id": conversationId,
+        "todaimori.approval.id": approvalId,
+      },
+      done: "投稿先の無い定期実行の承認を拒否した。",
+      failed: "投稿先の無い定期実行の承認を拒否できなかった。",
+    });
   };
 
-  const onRequested = (
-    approval: Extract<ServerEvent, { type: "approval.requested" }>["approval"],
-    duplicate: boolean,
-  ) => {
+  const onRequested = (approval: Approval, duplicate: boolean) => {
     const conversationId = approval.conversation.id;
     // 再現の承認も server では待ちのままなので、投稿先が無ければ同じく拒否する。
     if (routeConversation(idPrefix, conversationId).kind === "scheduler") {
@@ -132,29 +120,24 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
       conversationId,
       channelId,
     });
-    poster
-      .run(conversationId, channelId, async (channel) => {
-        const messageId = await channel.post({
-          content: approvalContent(approval),
-          components: approvalComponents(key, approval),
-        });
-        table.setMessageId(key, messageId);
-        logger.debug("承認を投稿した。", {
-          "todaimori.conversation.id": conversationId,
-          "todaimori.approval.id": approval.id,
-        });
-      })
-      .then(
-        (posted) => {
-          if (!posted) {
-            // 答えは期限切れに任せる。
-            table.delete(key);
-          }
-        },
-        (error: unknown) => {
-          logger.error("承認の投稿の後始末に失敗した。", { err: error });
-        },
-      );
+    postTracked({
+      poster,
+      table,
+      logger,
+      key,
+      conversationId,
+      channelId,
+      message: () => ({
+        content: approvalContent(approval),
+        components: approvalComponents(key, approval),
+      }),
+      postedMessage: "承認を投稿した。",
+      postedFields: {
+        "todaimori.conversation.id": conversationId,
+        "todaimori.approval.id": approval.id,
+      },
+      cleanupFailedMessage: "承認の投稿の後始末に失敗した。",
+    });
   };
 
   const onEvent: Approvals["onEvent"] = (event, state) => {
@@ -167,22 +150,23 @@ export function createApprovals(options: ApprovalsOptions): Approvals {
         event.type === "approval.resolved" ||
         event.type === "approval.rejected"
       ) {
-        const entry = table.findByServerId("approval", event.approval.id);
-        if (entry === undefined) {
-          logger.debug("投稿していない承認の解決を無視した。", {
-            "todaimori.approval.id": event.approval.id,
-          });
-          return;
-        }
-        if (event.type === "approval.resolved") {
-          rewriter.settle(entry.key, { kind: "resolved" });
-        } else {
-          rewriter.settle(entry.key, {
-            kind: "rejected",
-            reason: event.reason,
-            comment: event.comment,
-          });
-        }
+        settleEvent({
+          table,
+          rewriter,
+          logger,
+          kind: "approval",
+          id: event.approval.id,
+          outcome:
+            event.type === "approval.resolved"
+              ? { kind: "resolved" }
+              : {
+                  kind: "rejected",
+                  reason: event.reason,
+                  comment: event.comment,
+                },
+          ignoredMessage: "投稿していない承認の解決を無視した。",
+          ignoredFields: { "todaimori.approval.id": event.approval.id },
+        });
       }
     } catch (error) {
       logger.error("承認のイベントの処理に失敗した。", {
