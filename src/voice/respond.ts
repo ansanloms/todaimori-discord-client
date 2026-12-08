@@ -27,7 +27,7 @@ export function decideSpoken(options: {
     event.type !== "message.created" ||
     channelId === null ||
     event.conversation.id !==
-      conversationId(idPrefix, { kind: "channel", channelId })
+      conversationId(idPrefix, { kind: "channel", channelId, voice: true })
   ) {
     return none;
   }

@@ -442,21 +442,21 @@ test("c.place: channel なら channel、thread なら親付きの thread、chann
   await handle(
     fakeInteraction({
       channelId: "c1",
-      channel: { isThread: () => false },
+      channel: { isThread: () => false, type: 0 },
     }).interaction,
   );
   await handle(
     fakeInteraction({
       channelId: "t1",
-      channel: { isThread: () => true, parentId: "p1" },
+      channel: { isThread: () => true, parentId: "p1", type: 0 },
     }).interaction,
   );
   await handle(fakeInteraction({ channelId: "t2", channel: null }).interaction);
 
   assert.deepEqual(seen, [
-    { kind: "channel", channelId: "c1" },
+    { kind: "channel", channelId: "c1", voice: false },
     { kind: "thread", threadId: "t1", parentId: "p1" },
-    { kind: "channel", channelId: "t2" },
+    { kind: "channel", channelId: "t2", voice: false },
   ]);
 });
 

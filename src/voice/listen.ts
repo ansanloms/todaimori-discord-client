@@ -77,7 +77,7 @@ export function createListener(
         );
       }
       await deps.bridge.send({
-        place: { kind: "channel", channelId },
+        place: { kind: "channel", channelId, voice: true },
         messageId: `voice-${userId}-${Temporal.Now.instant().epochMilliseconds}`,
         authorId: userId,
         text,

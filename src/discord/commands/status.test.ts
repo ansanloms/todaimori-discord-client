@@ -73,6 +73,7 @@ test("conversationStatus に c.place が渡る", async () => {
   const { interaction } = fakeInteraction("thread-1", {
     isThread: () => true,
     parentId: "parent-1",
+    type: 11,
   });
 
   await handle(interaction);

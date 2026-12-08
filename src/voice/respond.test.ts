@@ -6,7 +6,11 @@ import { decideSpoken } from "./respond.ts";
 
 const idPrefix = "p";
 const channelId = "123";
-const vcId = conversationId(idPrefix, { kind: "channel", channelId });
+const vcId = conversationId(idPrefix, {
+  kind: "channel",
+  channelId,
+  voice: true,
+});
 
 function created(id: string, text: string): ServerEvent {
   return {

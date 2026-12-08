@@ -1,4 +1,4 @@
-import type { Client, SendableChannels } from "discord.js";
+import { ChannelType, type Client, type SendableChannels } from "discord.js";
 import type { Place } from "../settings/resolve.ts";
 
 export type PlaceLookup =
@@ -37,7 +37,11 @@ export function discordPlaces(
     const { channel } = fetched;
     const place: Place = channel.isThread()
       ? { kind: "thread", threadId: channel.id, parentId: channel.parentId }
-      : { kind: "channel", channelId: channel.id };
+      : {
+          kind: "channel",
+          channelId: channel.id,
+          voice: channel.type === ChannelType.GuildVoice,
+        };
     return {
       kind: "ok",
       guildId: channel.isDMBased() ? null : channel.guildId,

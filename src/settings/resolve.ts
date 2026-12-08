@@ -1,14 +1,20 @@
 import type { ConversationSettings, PermissionMode, Settings } from "./load.ts";
 
+// discord.js の ChannelType.GuildVoice の値。settings/ は discord.js を import できないので数値で持ち、src/discord/place.test.ts が一致を確かめる。
+export const GUILD_VOICE = 2;
+
 export type Place =
-  | { kind: "channel"; channelId: string }
+  | { kind: "channel"; channelId: string; voice: boolean }
   | { kind: "thread"; threadId: string; parentId: string | null };
 
-// thread かどうかと、thread の親を channel から決める。発言と slash command で共有する規則である。
-// channel が null・undefined (cache に無い) なら channel として扱う。
+// thread かどうかと、thread の親、VC かどうかを channel から決める。発言と slash command で共有する規則である。
+// channel が null・undefined (cache に無い) なら VC でない channel として扱う。
 export function placeOf(
   channelId: string,
-  channel: { isThread(): boolean; parentId?: string | null } | null | undefined,
+  channel:
+    | { isThread(): boolean; parentId?: string | null; type: number }
+    | null
+    | undefined,
 ): Place {
   if (channel?.isThread()) {
     return {
@@ -17,7 +23,11 @@ export function placeOf(
       parentId: channel.parentId ?? null,
     };
   }
-  return { kind: "channel", channelId };
+  return {
+    kind: "channel",
+    channelId,
+    voice: channel?.type === GUILD_VOICE,
+  };
 }
 
 // thread の中で打った場合、channelId は thread の ID になる。
@@ -58,41 +68,44 @@ export function findOwn(
     : conversations.threads.get(place.parentId);
 }
 
-// general と個別ファイルを合わせた設定を返す。値は個別ファイルを優先する。
+// general・vc (VC の会話だけ)・個別ファイルを合わせた設定を返す。値は後ろの層を優先する。
 export function resolveConversation(
   conversations: Settings["conversations"],
   place: Place,
 ): ResolvedConversation {
   const { general } = conversations;
+  const vc = place.kind === "channel" && place.voice ? conversations.vc : null;
   const own = findOwn(conversations, place);
 
   const resolved: ResolvedConversation = {
-    model: own?.model ?? general.model,
-    effort: own?.effort ?? general.effort,
-    trigger: own?.trigger ?? general.trigger ?? "mention",
-    mention: own?.mention ?? general.mention ?? true,
+    model: own?.model ?? vc?.model ?? general.model,
+    effort: own?.effort ?? vc?.effort ?? general.effort,
+    trigger: own?.trigger ?? vc?.trigger ?? general.trigger ?? "mention",
+    mention: own?.mention ?? vc?.mention ?? general.mention ?? true,
     source: own === undefined ? "general" : "individual",
   };
   // body は読み込み時に trim 済みである。空でないものだけを空行でつなぐ。
-  const systemPrompt = [general.body, own?.body ?? ""]
+  const systemPrompt = [general.body, vc?.body ?? "", own?.body ?? ""]
     .filter((body) => body !== "")
     .join("\n\n");
   if (systemPrompt !== "") {
     resolved.systemPrompt = systemPrompt;
   }
-  const permissionMode = own?.permissionMode ?? general.permissionMode;
+  const permissionMode =
+    own?.permissionMode ?? vc?.permissionMode ?? general.permissionMode;
   if (permissionMode !== undefined) {
     resolved.permissionMode = permissionMode;
   }
   return resolved;
 }
 
-// general・channels・threads のどれかが trigger: "all" を持つか。
+// general・vc・channels・threads のどれかが trigger: "all" を持つか。
 export function usesTriggerAll(
   conversations: Settings["conversations"],
 ): boolean {
   return [
     conversations.general,
+    ...(conversations.vc === null ? [] : [conversations.vc]),
     ...conversations.channels.values(),
     ...conversations.threads.values(),
   ].some((settings) => settings.trigger === "all");

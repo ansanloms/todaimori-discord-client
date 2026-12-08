@@ -17,6 +17,7 @@ workspace からの相対パスで `config/conversations/` である。
 | ファイル名                            | 対象                                                                   |
 | ------------------------------------- | ---------------------------------------------------------------------- |
 | `general.md`                          | 全会話の既定。必須。frontmatter に `model` と `effort` が要る          |
+| `vc.md`                               | VC (voice channel) の会話だけに重ねる既定。省ける                      |
 | `<label>.<チャンネル ID>.md`          | そのチャンネルの会話。label は読み捨てる                               |
 | `<label>.<親チャンネル ID>.thread.md` | 親がそのチャンネルである全スレッドの会話。スレッドごとの個別設定は無い |
 
@@ -24,6 +25,7 @@ workspace からの相対パスで `config/conversations/` である。
 - ID は最後の `.` より後ろ (`.thread` を除く) で、数字だけでなければならない。数字でなければ警告を出して読み飛ばす。
 - 同じチャンネルを指すファイルが 2 つあると誤りになる。label が違っても同じである。
 - チャンネル用とスレッド用は別に扱うので、`<ID>.md` と `<ID>.thread.md` は同じ ID で共存できる。
+- `vc.md` は固有の名前で、label と ID を持たない。効くのは Discord の channel の種別が voice channel の会話だけで、テキストの channel とスレッドには効かない。
 - `.` で始まるファイルと、`.md` で終わらないファイルは無視される。
 
 ## frontmatter
@@ -38,7 +40,9 @@ workspace からの相対パスで `config/conversations/` である。
 | `trigger`        | 任意             | `all` か `mention`。`mention` は bot への mention (ユーザかロール) を含む発言だけに反応する。`all` は許可された人の全発言に反応する。省くと general の値、general も省けば `mention`。 |
 | `mention`        | 任意             | `true` か `false`。`true` は応答の先頭で、応答を起こした発言者に mention を付ける。`false` は付けない。省くと general の値、general も省けば `true`。                                  |
 
-個別ファイルは書いたキーだけ general を上書きする。
+個別ファイルは書いたキーだけ general を上書きする。`vc.md` に書けるキーは上の 5 つで、すべて省ける。必須の `model` と `effort` も省ける。
+
+VC の会話は general、`vc.md`、個別ファイルの順に重ね、値は後ろに書いたものが勝つ。`vc.md` が無い VC は、今までどおり general と個別ファイルだけで決まる。
 
 `model`・`effort` の値は client が検査せず、そのまま server へ渡す。server が受け付けない値だと、その会話の入力が送れず、Discord に送信の失敗が通知される。書く値が分からなければ、`general.md` の値を参考にするか、ユーザに確かめる。`permissionMode` の値は client が検査し、次の 6 つ以外は読み込みの誤りになる。
 
@@ -46,7 +50,7 @@ workspace からの相対パスで `config/conversations/` である。
 
 ## 本文
 
-frontmatter より後ろの本文が system prompt になる。general の本文の後ろに、空行を挟んで個別ファイルの本文が足される。置き換えではない。本文が空ならその分は足されない。
+frontmatter より後ろの本文が system prompt になる。general の本文の後ろに、空行を挟んで個別ファイルの本文が足される。VC の会話では、general、`vc.md`、個別ファイルの順に足される。置き換えではない。本文が空ならその分は足されない。
 
 本文には次の変数を書ける。会話ごとに置き換えて server へ送る。
 
@@ -99,6 +103,7 @@ frontmatter より後ろの本文が system prompt になる。general の本文
 どの例もそのまま `config/conversations/` に置ける。ID は架空の値なので、実際の ID に書き換えて使う。
 
 - [examples/general.md](examples/general.md): 全会話の既定。model・effort と、変数を使った本文。
+- [examples/vc.md](examples/vc.md): VC の会話だけに重ねる既定。`effort` の上書きと `mention: false`。
 - [examples/chat.123456789012345678.md](examples/chat.123456789012345678.md): チャンネルの設定。`trigger: all` と `mention: false`。
 - [examples/dev.123456789012345679.thread.md](examples/dev.123456789012345679.thread.md): スレッドの設定。親チャンネルの名前の変数と、model・effort の上書き。
 

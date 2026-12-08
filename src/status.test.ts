@@ -10,6 +10,7 @@ function conversations(
   channels: Record<string, Own> = {},
   threads: Record<string, Own> = {},
   general: Own = {},
+  vc: Own | null = null,
 ): Settings["conversations"] {
   const own = (values: Own): ConversationSettings => ({
     path: "/config/x.md",
@@ -25,6 +26,7 @@ function conversations(
     } as Settings["conversations"]["general"],
     channels: new Map(Object.entries(channels).map(([k, v]) => [k, own(v)])),
     threads: new Map(Object.entries(threads).map(([k, v]) => [k, own(v)])),
+    vc: vc === null ? null : own(vc),
   };
 }
 
@@ -60,7 +62,7 @@ function status(
       state: options.state ?? fakeState(),
       restartRequired: options.restartRequired ?? false,
     },
-    options.place ?? { kind: "channel", channelId: "c1" },
+    options.place ?? { kind: "channel", channelId: "c1", voice: false },
   );
 }
 
@@ -209,7 +211,7 @@ test("permissionMode は general の値が出て、個別ファイルが上書�
   assert.equal(
     status({
       conversations: c,
-      place: { kind: "channel", channelId: "c2" },
+      place: { kind: "channel", channelId: "c2", voice: false },
     }).permissionMode,
     "plan",
   );
@@ -217,4 +219,29 @@ test("permissionMode は general の値が出て、個別ファイルが上書�
 
 test("permissionMode がどこにも無ければキーが無い", () => {
   assert.equal("permissionMode" in status(), false);
+});
+
+test("VC の files は general、vc、個別の順で、VC でなければ vc を含まない", () => {
+  const c = conversations(
+    { c1: { path: "/config/conversations/own.c1.md" } },
+    {},
+    {},
+    { path: "/config/conversations/vc.md" },
+  );
+
+  assert.deepEqual(
+    status({
+      conversations: c,
+      place: { kind: "channel", channelId: "c1", voice: true },
+    }).files,
+    [
+      "conversations/general.md",
+      "conversations/vc.md",
+      "conversations/own.c1.md",
+    ],
+  );
+  assert.deepEqual(status({ conversations: c }).files, [
+    "conversations/general.md",
+    "conversations/own.c1.md",
+  ]);
 });

@@ -23,6 +23,7 @@ const conversations: Settings["conversations"] = {
     ["chan-m", { path: "/m.md", trigger: "mention", body: "" }],
   ]),
   threads: new Map(),
+  vc: null,
 };
 
 type Reply = (signal?: AbortSignal) => Promise<Response>;
@@ -135,7 +136,7 @@ function setup(
 }
 
 const message = (values: Partial<IncomingMessage> = {}): IncomingMessage => ({
-  place: { kind: "channel", channelId: "chan-1" },
+  place: { kind: "channel", channelId: "chan-1", voice: false },
   messageId: "msg-1",
   authorId: "user-1",
   text: "こんにちは",
@@ -148,7 +149,7 @@ test("mention で mention 無しなら何も打たない", async () => {
   const { calls, bridge } = setup();
 
   await bridge.send(
-    message({ place: { kind: "channel", channelId: "chan-m" } }),
+    message({ place: { kind: "channel", channelId: "chan-m", voice: false } }),
   );
 
   assert.equal(calls.length, 0);
@@ -158,7 +159,7 @@ test("mention で mention 無しなら、DEBUG の行を 1 つ出し、trigger �
   const { bridge, logs } = setup();
 
   await bridge.send(
-    message({ place: { kind: "channel", channelId: "chan-m" } }),
+    message({ place: { kind: "channel", channelId: "chan-m", voice: false } }),
   );
 
   const lines = logs().filter(
@@ -220,7 +221,7 @@ test("mention で mention 有りなら打つ", async () => {
 
   await bridge.send(
     message({
-      place: { kind: "channel", channelId: "chan-m" },
+      place: { kind: "channel", channelId: "chan-m", voice: false },
       mentioned: true,
     }),
   );
@@ -644,7 +645,11 @@ const failure = (status: number, detail?: string): Reply => {
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-const channelPlace = { kind: "channel", channelId: "chan-1" } as const;
+const channelPlace = {
+  kind: "channel",
+  channelId: "chan-1",
+  voice: false,
+} as const;
 
 test("reset: POST /stop、DELETE、PUT の順に打ち、done (existed) を返す", async () => {
   const { calls, bridge, logs } = setup();
@@ -1023,7 +1028,9 @@ test("systemPrompt のテンプレート変数を置き換えて PUT する", as
 
   await bridge.send(message());
 
-  assert.deepEqual(places, [{ kind: "channel", channelId: "chan-1" }]);
+  assert.deepEqual(places, [
+    { kind: "channel", channelId: "chan-1", voice: false },
+  ]);
   assert.deepEqual(calls[0]?.body, {
     config: {
       model: "m",
@@ -1045,7 +1052,7 @@ test("reset: systemPrompt のテンプレート変数を置き換えて PUT す�
     "discord.channel.id": "chan-1",
   }));
 
-  await bridge.reset({ kind: "channel", channelId: "chan-1" });
+  await bridge.reset({ kind: "channel", channelId: "chan-1", voice: false });
 
   const put = calls.find((c) => c.method === "PUT");
   assert.deepEqual(put?.body, {
@@ -1125,7 +1132,11 @@ test("reset: 変数の取得が reject したら、停止も削除もせず stat
     },
   );
 
-  const outcome = await bridge.reset({ kind: "channel", channelId: "chan-1" });
+  const outcome = await bridge.reset({
+    kind: "channel",
+    channelId: "chan-1",
+    voice: false,
+  });
 
   assert.deepEqual(outcome, { kind: "delete-failed" });
   assert.equal(calls.length, 0);
@@ -1266,7 +1277,9 @@ test("mention: false の会話では、登録せず correlationId も送らな�
   const { bridge, speakers, inputs } = setup({}, off);
 
   await bridge.send(
-    message({ place: { kind: "channel", channelId: "chan-off" } }),
+    message({
+      place: { kind: "channel", channelId: "chan-off", voice: false },
+    }),
   );
 
   assert.deepEqual(speakers.all("d:chan-off"), []);
@@ -1278,7 +1291,7 @@ test("trigger で送らない発言は何も登録しない", async () => {
 
   await bridge.send(
     message({
-      place: { kind: "channel", channelId: "chan-m" },
+      place: { kind: "channel", channelId: "chan-m", voice: false },
       authorId: "user-9",
     }),
   );
