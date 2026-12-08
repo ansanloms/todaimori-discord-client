@@ -60,7 +60,7 @@ import { createEventState } from "./server/state.ts";
 import { definitionSummaries, loadSettings } from "./settings/load.ts";
 import { watchConfig } from "./settings/watch.ts";
 import type { Settings } from "./settings/load.ts";
-import { usesTriggerAll } from "./settings/resolve.ts";
+import { resolveVoice, usesTriggerAll } from "./settings/resolve.ts";
 import { conversationStatus } from "./status.ts";
 
 // 設定ディレクトリの変更を読み直すまでに待つ時間。連続した書き込みを 1 回にまとめる。
@@ -92,7 +92,6 @@ async function run(config: Config) {
     "todaimori.settings.thread_count": settings.conversations.threads.size,
     "todaimori.settings.scheduler_count": settings.schedulers.definitions.size,
     "todaimori.settings.task_count": settings.tasks.definitions.size,
-    "todaimori.voice.auto_join": settings.voice.autoJoin,
   });
 
   const api = createApi(config.serverUrl);
@@ -107,12 +106,10 @@ async function run(config: Config) {
   const reloader = createReloader({
     load: () => loadSettings(config.configDir, config.idPrefix),
     apply: (next) => {
-      const autoJoinChanged = settings.voice.autoJoin !== next.voice.autoJoin;
       settings = next;
-      if (autoJoinChanged) {
-        // voiceFollow は後で作るので遅延参照する。
-        syncVoice();
-      }
+      // VC ごとの autoJoin が変わりうるので、再読込のたびに揃える。sync は状況が同じなら何もしない。
+      // voiceFollow は後で作るので遅延参照する。
+      syncVoice();
       if (usesTriggerAll(next.conversations) && !messageContent) {
         const notice =
           "trigger: all の設定が入ったが、発言の本文を受け取る設定は起動時に決まる。反映には再起動が要る。";
@@ -189,7 +186,6 @@ async function run(config: Config) {
             outcome.settings.schedulers.definitions.size,
           "todaimori.settings.task_count":
             outcome.settings.tasks.definitions.size,
-          "todaimori.voice.auto_join": outcome.settings.voice.autoJoin,
         });
         logSync("定期実行を server と揃えた。", outcome.sync);
         break;
@@ -326,7 +322,8 @@ async function run(config: Config) {
       ?.channelId ?? null;
   const voiceFollow = createVoiceFollow({
     logger,
-    autoJoin: () => settings.voice.autoJoin,
+    autoJoin: (channelId) =>
+      resolveVoice(settings.conversations, channelId).autoJoin,
     userIds: config.userIds,
     userChannel,
     botChannel: () =>
@@ -447,13 +444,16 @@ async function run(config: Config) {
           decode: decodeOpus,
           transcribe: createStt({
             url: config.sttUrl,
-            language: () => settings.voice.stt.language,
             fetch: globalThis.fetch,
             logger,
           }).transcribe,
-          segmentOverrunSec: () => settings.voice.stt.segmentOverrunSec,
-          boilerplates: () => settings.voice.stt.boilerplates,
-          postTranscript: () => settings.voice.chat.transcript,
+          voiceSettings: (channelId) => {
+            const { stt, chat } = resolveVoice(
+              settings.conversations,
+              channelId,
+            );
+            return { ...stt, postTranscript: chat.transcript };
+          },
           poster,
           bridge,
         });
@@ -469,8 +469,7 @@ async function run(config: Config) {
           });
           return createSpeaker({
             logger,
-            // 再読込で差し替わるので、合成のたびに読む。
-            synthesize: (text) => tts.synthesize(text, settings.voice.voicevox),
+            synthesize: (text, voicevox) => tts.synthesize(text, voicevox),
             play: (pcm) => voice.play(pcm),
             halt: () => voice.halt(),
           });
@@ -595,13 +594,24 @@ async function run(config: Config) {
               skipPost: false,
               conversationId: null,
             };
+            // bot のいる VC とその設定は 1 回だけ引き、判定と読み上げで使い回す。
+            let voiceChannelId: string | null = null;
+            let voiceSettings: ReturnType<typeof resolveVoice> | null = null;
             try {
+              voiceChannelId = voice.currentChannelId();
+              if (voiceChannelId !== null) {
+                voiceSettings = resolveVoice(
+                  settings.conversations,
+                  voiceChannelId,
+                );
+              }
               decision = decideSpoken({
                 event,
                 ttsEnabled: speaker !== null,
-                channelId: voice.currentChannelId(),
+                channelId: voiceChannelId,
                 idPrefix: config.idPrefix,
-                response: settings.voice.chat.response,
+                // VC にいなければ decideSpoken は何も読まないので、値は使われない。
+                response: voiceSettings?.chat.response ?? true,
               });
             } catch (error) {
               // 読み上げの判定の失敗で投稿を止めない。
@@ -623,7 +633,10 @@ async function run(config: Config) {
             }
             try {
               if (decision.spoken !== null) {
-                speaker?.speak(decision.spoken);
+                // 判定のときに引いた設定で、その応答の全部の文を合成する。
+                if (voiceSettings !== null) {
+                  speaker?.speak(decision.spoken, voiceSettings.voicevox);
+                }
               }
             } catch (error) {
               // 読み上げの失敗で投稿を止めない。

@@ -6,6 +6,7 @@ import {
   GUILD_VOICE,
   placeOf,
   resolveConversation,
+  resolveVoice,
   schedulerId,
   usesTriggerAll,
 } from "./resolve.ts";
@@ -398,4 +399,75 @@ test("usesTriggerAll: vc が all でも真", () => {
     usesTriggerAll(conversations({}, {}, {}, { trigger: "mention" })),
     false,
   );
+});
+
+test("resolveVoice: 何も書いていなければ既定になる", () => {
+  assert.deepEqual(resolveVoice(conversations(), "v1"), {
+    autoJoin: false,
+    stt: { language: "ja", segmentOverrunSec: 1, boilerplates: [] },
+    voicevox: {
+      speaker: 3,
+      speedScale: null,
+      pitchScale: null,
+      intonationScale: null,
+    },
+    chat: { transcript: true, response: true },
+  });
+});
+
+test("resolveVoice: 個別 → vc → 既定の順に、項目単位で引く", () => {
+  const c = conversations(
+    {},
+    {
+      v1: {
+        autoJoin: false,
+        stt: { language: "en" },
+        voicevox: { speedScale: 1.5 },
+        chat: { response: false },
+      },
+    },
+    {},
+    {
+      autoJoin: true,
+      stt: { language: "ko", segmentOverrunSec: 2 },
+      voicevox: { speaker: 8, speedScale: 1.2, pitchScale: 0.1 },
+      chat: { transcript: false, response: true },
+    },
+  );
+
+  assert.deepEqual(resolveVoice(c, "v1"), {
+    autoJoin: false,
+    stt: { language: "en", segmentOverrunSec: 2, boilerplates: [] },
+    voicevox: {
+      speaker: 8,
+      speedScale: 1.5,
+      pitchScale: 0.1,
+      intonationScale: null,
+    },
+    chat: { transcript: false, response: false },
+  });
+  // 個別ファイルが無い VC は vc.md と既定だけ。
+  const other = resolveVoice(c, "v2");
+  assert.equal(other.autoJoin, true);
+  assert.equal(other.stt.language, "ko");
+  assert.equal(other.voicevox.speedScale, 1.2);
+});
+
+test("resolveVoice: boilerplates は連結せず一覧ごと置き換える", () => {
+  const c = conversations(
+    {},
+    { v1: { stt: { boilerplates: ["個別"] } } },
+    {},
+    { stt: { boilerplates: ["vc"] } },
+  );
+
+  assert.deepEqual(resolveVoice(c, "v1").stt.boilerplates, ["個別"]);
+  assert.deepEqual(resolveVoice(c, "v2").stt.boilerplates, ["vc"]);
+});
+
+test("resolveVoice: autoJoin は VC ごとに決まる", () => {
+  const c = conversations({}, { v1: { autoJoin: true } }, {}, null);
+
+  assert.equal(resolveVoice(c, "v1").autoJoin, true);
+  assert.equal(resolveVoice(c, "v2").autoJoin, false);
 });

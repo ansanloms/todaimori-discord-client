@@ -5,7 +5,10 @@ import type { JoinResult, LeaveResult } from "./voice.ts";
 import { collectingLogger } from "../testing/logs.ts";
 
 function setup(options: {
+  // 全 VC の autoJoin。省くと true。
   autoJoin?: boolean;
+  // 指定すると、ここに挙げた VC だけ autoJoin が true になる。
+  autoJoinIn?: string[];
   userIds?: string[];
   channels?: Record<string, string>;
   bot?: string | null;
@@ -15,7 +18,8 @@ function setup(options: {
   const calls: string[] = [];
   const follow = createVoiceFollow({
     logger,
-    autoJoin: () => options.autoJoin ?? true,
+    autoJoin: (channelId) =>
+      options.autoJoinIn?.includes(channelId) ?? options.autoJoin ?? true,
     userIds: options.userIds ?? ["u1"],
     userChannel: (userId) => options.channels?.[userId] ?? null,
     botChannel: () => options.bot ?? null,
@@ -121,4 +125,59 @@ test("bot がいずれかの許可ユーザと同じ VC にいれば、順が後
   });
   await follow.sync();
   assert.deepEqual(calls, []);
+});
+
+test("許可ユーザのいる VC のうち、autoJoin が true の VC にだけ入る", async () => {
+  const { follow, calls } = setup({
+    userIds: ["u1", "u2"],
+    channels: { u1: "c1", u2: "c2" },
+    autoJoinIn: ["c2"],
+  });
+  await follow.sync();
+  assert.deepEqual(calls, ["join:u2"]);
+});
+
+test("許可ユーザのいる VC がどれも autoJoin が false なら入らない", async () => {
+  const { follow, calls } = setup({
+    channels: { u1: "c1" },
+    autoJoinIn: ["c2"],
+  });
+  await follow.sync();
+  assert.deepEqual(calls, []);
+});
+
+test("許可ユーザが autoJoin が false の VC へ移れば、bot は出る", async () => {
+  const { follow, calls } = setup({
+    channels: { u1: "c2" },
+    bot: "c1",
+    autoJoinIn: ["c1"],
+  });
+  await follow.sync();
+  assert.deepEqual(calls, ["leave"]);
+});
+
+test("bot が許可ユーザと同じ VC にいる間は、その VC の autoJoin が false でも出ない", async () => {
+  const { follow, calls } = setup({
+    channels: { u1: "c1" },
+    bot: "c1",
+    autoJoinIn: ["c2"],
+  });
+  await follow.sync();
+  assert.deepEqual(calls, []);
+});
+
+test("状況が同じなら、sync を重ねて呼んでも入退室は 1 回だけ", async () => {
+  const options: Parameters<typeof setup>[0] = { channels: { u1: "c1" } };
+  const { follow, calls } = setup(options);
+  await follow.sync();
+  options.bot = "c1";
+  await follow.sync();
+  await follow.sync();
+  assert.deepEqual(calls, ["join:u1"]);
+
+  options.channels = {};
+  await follow.sync();
+  options.bot = null;
+  await follow.sync();
+  assert.deepEqual(calls, ["join:u1", "leave"]);
 });

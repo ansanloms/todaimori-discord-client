@@ -3,7 +3,8 @@ import type { Voice } from "./voice.ts";
 
 export type VoiceFollowDeps = {
   logger: Logger;
-  autoJoin: () => boolean;
+  // その VC に自動で入るか。
+  autoJoin: (channelId: string) => boolean;
   // 並びの早いユーザほど優先する。
   userIds: readonly string[];
   // ユーザがいる VC の ID。いなければ null。
@@ -15,7 +16,7 @@ export type VoiceFollowDeps = {
 };
 
 export type VoiceFollow = {
-  // 許可ユーザの VC の状況に bot の居場所を揃える。入る処理は autoJoin が true のときだけ。出る処理は autoJoin に関わらず行う。
+  // 許可ユーザの VC の状況に bot の居場所を揃える。入る先は、許可ユーザのいる VC のうち autoJoin が true のものの先頭。bot が許可ユーザと同じ VC にいる間は何もしない。何度呼んでも、状況が同じなら結果は同じ。
   sync: () => Promise<void>;
 };
 
@@ -32,19 +33,17 @@ export function createVoiceFollow(deps: VoiceFollowDeps): VoiceFollow {
     if (present.some((user) => user.channelId === botChannelId)) {
       return;
     }
-    if (!deps.autoJoin() || present.length === 0) {
+    const joinable = present.filter((user) => deps.autoJoin(user.channelId));
+    if (joinable.length === 0) {
       if (botChannelId !== null) {
         await deps.leave();
-        logger.info(
-          "bot のいる VC に許可ユーザがいなくなったので、VC から出た。",
-          {
-            "todaimori.discord.channel.id": botChannelId,
-          },
-        );
+        logger.info("自動で入る VC に許可ユーザがいないので、VC から出た。", {
+          "todaimori.discord.channel.id": botChannelId,
+        });
       }
       return;
     }
-    const target = present[0];
+    const target = joinable[0];
     const result = await deps.join(target.userId);
     if (result === "joined") {
       logger.info("許可ユーザを追って VC に入った。", {

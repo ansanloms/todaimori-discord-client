@@ -6,10 +6,10 @@ import { collectingLogger } from "../testing/logs.ts";
 import { createListener } from "./listen.ts";
 import type { Transcript } from "./stt.ts";
 
-function utterance(userId = "u1"): Utterance {
+function utterance(userId = "u1", channelId = "c1"): Utterance {
   return {
     userId,
-    channelId: "c1",
+    channelId,
     packets: [Buffer.from([1])],
     durationMs: 1000,
   };
@@ -33,6 +33,8 @@ function setup(
     segmentOverrunSec?: number;
     boilerplates?: string[];
     postTranscript?: boolean;
+    // 指定した VC では、この設定を使う。
+    perChannel?: Record<string, { language: string; postTranscript: boolean }>;
   } = {},
 ) {
   const { logger, byLevel } = collectingLogger();
@@ -41,18 +43,28 @@ function setup(
   const posted: { conversationId: string; channelId: string; text: string }[] =
     [];
   const wavs: Buffer[] = [];
+  const languages: string[] = [];
+  const lookups: string[] = [];
   const listener = createListener({
     logger,
     idPrefix: "discord",
     decode: (packets) => Buffer.alloc(packets.length * 2),
-    transcribe: async (wav) => {
+    transcribe: async (wav, language) => {
+      languages.push(language);
       calls.push("transcribe");
       wavs.push(wav);
       return transcribe(wav);
     },
-    segmentOverrunSec: () => options.segmentOverrunSec ?? 1,
-    boilerplates: () => options.boilerplates ?? BOILERPLATES,
-    postTranscript: () => options.postTranscript ?? true,
+    voiceSettings: (channelId) => {
+      lookups.push(channelId);
+      return {
+        language: "ja",
+        segmentOverrunSec: options.segmentOverrunSec ?? 1,
+        boilerplates: options.boilerplates ?? BOILERPLATES,
+        postTranscript: options.postTranscript ?? true,
+        ...options.perChannel?.[channelId],
+      };
+    },
     poster: {
       run: async (conversationId, channelId, task) => {
         calls.push("post");
@@ -77,7 +89,17 @@ function setup(
     },
   });
   const settled = () => new Promise((resolve) => setImmediate(resolve));
-  return { listener, calls, sent, posted, wavs, byLevel, settled };
+  return {
+    listener,
+    calls,
+    sent,
+    posted,
+    wavs,
+    languages,
+    lookups,
+    byLevel,
+    settled,
+  };
 }
 
 test("聞き取った文を引用で投稿してから、会話に入力する", async () => {
@@ -122,6 +144,28 @@ test("postTranscript が false なら、投稿せずに会話へ入力する", a
   assert.deepEqual(calls, ["transcribe", "send"]);
   assert.deepEqual(posted, []);
   assert.equal(sent[0].text, "こんにちは");
+});
+
+test("発話の VC の設定で、聞き取りと投稿を決める。設定は 1 発話に 1 回だけ引く", async () => {
+  const { listener, languages, lookups, posted, settled } = setup(
+    async () => heard("こんにちは"),
+    {
+      perChannel: {
+        c2: { language: "en", postTranscript: false },
+      },
+    },
+  );
+
+  listener(utterance("u1", "c1"));
+  listener(utterance("u1", "c2"));
+  await settled();
+
+  assert.deepEqual(lookups, ["c1", "c2"]);
+  assert.deepEqual(languages, ["ja", "en"]);
+  assert.deepEqual(
+    posted.map((post) => post.channelId),
+    ["c1"],
+  );
 });
 
 test("聞き取った文が空なら、投稿も入力もしない", async () => {
@@ -239,9 +283,12 @@ test("投稿が失敗しても、入力は続ける", async () => {
     idPrefix: "discord",
     decode: () => Buffer.alloc(2),
     transcribe: async () => heard("こんにちは"),
-    segmentOverrunSec: () => 1,
-    boilerplates: () => [],
-    postTranscript: () => true,
+    voiceSettings: () => ({
+      language: "ja",
+      segmentOverrunSec: 1,
+      boilerplates: [],
+      postTranscript: true,
+    }),
     poster: { run: async () => false },
     bridge: { send: async (message) => void sent.push(message) },
   });

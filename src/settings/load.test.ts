@@ -321,12 +321,12 @@ test("loadSettings は vc.md の未知のキーをエラーにする", async () 
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "conversations/vc.md": "---\nautoJoin: true\n---\n",
+      "conversations/vc.md": "---\nfoo: true\n---\n",
     },
     async (dir) => {
       await assert.rejects(
         () => loadSettings(dir, "discord"),
-        /vc\.md.*autoJoin/,
+        /vc\.md.*未知のキー foo/,
       );
     },
   );
@@ -650,7 +650,8 @@ test("examples/config をそのまま読み込める", async () => {
   assert.equal(report?.mode, "ephemeral");
   assert.equal(report?.channel, "123456789012345678");
   assert.ok(settings.tasks.definitions.has("review-pr"));
-  assert.equal(settings.voice.autoJoin, true);
+  assert.equal(settings.conversations.vc?.autoJoin, true);
+  assert.equal(settings.conversations.vc?.stt?.language, "ja");
 });
 
 test("会話の skill の例をそのまま読み込める", async () => {
@@ -682,10 +683,18 @@ test("会話の skill の例をそのまま読み込める", async () => {
     assert.equal(thread?.effort, "high");
     assert.equal(settings.conversations.vc?.effort, "low");
     assert.equal(settings.conversations.vc?.mention, false);
+    assert.equal(settings.conversations.vc?.autoJoin, true);
+    assert.equal(settings.conversations.vc?.stt?.language, "ja");
+    assert.equal(settings.conversations.vc?.stt?.boilerplates?.length, 9);
+    assert.equal(settings.conversations.vc?.voicevox?.speaker, 3);
+    assert.equal(settings.conversations.vc?.chat?.response, true);
+    const room = settings.conversations.channels.get("123456789012345680");
+    assert.equal(room?.autoJoin, true);
+    assert.equal(room?.stt, undefined);
   });
 
   const skillText = await readFile(path.join(skillDir, "SKILL.md"), "utf8");
-  assert.equal(exampleNames.length, 4);
+  assert.equal(exampleNames.length, 5);
   for (const name of exampleNames) {
     assert.ok(
       skillText.includes(`](examples/${name})`),
@@ -773,40 +782,6 @@ test("task の skill の例をそのまま読み込める", async () => {
   });
 
   assert.equal(names.length, 3);
-  for (const name of names) {
-    assert.ok(
-      skill.includes(`](examples/${name})`),
-      `SKILL.md に examples/${name} へのリンクが無い`,
-    );
-  }
-});
-
-test("voices の skill の例をそのまま読み込める", async () => {
-  const skillDir = path.resolve(
-    import.meta.dirname,
-    "../../skills/todaimori-voices",
-  );
-  const exampleDir = path.join(skillDir, "examples");
-  const names = (await readdir(exampleDir)).filter((n) => n.endsWith(".md"));
-  const files: Record<string, string> = { "conversations/general.md": GENERAL };
-  for (const name of names) {
-    files[`voices/${name}`] = await readFile(
-      path.join(exampleDir, name),
-      "utf8",
-    );
-  }
-  const skill = await readFile(path.join(skillDir, "SKILL.md"), "utf8");
-
-  await withConfigDir(files, async (dir) => {
-    const settings = await loadSettings(dir, "discord");
-
-    assert.equal(settings.warnings.length, 0);
-    assert.equal(settings.voice.autoJoin, true);
-    assert.equal(settings.voice.stt.language, "ja");
-    assert.equal(settings.voice.stt.boilerplates.length, 9);
-  });
-
-  assert.deepEqual(names, ["general.md"]);
   for (const name of names) {
     assert.ok(
       skill.includes(`](examples/${name})`),
@@ -1512,35 +1487,83 @@ test("definitionSummaries は名前の辞書順で返し、description が無い
   assert.equal("description" in summaries[0], false);
 });
 
-test("loadSettings は voices/ が無ければ autoJoin を false にする", async () => {
-  await withConfigDir({ "conversations/general.md": GENERAL }, async (dir) => {
-    const { voice } = await loadSettings(dir, "discord");
-    assert.equal(voice.autoJoin, false);
-  });
-});
-
-test("loadSettings は voices/general.md の autoJoin を読む", async () => {
+test("loadSettings は vc.md と個別ファイルで音声のキーを書いた分だけ持つ", async () => {
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "voices/general.md": "---\nautoJoin: true\n---\n本文は読み捨てる",
+      "conversations/vc.md":
+        "---\nautoJoin: true\nstt:\n  language: en\n  boilerplates:\n    - 次回もお楽しみに\nvoicevox:\n  speaker: 8\n  speedScale: 1.2\nchat:\n  response: false\n---\n",
+      "conversations/room.123456789012345678.md":
+        "---\nautoJoin: false\nstt:\n  segmentOverrunSec: 0.5\n---\n",
+      "conversations/plain.123456789012345679.md": "本文",
     },
     async (dir) => {
-      const { voice } = await loadSettings(dir, "discord");
-      assert.equal(voice.autoJoin, true);
+      const { conversations } = await loadSettings(dir, "discord");
+      assert.deepEqual(conversations.vc?.autoJoin, true);
+      assert.deepEqual(conversations.vc?.stt, {
+        language: "en",
+        boilerplates: ["次回もお楽しみに"],
+      });
+      assert.deepEqual(conversations.vc?.voicevox, {
+        speaker: 8,
+        speedScale: 1.2,
+      });
+      assert.deepEqual(conversations.vc?.chat, { response: false });
+      const own = conversations.channels.get("123456789012345678");
+      assert.equal(own?.autoJoin, false);
+      assert.deepEqual(own?.stt, { segmentOverrunSec: 0.5 });
+      assert.equal(own?.voicevox, undefined);
+      assert.equal(own?.chat, undefined);
+      const plain = conversations.channels.get("123456789012345679");
+      for (const key of ["autoJoin", "stt", "voicevox", "chat"] as const) {
+        assert.equal(key in (plain ?? {}), false);
+      }
     },
   );
 });
 
-test("loadSettings は autoJoin を省けば false にする", async () => {
+test("loadSettings は general.md の音声のキーを未知のキーとしてエラーにする", async () => {
+  for (const key of ["autoJoin: true", "stt:\n  language: en"]) {
+    await withConfigDir(
+      { "conversations/general.md": `---\nmodel: m\neffort: e\n${key}\n---\n` },
+      async (dir) => {
+        await assert.rejects(
+          () => loadSettings(dir, "discord"),
+          /general\.md.*未知のキー/,
+        );
+      },
+    );
+  }
+});
+
+test("loadSettings は thread のファイルの音声のキーを未知のキーとしてエラーにする", async () => {
+  for (const key of ["autoJoin", "stt", "voicevox", "chat"]) {
+    await withConfigDir(
+      {
+        "conversations/general.md": GENERAL,
+        "conversations/room.123456789012345678.thread.md": `---\n${key}: true\n---\n`,
+      },
+      async (dir) => {
+        await assert.rejects(
+          () => loadSettings(dir, "discord"),
+          new RegExp(`thread\\.md.*未知のキー ${key}`),
+        );
+      },
+    );
+  }
+});
+
+test("loadSettings は個別ファイルの音声のキーの誤りも、そのパスつきでエラーにする", async () => {
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "voices/general.md": "本文",
+      "conversations/room.123456789012345678.md": "---\nautoJoin: 1\n---\n",
     },
     async (dir) => {
-      const { voice } = await loadSettings(dir, "discord");
-      assert.equal(voice.autoJoin, false);
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        /room\.123456789012345678\.md.*autoJoin は真偽値/,
+      );
     },
   );
 });
@@ -1549,97 +1572,53 @@ test("loadSettings は autoJoin が真偽値でなければエラーを投げる
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "voices/general.md": "---\nautoJoin: yes please\n---\n",
+      "conversations/vc.md": "---\nautoJoin: yes please\n---\n",
     },
     async (dir) => {
       await assert.rejects(
         () => loadSettings(dir, "discord"),
-        /voices\/general\.md.*autoJoin は真偽値/,
+        /vc\.md.*autoJoin は真偽値/,
       );
     },
   );
 });
 
-test("loadSettings は stt を省けば既定にする", async () => {
+test("loadSettings は stt の項目を省けば、その項目を持たない", async () => {
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "voices/general.md": "---\nautoJoin: true\n---\n",
+      "conversations/vc.md": "---\nstt:\n  language: en\n---\n",
     },
     async (dir) => {
-      const { voice } = await loadSettings(dir, "discord");
-      assert.deepEqual(voice.stt, {
-        language: "ja",
-        segmentOverrunSec: 1,
-        boilerplates: [],
-      });
+      const { conversations } = await loadSettings(dir, "discord");
+      assert.deepEqual(conversations.vc?.stt, { language: "en" });
     },
   );
 });
 
-test("loadSettings は voices/general.md の stt を読む", async () => {
+test("loadSettings は voicevox の項目を省けば、その項目を持たない", async () => {
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "voices/general.md":
-        "---\nstt:\n  language: en\n  segmentOverrunSec: 0.5\n  boilerplates:\n    - 次回もお楽しみに\n    - ご視聴ありがとうございました。\n---\n",
+      "conversations/vc.md": "---\nvoicevox:\n  speedScale: 1.5\n---\n",
     },
     async (dir) => {
-      const { voice } = await loadSettings(dir, "discord");
-      assert.deepEqual(voice.stt, {
-        language: "en",
-        segmentOverrunSec: 0.5,
-        boilerplates: ["次回もお楽しみに", "ご視聴ありがとうございました。"],
-      });
+      const { conversations } = await loadSettings(dir, "discord");
+      assert.deepEqual(conversations.vc?.voicevox, { speedScale: 1.5 });
     },
   );
 });
 
-test("loadSettings は stt の項目を省けば、その項目だけ既定にする", async () => {
+test("loadSettings は voicevox の 4 項目をすべて読む", async () => {
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "voices/general.md": "---\nstt:\n  language: en\n---\n",
-    },
-    async (dir) => {
-      const { voice } = await loadSettings(dir, "discord");
-      assert.deepEqual(voice.stt, {
-        language: "en",
-        segmentOverrunSec: 1,
-        boilerplates: [],
-      });
-    },
-  );
-});
-
-test("loadSettings は voicevox を省けば既定にする", async () => {
-  await withConfigDir(
-    {
-      "conversations/general.md": GENERAL,
-      "voices/general.md": "---\nautoJoin: true\n---\n",
-    },
-    async (dir) => {
-      const { voice } = await loadSettings(dir, "discord");
-      assert.deepEqual(voice.voicevox, {
-        speaker: 3,
-        speedScale: null,
-        pitchScale: null,
-        intonationScale: null,
-      });
-    },
-  );
-});
-
-test("loadSettings は voices/general.md の voicevox を読む", async () => {
-  await withConfigDir(
-    {
-      "conversations/general.md": GENERAL,
-      "voices/general.md":
+      "conversations/vc.md":
         "---\nvoicevox:\n  speaker: 8\n  speedScale: 1.2\n  pitchScale: -0.05\n  intonationScale: 0.9\n---\n",
     },
     async (dir) => {
-      const { voice } = await loadSettings(dir, "discord");
-      assert.deepEqual(voice.voicevox, {
+      const { conversations } = await loadSettings(dir, "discord");
+      assert.deepEqual(conversations.vc?.voicevox, {
         speaker: 8,
         speedScale: 1.2,
         pitchScale: -0.05,
@@ -1649,22 +1628,54 @@ test("loadSettings は voices/general.md の voicevox を読む", async () => {
   );
 });
 
-test("loadSettings は voicevox の項目を省けば、その項目だけ既定にする", async () => {
+test("loadSettings は chat の項目を省けば、その項目を持たない", async () => {
   await withConfigDir(
     {
       "conversations/general.md": GENERAL,
-      "voices/general.md": "---\nvoicevox:\n  speedScale: 1.5\n---\n",
+      "conversations/vc.md": "---\nchat:\n  response: false\n---\n",
     },
     async (dir) => {
-      const { voice } = await loadSettings(dir, "discord");
-      assert.deepEqual(voice.voicevox, {
-        speaker: 3,
-        speedScale: 1.5,
-        pitchScale: null,
-        intonationScale: null,
+      const { conversations } = await loadSettings(dir, "discord");
+      assert.deepEqual(conversations.vc?.chat, { response: false });
+    },
+  );
+});
+
+test("loadSettings は chat の transcript と response を読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md":
+        "---\nchat:\n  transcript: false\n  response: true\n---\n",
+    },
+    async (dir) => {
+      const { conversations } = await loadSettings(dir, "discord");
+      assert.deepEqual(conversations.vc?.chat, {
+        transcript: false,
+        response: true,
       });
     },
   );
+});
+
+test("loadSettings は voices/ が残っていたら、読まない旨の警告を 1 件出す", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "voices/general.md": "---\nautoJoin: true\n---\n",
+      "voices/other.md": "本文",
+    },
+    async (dir) => {
+      const { warnings, conversations } = await loadSettings(dir, "discord");
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], /voices.*読まない/);
+      assert.equal(conversations.vc, null);
+    },
+  );
+  await withConfigDir({ "conversations/general.md": GENERAL }, async (dir) => {
+    const { warnings } = await loadSettings(dir, "discord");
+    assert.equal(warnings.length, 0);
+  });
 });
 
 for (const [name, frontmatter, pattern] of [
@@ -1699,12 +1710,12 @@ for (const [name, frontmatter, pattern] of [
     await withConfigDir(
       {
         "conversations/general.md": GENERAL,
-        "voices/general.md": `---\n${frontmatter}\n---\n`,
+        "conversations/vc.md": `---\n${frontmatter}\n---\n`,
       },
       async (dir) => {
         await assert.rejects(
           () => loadSettings(dir, "discord"),
-          new RegExp(`voices/general\\.md.*${pattern.source}`),
+          new RegExp(`vc\\.md.*${pattern.source}`),
         );
       },
     );
@@ -1739,57 +1750,17 @@ for (const [name, frontmatter, pattern] of [
     await withConfigDir(
       {
         "conversations/general.md": GENERAL,
-        "voices/general.md": `---\n${frontmatter}\n---\n`,
+        "conversations/vc.md": `---\n${frontmatter}\n---\n`,
       },
       async (dir) => {
         await assert.rejects(
           () => loadSettings(dir, "discord"),
-          new RegExp(`voices/general\\.md.*${pattern.source}`),
+          new RegExp(`vc\\.md.*${pattern.source}`),
         );
       },
     );
   });
 }
-
-test("loadSettings は chat を省けば既定にする", async () => {
-  await withConfigDir(
-    {
-      "conversations/general.md": GENERAL,
-      "voices/general.md": "---\nautoJoin: true\n---\n",
-    },
-    async (dir) => {
-      const { voice } = await loadSettings(dir, "discord");
-      assert.deepEqual(voice.chat, { transcript: true, response: true });
-    },
-  );
-});
-
-test("loadSettings は voices/general.md の chat を読む", async () => {
-  await withConfigDir(
-    {
-      "conversations/general.md": GENERAL,
-      "voices/general.md":
-        "---\nchat:\n  transcript: false\n  response: false\n---\n",
-    },
-    async (dir) => {
-      const { voice } = await loadSettings(dir, "discord");
-      assert.deepEqual(voice.chat, { transcript: false, response: false });
-    },
-  );
-});
-
-test("loadSettings は chat の項目を省けば、その項目だけ既定にする", async () => {
-  await withConfigDir(
-    {
-      "conversations/general.md": GENERAL,
-      "voices/general.md": "---\nchat:\n  response: false\n---\n",
-    },
-    async (dir) => {
-      const { voice } = await loadSettings(dir, "discord");
-      assert.deepEqual(voice.chat, { transcript: true, response: false });
-    },
-  );
-});
 
 for (const [name, frontmatter, pattern] of [
   ["chat が mapping でない", "chat: true", /chat は mapping/],
@@ -1809,44 +1780,14 @@ for (const [name, frontmatter, pattern] of [
     await withConfigDir(
       {
         "conversations/general.md": GENERAL,
-        "voices/general.md": `---\n${frontmatter}\n---\n`,
+        "conversations/vc.md": `---\n${frontmatter}\n---\n`,
       },
       async (dir) => {
         await assert.rejects(
           () => loadSettings(dir, "discord"),
-          new RegExp(`voices/general\\.md.*${pattern.source}`),
+          new RegExp(`vc\\.md.*${pattern.source}`),
         );
       },
     );
   });
 }
-
-test("loadSettings は voices/general.md の未知のキーをエラーにする", async () => {
-  await withConfigDir(
-    {
-      "conversations/general.md": GENERAL,
-      "voices/general.md": "---\nfoo: 1\n---\n",
-    },
-    async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        /voices\/general\.md.*未知のキー foo/,
-      );
-    },
-  );
-});
-
-test("loadSettings は voices/ の general.md 以外のファイルをエラーにする", async () => {
-  await withConfigDir(
-    {
-      "conversations/general.md": GENERAL,
-      "voices/other.md": "本文",
-    },
-    async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        /voices\/other\.md.*general\.md だけ/,
-      );
-    },
-  );
-});
