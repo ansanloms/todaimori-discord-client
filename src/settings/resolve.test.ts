@@ -183,7 +183,8 @@ test("general: false なら systemPrompt は個別ファイルの本文だけに
   const c = conversations({ body: "G" }, { c1: { body: "C", general: false } });
 
   assert.equal(
-    resolveConversation(c, { kind: "channel", channelId: "c1" }).systemPrompt,
+    resolveConversation(c, { kind: "channel", channelId: "c1", voice: false })
+      .systemPrompt,
     "C",
   );
 });
@@ -191,7 +192,11 @@ test("general: false なら systemPrompt は個別ファイルの本文だけに
 test("general: false で個別ファイルの本文が空なら systemPrompt をキーごと省く", () => {
   const c = conversations({ body: "G" }, { c1: { general: false } });
 
-  const resolved = resolveConversation(c, { kind: "channel", channelId: "c1" });
+  const resolved = resolveConversation(c, {
+    kind: "channel",
+    channelId: "c1",
+    voice: false,
+  });
 
   assert.equal("systemPrompt" in resolved, false);
 });
@@ -202,13 +207,69 @@ test("general: false でも model などは general から継承する", () => {
     { c1: { general: false } },
   );
 
-  const resolved = resolveConversation(c, { kind: "channel", channelId: "c1" });
+  const resolved = resolveConversation(c, {
+    kind: "channel",
+    channelId: "c1",
+    voice: false,
+  });
 
   assert.equal(resolved.model, "m-general");
   assert.equal(resolved.effort, "e-general");
   assert.equal(resolved.trigger, "all");
   assert.equal(resolved.mention, false);
   assert.equal(resolved.permissionMode, "plan");
+});
+
+test("VC の個別ファイルが general: false なら systemPrompt は vc.md と個別ファイルの本文になる", () => {
+  const c = conversations(
+    { body: "G" },
+    { v1: { body: "O", general: false } },
+    {},
+    { body: "V" },
+  );
+
+  const resolved = resolveConversation(c, {
+    kind: "channel",
+    channelId: "v1",
+    voice: true,
+  });
+
+  assert.equal(resolved.systemPrompt, "V\n\nO");
+});
+
+test("vc.md が general: false なら VC の general の本文が外れ、テキストチャンネルは外れない", () => {
+  const c = conversations({ body: "G" }, {}, {}, { body: "V", general: false });
+
+  const voice = resolveConversation(c, {
+    kind: "channel",
+    channelId: "v1",
+    voice: true,
+  });
+  const text = resolveConversation(c, {
+    kind: "channel",
+    channelId: "c1",
+    voice: false,
+  });
+
+  assert.equal(voice.systemPrompt, "V");
+  assert.equal(text.systemPrompt, "G");
+});
+
+test("vc.md が general: false でも VC の個別ファイルが general: true なら general の本文が戻る", () => {
+  const c = conversations(
+    { body: "G" },
+    { v1: { body: "O", general: true } },
+    {},
+    { body: "V", general: false },
+  );
+
+  const resolved = resolveConversation(c, {
+    kind: "channel",
+    channelId: "v1",
+    voice: true,
+  });
+
+  assert.equal(resolved.systemPrompt, "G\n\nV\n\nO");
 });
 
 test("usesTriggerAll: general・channels・threads のどれかが all なら真", () => {

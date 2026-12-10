@@ -947,6 +947,20 @@ test("loadSettings は個別ファイルの general の真偽値を読む", asyn
   );
 });
 
+test("loadSettings は vc.md の general の真偽値を読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md": "---\ngeneral: false\n---\n音声",
+    },
+    async (dir) => {
+      const settings = await loadSettings(dir, "discord");
+
+      assert.equal(settings.conversations.vc?.general, false);
+    },
+  );
+});
+
 test("loadSettings は general が真偽値でなければエラーにする", async () => {
   await withConfigDir(
     {
