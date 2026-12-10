@@ -2,7 +2,7 @@ import { MessageFlags, SlashCommandBuilder } from "discord.js";
 import type { SlashCommandSubcommandBuilder } from "discord.js";
 import type { Client, Interaction } from "discord.js";
 import { interactionTypeName } from "./interactions.ts";
-import { truncate } from "./text.ts";
+import { CONTENT_LIMIT, truncate } from "./text.ts";
 import type { Logger } from "../logger.ts";
 import { placeOf } from "../settings/resolve.ts";
 import type { Place } from "../settings/resolve.ts";
@@ -10,29 +10,38 @@ import type { Place } from "../settings/resolve.ts";
 // after は、応答を送る試行の後に走る。応答の送信に失敗しても走る。
 export type Reply = { content: string; after?: () => void };
 
-// Discord の応答 (content) の上限。
-const MAX_CONTENT_LENGTH = 2000;
 const TRUNCATED_NOTICE = "\n(長いので以降を省いた。)";
 
 // 上限を超える応答は、editReply が拒まれないよう末尾を切り、省いた旨を付ける。
 function fitContent(content: string): string {
-  if (content.length <= MAX_CONTENT_LENGTH) {
+  if (content.length <= CONTENT_LIMIT) {
     return content;
   }
   // 切れ目がサロゲートペアの途中なら、truncate が 1 つ手前で切る。
   return (
-    truncate(content, MAX_CONTENT_LENGTH - TRUNCATED_NOTICE.length) +
+    truncate(content, CONTENT_LIMIT - TRUNCATED_NOTICE.length) +
     TRUNCATED_NOTICE
   );
 }
 
+// autocomplete の候補。value は絞り込みと handler に届く値で、description は表示名に添える。
+export type Candidate = { value: string; description?: string };
+
 // 文字列の必須引数。name は Discord の制約 (小文字、1〜32 文字) に従う。検査は builder の setName が行う。
-export type StringOption = { name: string; description: string };
+// candidates を持つ引数は autocomplete になる。3 秒以内に応答する必要があるので、同期の関数に限る。
+// 候補は強制されないので、候補に無い値も handler に届く。
+export type StringOption<Env> = {
+  name: string;
+  description: string;
+  candidates?: (env: Env) => readonly Candidate[];
+};
 
 export type Context<Env> = {
   env: Env;
   // thread の中で打った場合は thread の場所になる。
   place: Place;
+  // 実行者の ID。
+  userId: string;
   // 宣言した引数の値を返す。宣言に無い名前は throw する。
   option(name: string): string;
   // after を渡すと、応答を送る試行の後に呼ぶ。応答の送信に失敗しても呼ぶ。
@@ -44,8 +53,13 @@ export type Handler<Env> = (c: Context<Env>) => Promise<Reply>;
 // 振り分けが使う interaction のメンバだけを持つ型。テストで素のオブジェクトを渡すため。
 export type CommandInteraction = {
   channelId: string;
+  user: { id: string };
   // thread が cache に無いと null になる。
-  channel: { isThread(): boolean; parentId?: string | null } | null;
+  channel: {
+    isThread(): boolean;
+    parentId?: string | null;
+    type: number;
+  } | null;
   options: {
     getSubcommandGroup(required: false): string | null;
     getSubcommand(): string;
@@ -55,11 +69,35 @@ export type CommandInteraction = {
   editReply(options: { content: string }): Promise<unknown>;
 };
 
+// autocomplete の振り分けが使う interaction のメンバだけを持つ型。
+export type AutocompleteInteraction = {
+  responded: boolean;
+  options: {
+    getSubcommandGroup(required: false): string | null;
+    getSubcommand(): string;
+    getFocused(getFull: true): { name: string; value: string };
+  };
+  respond(choices: { name: string; value: string }[]): Promise<unknown>;
+};
+
+// autocomplete の候補の上限と、1 つの名前の長さの上限 (Discord の制約)。
+const MAX_CHOICES = 25;
+const MAX_CHOICE_LENGTH = 100;
+
+// 候補の表示名。説明があれば添え、上限を超えたら 99 文字に切って … を付ける。
+function choiceName(value: string, description: string | undefined): string {
+  const name = description === undefined ? value : `${value} — ${description}`;
+  if (name.length <= MAX_CHOICE_LENGTH) {
+    return name;
+  }
+  return `${truncate(name, MAX_CHOICE_LENGTH - 1)}…`;
+}
+
 type Entry<Env extends { logger: Logger }> =
   | {
       kind: "command";
       description: string;
-      options: readonly StringOption[];
+      options: readonly StringOption<Env>[];
       handler: Handler<Env>;
     }
   | { kind: "group"; description: string; sub: Commands<Env> };
@@ -78,13 +116,13 @@ export class Commands<Env extends { logger: Logger }> {
   command(
     name: string,
     description: string,
-    options: readonly StringOption[],
+    options: readonly StringOption<Env>[],
     handler: Handler<Env>,
   ): this;
   command(
     name: string,
     description: string,
-    third: Handler<Env> | readonly StringOption[],
+    third: Handler<Env> | readonly StringOption<Env>[],
     fourth?: Handler<Env>,
   ): this {
     if (typeof third === "function") {
@@ -147,23 +185,27 @@ export function slashCommand<Env extends { logger: Logger }>(
   // 振り分けの表。鍵は「stop」「scheduler list」の形で、ログの項目にもそのまま使う。
   const table = new Map<
     string,
-    { handler: Handler<Env>; options: readonly StringOption[] }
+    { handler: Handler<Env>; options: readonly StringOption<Env>[] }
   >();
 
   // サブコマンドを描く。引数は全て必須の文字列である。
   const describe = (
     subcommand: SlashCommandSubcommandBuilder,
     subName: string,
-    entry: { description: string; options: readonly StringOption[] },
+    entry: { description: string; options: readonly StringOption<Env>[] },
   ) => {
     subcommand.setName(subName).setDescription(entry.description);
     for (const option of entry.options) {
-      subcommand.addStringOption((o) =>
-        o
-          .setName(option.name)
+      subcommand.addStringOption((o) => {
+        o.setName(option.name)
           .setDescription(option.description)
-          .setRequired(true),
-      );
+          .setRequired(true);
+        // 候補を持つ引数にだけ autocomplete を立てる。持たない引数の定義は変えない。
+        if (option.candidates !== undefined) {
+          o.setAutocomplete(true);
+        }
+        return o;
+      });
     }
     return subcommand;
   };
@@ -208,15 +250,25 @@ export function slashCommand<Env extends { logger: Logger }>(
     handler(env: Env): (interaction: Interaction) => Promise<void> {
       const { logger } = env;
 
+      // 表の鍵を作る。「stop」「scheduler list」の形。
+      const keyOf = (interaction: {
+        options: {
+          getSubcommandGroup(required: false): string | null;
+          getSubcommand(): string;
+        };
+      }): string => {
+        const group = interaction.options.getSubcommandGroup(false);
+        const subName = interaction.options.getSubcommand();
+        return group === null ? subName : `${group} ${subName}`;
+      };
+
       const dispatch = async (
         interaction: CommandInteraction,
       ): Promise<void> => {
         // 応答は 3 秒以内に要るので、処理の前に defer する。結果は本人にだけ見せる。
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-        const group = interaction.options.getSubcommandGroup(false);
-        const subName = interaction.options.getSubcommand();
-        const key = group === null ? subName : `${group} ${subName}`;
+        const key = keyOf(interaction);
 
         const run = table.get(key);
         if (run === undefined) {
@@ -240,6 +292,7 @@ export function slashCommand<Env extends { logger: Logger }>(
           const reply = await run.handler({
             env,
             place: placeOf(interaction.channelId, interaction.channel),
+            userId: interaction.user.id,
             option: (optionName) => {
               const value = values.get(optionName);
               if (value === undefined) {
@@ -276,19 +329,65 @@ export function slashCommand<Env extends { logger: Logger }>(
         }
       };
 
+      // autocomplete に候補を返す。defer は無い。入力値は機微になりうるのでログに載せない。
+      const complete = async (
+        interaction: AutocompleteInteraction,
+      ): Promise<void> => {
+        const key = keyOf(interaction);
+        try {
+          const focused = interaction.options.getFocused(true);
+          const candidates = table
+            .get(key)
+            ?.options.find((o) => o.name === focused.name)?.candidates;
+          if (candidates === undefined) {
+            await interaction.respond([]);
+            return;
+          }
+          const typed = focused.value.toLowerCase();
+          const choices = candidates(env)
+            .filter(
+              ({ value }) =>
+                value.length <= MAX_CHOICE_LENGTH &&
+                value.toLowerCase().includes(typed),
+            )
+            .slice(0, MAX_CHOICES)
+            .map(({ value, description }) => ({
+              name: choiceName(value, description),
+              value,
+            }));
+          await interaction.respond(choices);
+        } catch (error) {
+          logger.error("候補の応答に失敗した。", {
+            err: error,
+            "todaimori.discord.command.subcommand": key,
+          });
+          if (!interaction.responded) {
+            try {
+              await interaction.respond([]);
+            } catch {
+              // 空の応答も失敗したら、これ以上できない。
+            }
+          }
+        }
+      };
+
       return async (interaction) => {
         if (
-          !interaction.isChatInputCommand() ||
-          interaction.commandName !== name
+          interaction.isChatInputCommand() &&
+          interaction.commandName === name
         ) {
-          logger.warn("対応する処理が無い interaction を受け取った。", {
-            "todaimori.discord.interaction.type": interactionTypeName(
-              interaction.type,
-            ),
-          });
+          await dispatch(interaction);
           return;
         }
-        await dispatch(interaction);
+        if (interaction.isAutocomplete() && interaction.commandName === name) {
+          await complete(interaction);
+          return;
+        }
+        logger.warn("対応する処理が無い interaction を受け取った。", {
+          "todaimori.discord.interaction.type": interactionTypeName(
+            interaction.type,
+          ),
+        });
       };
     },
   };

@@ -1,5 +1,6 @@
 import type { ServerEvent } from "@ansanloms/todaimori-server";
 import { EventSourceParserStream } from "eventsource-parser/stream";
+import { messageOf } from "../error-message.ts";
 import type { Logger } from "../logger.ts";
 
 // 他のディレクトリが server の型を使うときは、ここを経由する。
@@ -11,6 +12,8 @@ const knownTypes: Record<ServerEvent["type"], true> = {
   "conversation.idle": true,
   "conversation.updated": true,
   "message.created": true,
+  "message.delta": true,
+  "message.posted": true,
   failure: true,
   "approval.requested": true,
   "approval.resolved": true,
@@ -121,10 +124,6 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
       },
     );
   });
-}
-
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 // GET /events (SSE) を購読する。切断と無通信では間隔を置いて繋ぎ直す。
@@ -243,7 +242,7 @@ export function subscribeEvents(
       }
       return idled === "body"
         ? `${idleTimeoutMs}ms 無通信だった`
-        : describeError(error);
+        : messageOf(error);
     } finally {
       clearTimeout(idleTimer);
       ac.abort();

@@ -72,6 +72,19 @@ test("ファイルの定義を、ID と input・schedule・once だけで put �
   assert.deepEqual(result.errors, []);
 });
 
+test("description を持つ定義を同期しても、put の body に description を載せない", async () => {
+  const { api, puts } = setup([]);
+
+  await syncSchedulers({
+    api,
+    idPrefix: "d",
+    definitions: new Map([["a", { ...def("a"), description: "朝の通知" }]]),
+  });
+
+  assert.equal(puts.length, 1);
+  assert.equal("description" in (puts[0].body as object), false);
+});
+
 test("接頭辞を持ちファイルに無い定義だけを remove する", async () => {
   const { api, removes } = setup([
     "d:keep",

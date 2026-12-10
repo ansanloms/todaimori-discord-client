@@ -32,13 +32,16 @@ test("channel: guild と channel の変数を返し、type は text", async () =
     logger,
   );
 
-  assert.deepEqual(await vars.forPlace({ kind: "channel", channelId: "c1" }), {
-    "discord.guild.id": "g1",
-    "discord.guild.name": "ギルド",
-    "discord.channel.id": "c1",
-    "discord.channel.name": "dev",
-    "discord.channel.type": "text",
-  });
+  assert.deepEqual(
+    await vars.forPlace({ kind: "channel", channelId: "c1", voice: false }),
+    {
+      "discord.guild.id": "g1",
+      "discord.guild.name": "ギルド",
+      "discord.channel.id": "c1",
+      "discord.channel.name": "dev",
+      "discord.channel.type": "text",
+    },
+  );
   assert.equal(logs().length, 0);
 });
 
@@ -87,7 +90,11 @@ test("cache に無い channel は名前を空にして warn を 1 行出し、fe
   const { logger, byLevel } = collectingLogger("DEBUG");
   const vars = discordTemplateVars(fakeClient({}), { guildId: "g1" }, logger);
 
-  const result = await vars.forPlace({ kind: "channel", channelId: "c1" });
+  const result = await vars.forPlace({
+    kind: "channel",
+    channelId: "c1",
+    voice: false,
+  });
 
   assert.equal(result["discord.channel.name"], "");
   assert.equal(result["discord.channel.id"], "c1");
@@ -104,7 +111,11 @@ test("名前を持たない channel も空にして warn を出す", async () =>
     logger,
   );
 
-  const result = await vars.forPlace({ kind: "channel", channelId: "c1" });
+  const result = await vars.forPlace({
+    kind: "channel",
+    channelId: "c1",
+    voice: false,
+  });
 
   assert.equal(result["discord.channel.name"], "");
   assert.equal(byLevel("WARN").length, 1);

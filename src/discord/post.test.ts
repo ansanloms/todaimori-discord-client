@@ -5,12 +5,7 @@ import { collectingLogger } from "../testing/logs.ts";
 import type { Client } from "discord.js";
 import { type ChannelLookup, createPoster, discordChannels } from "./post.ts";
 import { createSpeakers } from "./speakers.ts";
-
-async function flush() {
-  for (let i = 0; i < 20; i++) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
-}
+import { flush } from "../testing/flush.ts";
 
 const config = {} as never;
 

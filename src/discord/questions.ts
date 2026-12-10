@@ -14,10 +14,13 @@ import type { PendingEntry, PendingTable } from "./pending.ts";
 import {
   RETRY_NOTICE,
   NO_CHANNEL_QUESTION_COMMENT,
+  autoRefuse,
   createOrphanSettlers,
   createRewriter,
   ephemeral,
+  postTracked,
   reportAnswer,
+  settleEvent,
   usableEntry,
 } from "./pendingPost.ts";
 import type { InvalidOutcome } from "./pendingPost.ts";
@@ -77,33 +80,20 @@ export function createQuestions(options: QuestionsOptions): Questions {
 
   // 投稿先の無い会話の質問を断る。失敗してもログに残すだけで、投げない。
   const autoDecline = (questionId: string, conversationId: string): void => {
-    const fields = {
-      "todaimori.conversation.id": conversationId,
-      "todaimori.question.id": questionId,
-    };
-    answers
-      .answerQuestion(questionId, {
-        answer: "decline",
-        comment: NO_CHANNEL_QUESTION_COMMENT,
-      })
-      .then(
-        (result) => {
-          if (result.status === 204) {
-            logger.info("投稿先の無い定期実行の質問を断った。", fields);
-          } else {
-            logger.warn("投稿先の無い定期実行の質問を断れなかった。", {
-              ...fields,
-              "http.response.status_code": result.status,
-            });
-          }
-        },
-        (error: unknown) => {
-          logger.error("投稿先の無い定期実行の質問を断れなかった。", {
-            ...fields,
-            err: error,
-          });
-        },
-      );
+    autoRefuse({
+      logger,
+      send: () =>
+        answers.answerQuestion(questionId, {
+          answer: "decline",
+          comment: NO_CHANNEL_QUESTION_COMMENT,
+        }),
+      fields: {
+        "todaimori.conversation.id": conversationId,
+        "todaimori.question.id": questionId,
+      },
+      done: "投稿先の無い定期実行の質問を断った。",
+      failed: "投稿先の無い定期実行の質問を断れなかった。",
+    });
   };
 
   const onRequested = (question: Question, duplicate: boolean) => {
@@ -140,29 +130,24 @@ export function createQuestions(options: QuestionsOptions): Questions {
       conversationId,
       channelId,
     });
-    poster
-      .run(conversationId, channelId, async (channel) => {
-        const messageId = await channel.post({
-          content: questionContent(question, draft),
-          components: questionComponents(key, question, draft),
-        });
-        table.setMessageId(key, messageId);
-        logger.debug("質問を投稿した。", {
-          "todaimori.conversation.id": conversationId,
-          "todaimori.question.id": question.id,
-        });
-      })
-      .then(
-        (posted) => {
-          if (!posted) {
-            // 答えは期限切れに任せる。
-            table.delete(key);
-          }
-        },
-        (error: unknown) => {
-          logger.error("質問の投稿の後始末に失敗した。", { err: error });
-        },
-      );
+    postTracked({
+      poster,
+      table,
+      logger,
+      key,
+      conversationId,
+      channelId,
+      message: () => ({
+        content: questionContent(question, draft),
+        components: questionComponents(key, question, draft),
+      }),
+      postedMessage: "質問を投稿した。",
+      postedFields: {
+        "todaimori.conversation.id": conversationId,
+        "todaimori.question.id": question.id,
+      },
+      cleanupFailedMessage: "質問の投稿の後始末に失敗した。",
+    });
   };
 
   const onEvent: Questions["onEvent"] = (event, state) => {
@@ -175,25 +160,23 @@ export function createQuestions(options: QuestionsOptions): Questions {
         event.type === "question.resolved" ||
         event.type === "question.rejected"
       ) {
-        const entry = table.findByServerId("question", event.question.id);
-        if (entry === undefined) {
-          logger.debug("投稿していない質問の解決を無視した。", {
-            "todaimori.question.id": event.question.id,
-          });
-          return;
-        }
-        if (event.type === "question.resolved") {
-          rewriter.settle(entry.key, {
-            kind: "resolved",
-            answers: event.answers,
-          });
-        } else {
-          rewriter.settle(entry.key, {
-            kind: "rejected",
-            reason: event.reason,
-            comment: event.comment,
-          });
-        }
+        settleEvent({
+          table,
+          rewriter,
+          logger,
+          kind: "question",
+          id: event.question.id,
+          outcome:
+            event.type === "question.resolved"
+              ? { kind: "resolved", answers: event.answers }
+              : {
+                  kind: "rejected",
+                  reason: event.reason,
+                  comment: event.comment,
+                },
+          ignoredMessage: "投稿していない質問の解決を無視した。",
+          ignoredFields: { "todaimori.question.id": event.question.id },
+        });
       }
     } catch (error) {
       logger.error("質問のイベントの処理に失敗した。", {

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  definitionSummaries,
   loadSettings,
   PERMISSION_MODES,
   parseConversationFileName,
@@ -23,6 +24,10 @@ test("conversations の general.md は general になる", () => {
   assert.deepEqual(parseConversationFileName("general.md"), {
     kind: "general",
   });
+});
+
+test("conversations の vc.md は vc になる", () => {
+  assert.deepEqual(parseConversationFileName("vc.md"), { kind: "vc" });
 });
 
 test("conversations のファイル名が ID だけなら channel になる", () => {
@@ -286,6 +291,43 @@ test("loadSettings は定期実行の名前の重複を報告する", async () =
     },
     async (dir) => {
       await assert.rejects(() => loadSettings(dir, "discord"), /重複/);
+    },
+  );
+});
+
+test("loadSettings は vc.md を読み、無ければ null にする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md": "---\neffort: low\n---\n音声\n",
+    },
+    async (dir) => {
+      const settings = await loadSettings(dir, "discord");
+
+      assert.equal(settings.warnings.length, 0);
+      assert.equal(settings.conversations.vc?.effort, "low");
+      assert.equal(settings.conversations.vc?.model, undefined);
+      assert.equal(settings.conversations.vc?.body, "音声");
+    },
+  );
+  await withConfigDir({ "conversations/general.md": GENERAL }, async (dir) => {
+    const settings = await loadSettings(dir, "discord");
+
+    assert.equal(settings.conversations.vc, null);
+  });
+});
+
+test("loadSettings は vc.md の未知のキーをエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md": "---\nfoo: true\n---\n",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        /vc\.md.*未知のキー foo/,
+      );
     },
   );
 });
@@ -599,6 +641,7 @@ test("examples/config をそのまま読み込める", async () => {
   assert.equal(settings.warnings.length, 0);
   assert.ok(settings.conversations.channels.has("123456789012345678"));
   assert.ok(settings.conversations.threads.has("123456789012345678"));
+  assert.equal(settings.conversations.vc?.effort, "low");
   assert.equal(
     settings.schedulers.definitions.get("morning")?.mode,
     "conversation",
@@ -607,6 +650,8 @@ test("examples/config をそのまま読み込める", async () => {
   assert.equal(report?.mode, "ephemeral");
   assert.equal(report?.channel, "123456789012345678");
   assert.ok(settings.tasks.definitions.has("review-pr"));
+  assert.equal(settings.conversations.vc?.autoJoin, true);
+  assert.equal(settings.conversations.vc?.stt?.language, "ja");
 });
 
 test("会話の skill の例をそのまま読み込める", async () => {
@@ -636,10 +681,20 @@ test("会話の skill の例をそのまま読み込める", async () => {
     const thread = settings.conversations.threads.get("123456789012345679");
     assert.equal(thread?.model, "example-model-large");
     assert.equal(thread?.effort, "high");
+    assert.equal(settings.conversations.vc?.effort, "low");
+    assert.equal(settings.conversations.vc?.mention, false);
+    assert.equal(settings.conversations.vc?.autoJoin, true);
+    assert.equal(settings.conversations.vc?.stt?.language, "ja");
+    assert.equal(settings.conversations.vc?.stt?.boilerplates?.length, 9);
+    assert.equal(settings.conversations.vc?.voicevox?.speaker, 3);
+    assert.equal(settings.conversations.vc?.chat?.response, true);
+    const room = settings.conversations.channels.get("123456789012345680");
+    assert.equal(room?.autoJoin, true);
+    assert.equal(room?.stt, undefined);
   });
 
   const skillText = await readFile(path.join(skillDir, "SKILL.md"), "utf8");
-  assert.equal(exampleNames.length, 3);
+  assert.equal(exampleNames.length, 5);
   for (const name of exampleNames) {
     assert.ok(
       skillText.includes(`](examples/${name})`),
@@ -1322,3 +1377,481 @@ test("loadSettings は task の permissionMode の不正な値をエラーにす
     },
   );
 });
+
+test("loadSettings は task の description を読み込み、書かなければ項目を作らない", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/a.md": "---\ndescription: 変更を読み直す\n---\n本文",
+      "tasks/b.md": "本文",
+    },
+    async (dir) => {
+      const { tasks } = await loadSettings(dir, "discord");
+
+      assert.equal(tasks.definitions.get("a")?.description, "変更を読み直す");
+      assert.equal("description" in (tasks.definitions.get("b") ?? {}), false);
+    },
+  );
+});
+
+test("loadSettings は定期実行の description を ephemeral と conversation の両方で読み込む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "schedulers/a.md": "---\nschedule: s\ndescription: 朝の通知\n---\n本文",
+      "schedulers/b.md":
+        '---\nschedule: s\nmode: conversation\nchannel: "1"\ndescription: 会話への通知\n---\n本文',
+      "schedulers/c.md": "---\nschedule: s\n---\n本文",
+    },
+    async (dir) => {
+      const { schedulers } = await loadSettings(dir, "discord");
+
+      assert.equal(schedulers.definitions.get("a")?.description, "朝の通知");
+      assert.equal(
+        schedulers.definitions.get("b")?.description,
+        "会話への通知",
+      );
+      assert.equal(
+        "description" in (schedulers.definitions.get("c") ?? {}),
+        false,
+      );
+    },
+  );
+});
+
+test("loadSettings は文字列でない・空・複数行の description をエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/a.md": "---\ndescription: 1\n---\n本文",
+      "tasks/b.md": '---\ndescription: "  "\n---\n本文',
+      "tasks/c.md": '---\ndescription: "一行目\\n二行目"\n---\n本文',
+      "schedulers/d.md":
+        "---\nschedule: s\ndescription: |\n  あ\n  い\n---\n本文",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) =>
+          /tasks\/a\.md.*description は空でない文字列/.test(error.message) &&
+          /tasks\/b\.md.*description は空でない文字列/.test(error.message) &&
+          /tasks\/c\.md.*description は 1 行である必要がある。/.test(
+            error.message,
+          ) &&
+          /schedulers\/d\.md.*description は 1 行である必要がある。/.test(
+            error.message,
+          ),
+      );
+    },
+  );
+});
+
+test("loadSettings は行区切りの文字を含む description をエラーにし、tab は通す", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/a.md": '---\ndescription: "a\\rb"\n---\n本文',
+      "tasks/b.md": '---\ndescription: "a\\u2028b"\n---\n本文',
+      "schedulers/c.md": '---\nschedule: s\ndescription: "a\\rb"\n---\n本文',
+      "schedulers/d.md":
+        '---\nschedule: s\ndescription: "a\\u2028b"\n---\n本文',
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) =>
+          /tasks\/a\.md.*description は 1 行である必要がある。/.test(
+            error.message,
+          ) &&
+          /tasks\/b\.md.*description は 1 行である必要がある。/.test(
+            error.message,
+          ) &&
+          /schedulers\/c\.md.*description は 1 行である必要がある。/.test(
+            error.message,
+          ) &&
+          /schedulers\/d\.md.*description は 1 行である必要がある。/.test(
+            error.message,
+          ),
+      );
+    },
+  );
+
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "tasks/general.md": TASK_GENERAL,
+      "tasks/a.md": '---\ndescription: "a\\tb"\n---\n本文',
+    },
+    async (dir) => {
+      const { tasks } = await loadSettings(dir, "discord");
+
+      assert.equal(tasks.definitions.get("a")?.description, "a\tb");
+    },
+  );
+});
+
+test("loadSettings は tasks/general.md の複数行の description を未知のキーの誤りだけにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "tasks/general.md": "---\ndescription: |\n  あ\n  い\n---\n共通",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) =>
+          /tasks\/general\.md.*未知のキー description/.test(error.message) &&
+          !error.message.includes("1 行である必要がある"),
+      );
+    },
+  );
+});
+
+test("loadSettings は general.md の description を未知のキーとしてエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": "---\ndescription: x\n---\n共通",
+      "tasks/general.md": "---\ndescription: x\n---\n共通",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) =>
+          /schedulers\/general\.md.*未知のキー description/.test(
+            error.message,
+          ) && /tasks\/general\.md.*未知のキー description/.test(error.message),
+      );
+    },
+  );
+});
+
+test("definitionSummaries は名前の辞書順で返し、description が無い定義では項目を省く", () => {
+  const summaries = definitionSummaries(
+    new Map([
+      ["b", { description: "説明" }],
+      ["a1", {}],
+      ["a", {}],
+    ]),
+  );
+
+  assert.deepEqual(summaries, [
+    { name: "a" },
+    { name: "a1" },
+    { name: "b", description: "説明" },
+  ]);
+  assert.equal("description" in summaries[0], false);
+});
+
+test("loadSettings は vc.md と個別ファイルで音声のキーを書いた分だけ持つ", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md":
+        "---\nautoJoin: true\nstt:\n  language: en\n  boilerplates:\n    - 次回もお楽しみに\nvoicevox:\n  speaker: 8\n  speedScale: 1.2\nchat:\n  response: false\n---\n",
+      "conversations/room.123456789012345678.md":
+        "---\nautoJoin: false\nstt:\n  segmentOverrunSec: 0.5\n---\n",
+      "conversations/plain.123456789012345679.md": "本文",
+    },
+    async (dir) => {
+      const { conversations } = await loadSettings(dir, "discord");
+      assert.deepEqual(conversations.vc?.autoJoin, true);
+      assert.deepEqual(conversations.vc?.stt, {
+        language: "en",
+        boilerplates: ["次回もお楽しみに"],
+      });
+      assert.deepEqual(conversations.vc?.voicevox, {
+        speaker: 8,
+        speedScale: 1.2,
+      });
+      assert.deepEqual(conversations.vc?.chat, { response: false });
+      const own = conversations.channels.get("123456789012345678");
+      assert.equal(own?.autoJoin, false);
+      assert.deepEqual(own?.stt, { segmentOverrunSec: 0.5 });
+      assert.equal(own?.voicevox, undefined);
+      assert.equal(own?.chat, undefined);
+      const plain = conversations.channels.get("123456789012345679");
+      for (const key of ["autoJoin", "stt", "voicevox", "chat"] as const) {
+        assert.equal(key in (plain ?? {}), false);
+      }
+    },
+  );
+});
+
+test("loadSettings は general.md の音声のキーを未知のキーとしてエラーにする", async () => {
+  for (const key of ["autoJoin: true", "stt:\n  language: en"]) {
+    await withConfigDir(
+      { "conversations/general.md": `---\nmodel: m\neffort: e\n${key}\n---\n` },
+      async (dir) => {
+        await assert.rejects(
+          () => loadSettings(dir, "discord"),
+          /general\.md.*未知のキー/,
+        );
+      },
+    );
+  }
+});
+
+test("loadSettings は thread のファイルの音声のキーを未知のキーとしてエラーにする", async () => {
+  for (const key of ["autoJoin", "stt", "voicevox", "chat"]) {
+    await withConfigDir(
+      {
+        "conversations/general.md": GENERAL,
+        "conversations/room.123456789012345678.thread.md": `---\n${key}: true\n---\n`,
+      },
+      async (dir) => {
+        await assert.rejects(
+          () => loadSettings(dir, "discord"),
+          new RegExp(`thread\\.md.*未知のキー ${key}`),
+        );
+      },
+    );
+  }
+});
+
+test("loadSettings は個別ファイルの音声のキーの誤りも、そのパスつきでエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/room.123456789012345678.md": "---\nautoJoin: 1\n---\n",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        /room\.123456789012345678\.md.*autoJoin は真偽値/,
+      );
+    },
+  );
+});
+
+test("loadSettings は autoJoin が真偽値でなければエラーを投げる", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md": "---\nautoJoin: yes please\n---\n",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        /vc\.md.*autoJoin は真偽値/,
+      );
+    },
+  );
+});
+
+test("loadSettings は stt の項目を省けば、その項目を持たない", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md": "---\nstt:\n  language: en\n---\n",
+    },
+    async (dir) => {
+      const { conversations } = await loadSettings(dir, "discord");
+      assert.deepEqual(conversations.vc?.stt, { language: "en" });
+    },
+  );
+});
+
+test("loadSettings は voicevox の項目を省けば、その項目を持たない", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md": "---\nvoicevox:\n  speedScale: 1.5\n---\n",
+    },
+    async (dir) => {
+      const { conversations } = await loadSettings(dir, "discord");
+      assert.deepEqual(conversations.vc?.voicevox, { speedScale: 1.5 });
+    },
+  );
+});
+
+test("loadSettings は voicevox の 4 項目をすべて読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md":
+        "---\nvoicevox:\n  speaker: 8\n  speedScale: 1.2\n  pitchScale: -0.05\n  intonationScale: 0.9\n---\n",
+    },
+    async (dir) => {
+      const { conversations } = await loadSettings(dir, "discord");
+      assert.deepEqual(conversations.vc?.voicevox, {
+        speaker: 8,
+        speedScale: 1.2,
+        pitchScale: -0.05,
+        intonationScale: 0.9,
+      });
+    },
+  );
+});
+
+test("loadSettings は chat の項目を省けば、その項目を持たない", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md": "---\nchat:\n  response: false\n---\n",
+    },
+    async (dir) => {
+      const { conversations } = await loadSettings(dir, "discord");
+      assert.deepEqual(conversations.vc?.chat, { response: false });
+    },
+  );
+});
+
+test("loadSettings は chat の transcript と response を読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md":
+        "---\nchat:\n  transcript: false\n  response: true\n---\n",
+    },
+    async (dir) => {
+      const { conversations } = await loadSettings(dir, "discord");
+      assert.deepEqual(conversations.vc?.chat, {
+        transcript: false,
+        response: true,
+      });
+    },
+  );
+});
+
+test("loadSettings は voices/ が残っていたら、読まない旨の警告を 1 件出す", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "voices/general.md": "---\nautoJoin: true\n---\n",
+      "voices/other.md": "本文",
+    },
+    async (dir) => {
+      const { warnings, conversations } = await loadSettings(dir, "discord");
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], /voices.*読まない/);
+      assert.equal(conversations.vc, null);
+    },
+  );
+  await withConfigDir({ "conversations/general.md": GENERAL }, async (dir) => {
+    const { warnings } = await loadSettings(dir, "discord");
+    assert.equal(warnings.length, 0);
+  });
+});
+
+for (const [name, frontmatter, pattern] of [
+  ["voicevox が mapping でない", "voicevox: 3", /voicevox は mapping/],
+  [
+    "voicevox に未知のキーがある",
+    "voicevox:\n  foo: 1",
+    /voicevox に未知のキー foo/,
+  ],
+  [
+    "voicevox.speaker が負の数",
+    "voicevox:\n  speaker: -1",
+    /voicevox\.speaker は 0 以上の整数/,
+  ],
+  [
+    "voicevox.speaker が整数でない",
+    "voicevox:\n  speaker: 1.5",
+    /voicevox\.speaker は 0 以上の整数/,
+  ],
+  [
+    "voicevox.speedScale が数値でない",
+    "voicevox:\n  speedScale: fast",
+    /voicevox\.speedScale は有限の数値/,
+  ],
+  [
+    "voicevox.pitchScale が有限でない",
+    "voicevox:\n  pitchScale: .inf",
+    /voicevox\.pitchScale は有限の数値/,
+  ],
+] as const) {
+  test(`loadSettings は ${name}とエラーを投げる`, async () => {
+    await withConfigDir(
+      {
+        "conversations/general.md": GENERAL,
+        "conversations/vc.md": `---\n${frontmatter}\n---\n`,
+      },
+      async (dir) => {
+        await assert.rejects(
+          () => loadSettings(dir, "discord"),
+          new RegExp(`vc\\.md.*${pattern.source}`),
+        );
+      },
+    );
+  });
+}
+
+for (const [name, frontmatter, pattern] of [
+  ["stt が mapping でない", "stt: ja", /stt は mapping/],
+  ["stt に未知のキーがある", "stt:\n  foo: 1", /stt に未知のキー foo/],
+  [
+    "stt.language が文字列でない",
+    "stt:\n  language: 1",
+    /stt\.language は空でない文字列/,
+  ],
+  [
+    "stt.segmentOverrunSec が負の数",
+    "stt:\n  segmentOverrunSec: -1",
+    /stt\.segmentOverrunSec は 0 以上の有限の数値/,
+  ],
+  [
+    "stt.boilerplates が配列でない",
+    "stt:\n  boilerplates: abc",
+    /stt\.boilerplates は空でない文字列の配列/,
+  ],
+  [
+    "stt.boilerplates に空の文字列がある",
+    'stt:\n  boilerplates:\n    - ""',
+    /stt\.boilerplates は空でない文字列の配列/,
+  ],
+] as const) {
+  test(`loadSettings は ${name}とエラーを投げる`, async () => {
+    await withConfigDir(
+      {
+        "conversations/general.md": GENERAL,
+        "conversations/vc.md": `---\n${frontmatter}\n---\n`,
+      },
+      async (dir) => {
+        await assert.rejects(
+          () => loadSettings(dir, "discord"),
+          new RegExp(`vc\\.md.*${pattern.source}`),
+        );
+      },
+    );
+  });
+}
+
+for (const [name, frontmatter, pattern] of [
+  ["chat が mapping でない", "chat: true", /chat は mapping/],
+  ["chat に未知のキーがある", "chat:\n  foo: 1", /chat に未知のキー foo/],
+  [
+    "chat.transcript が真偽値でない",
+    'chat:\n  transcript: "no"',
+    /chat\.transcript は真偽値/,
+  ],
+  [
+    "chat.response が真偽値でない",
+    "chat:\n  response: 1",
+    /chat\.response は真偽値/,
+  ],
+] as const) {
+  test(`loadSettings は ${name}とエラーを投げる`, async () => {
+    await withConfigDir(
+      {
+        "conversations/general.md": GENERAL,
+        "conversations/vc.md": `---\n${frontmatter}\n---\n`,
+      },
+      async (dir) => {
+        await assert.rejects(
+          () => loadSettings(dir, "discord"),
+          new RegExp(`vc\\.md.*${pattern.source}`),
+        );
+      },
+    );
+  });
+}

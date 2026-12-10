@@ -2,7 +2,11 @@ import type { InferRequestType } from "hono/client";
 import type { Notice } from "../discord/notice.ts";
 import type { Logger, LogAttributes } from "../logger.ts";
 import type { Api } from "../server/api.ts";
-import { DEFAULT_REQUEST_TIMEOUT_MS, readDetail } from "../server/http.ts";
+import {
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  readDetail,
+  timeoutInit,
+} from "../server/http.ts";
 import { PERMISSION_MODES, type PermissionMode } from "../settings/load.ts";
 import type { ResolvedConversation } from "../settings/resolve.ts";
 import type { PreparedFile } from "./files.ts";
@@ -58,6 +62,8 @@ export type SendRequest = {
   files?: PreparedFile[];
   // 入力が起こす実行のイベントに server が載せて返す印。省けば送らない。
   correlationId?: string;
+  // 利用者の発言ではない入力 (定期実行の発火等)。true のときだけ送る。
+  synthetic?: boolean;
   // ログに足す項目 (todaimori.discord.message.id 等)。
   context: LogAttributes;
 };
@@ -161,11 +167,19 @@ export function createSender(options: SenderOptions): Sender {
         param: { id },
         json: { config },
       },
-      { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
+      timeoutInit(requestTimeoutMs),
     );
 
   const deliver = async (request: SendRequest): Promise<SendResult> => {
-    const { id, config, text, files = [], correlationId, context } = request;
+    const {
+      id,
+      config,
+      text,
+      files = [],
+      correlationId,
+      synthetic,
+      context,
+    } = request;
     try {
       const put = await putConversation(id, config);
       if (put.status !== 200 && put.status !== 201) {
@@ -190,9 +204,10 @@ export function createSender(options: SenderOptions): Sender {
             text,
             ...(files.length === 0 ? {} : { files }),
             ...(correlationId === undefined ? {} : { correlationId }),
+            ...(synthetic === true ? { synthetic } : {}),
           },
         },
-        { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
+        timeoutInit(requestTimeoutMs),
       );
       if (post.status !== 202) {
         const detail = await readDetail(post);

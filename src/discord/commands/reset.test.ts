@@ -1,52 +1,18 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { InteractionType } from "discord.js";
 import type { ResetOutcome } from "../../bridge/input.ts";
-import { slashCommand } from "../slash.ts";
 import { reset } from "./reset.ts";
-import { collectingLogger } from "../../testing/logs.ts";
-
-function fakeInteraction(channelId = "channel-1", channel: unknown = null) {
-  const deferReply = mock.fn(async (_options: unknown) => {});
-  const editReply = mock.fn(async (_options: unknown) => {});
-  const interaction: any = {
-    type: InteractionType.ApplicationCommand,
-    channelId,
-    channel,
-    commandName: "todaimori",
-    isChatInputCommand: () => true,
-    options: {
-      getSubcommandGroup: () => null,
-      getSubcommand: () => "reset",
-    },
-    deferReply,
-    editReply,
-  };
-  return { interaction, editReply };
-}
+import {
+  fakeInteraction as fakeInteractionOf,
+  setupCommand,
+} from "./fixture.ts";
 
 function setup(resetConversation: (place: any) => Promise<ResetOutcome>) {
-  const logger = collectingLogger("DEBUG").logger;
-  const handle = slashCommand(
-    "todaimori",
-    "todaimori を操作する。",
-    reset,
-  ).handler({
-    logger,
-    idPrefix: "prefix",
-    stopConversation: async () => 204,
-    resetConversation,
-    conversationStatus: () => {
-      throw new Error("未使用である。");
-    },
-    listSchedulers: async () => ({ status: 200, items: [] }),
-    triggerScheduler: async () => 204,
-    runTask: async () => ({ kind: "ok" }),
-    listTasks: () => [],
-    restart: () => {},
-  });
-  return { handle };
+  return setupCommand(reset, { resetConversation });
 }
+
+const fakeInteraction = (channelId?: string, channel?: unknown) =>
+  fakeInteractionOf({ subcommand: "reset", channelId, channel });
 
 test("resetConversation に c.place が渡る", async () => {
   const resetConversation = mock.fn(
@@ -59,6 +25,7 @@ test("resetConversation に c.place が渡る", async () => {
   const { interaction } = fakeInteraction("thread-1", {
     isThread: () => true,
     parentId: "parent-1",
+    type: 11,
   });
 
   await handle(interaction);

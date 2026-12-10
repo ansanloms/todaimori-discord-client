@@ -102,6 +102,25 @@ export type LogAttributes = {
   "todaimori.discord.channel.resolution"?: string;
   "todaimori.discord.typing.max_duration_ms"?: number;
   "todaimori.discord.typing.conversation_count"?: number;
+  // 発話 1 回に受信できた (復号できた) パケットの数。0 は、届いたが復号できなかった発話を表す。
+  "todaimori.voice.packet_count"?: number;
+  "todaimori.voice.error_count"?: number;
+  "todaimori.voice.speaking_ms"?: number;
+  // STT の応答にかかった時間。
+  "todaimori.voice.stt_ms"?: number;
+  // 聞き取った文の文字数。
+  "todaimori.voice.text_length"?: number;
+  // STT の応答の duration (ミリ秒)。
+  "todaimori.voice.duration_ms"?: number;
+  // STT の segments の end の最大値 (ミリ秒)。
+  "todaimori.voice.segment_end_ms"?: number;
+  // STT の segments の avg_logprob の最小値。
+  "todaimori.voice.avg_logprob"?: number;
+  // 読み上げる文の数。
+  "todaimori.voice.sentence_count"?: number;
+  // DEBUG に限る。
+  "todaimori.voice.dave_message"?: string;
+  "todaimori.voice.dependency_report"?: string;
   "todaimori.authorization.denial_reason"?: string;
   "todaimori.subscription.retry_reason"?: string;
   "todaimori.subscription.retry_delay_ms"?: number;

@@ -28,7 +28,16 @@ export const scheduler = new Commands<Env>()
   .command(
     "trigger",
     "定期実行を今すぐ 1 回発火する。",
-    [{ name: "name", description: "定期実行の名前 (接頭辞を除く)。" }],
+    [
+      {
+        name: "name",
+        description: "定期実行の名前 (接頭辞を除く)。",
+        candidates: (env) =>
+          env
+            .listLocalSchedulers()
+            .map(({ name, description }) => ({ value: name, description })),
+      },
+    ],
     async (c) => {
       const name = c.option("name");
       if (!isSchedulerName(name)) {

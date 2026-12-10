@@ -1,52 +1,23 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { InteractionType } from "discord.js";
-import { slashCommand } from "../slash.ts";
 import { scheduler } from "./scheduler.ts";
-import { collectingLogger } from "../../testing/logs.ts";
+import {
+  fakeInteraction as fakeInteractionOf,
+  setupCommand,
+} from "./fixture.ts";
+import type { DefinitionSummary } from "../../settings/load.ts";
 import type { SchedulerItem } from "../../server/schedulers.ts";
 
-function fakeInteraction(subcommand: string, name?: string) {
-  const editReply = mock.fn(async (_options: unknown) => {});
-  const interaction: any = {
-    type: InteractionType.ApplicationCommand,
-    channelId: "channel-1",
-    commandName: "todaimori",
-    isChatInputCommand: () => true,
-    options: {
-      getSubcommandGroup: () => null,
-      getSubcommand: () => subcommand,
-      getString: () => name,
-    },
-    deferReply: async () => {},
-    editReply,
-  };
-  const content = () =>
-    (editReply.mock.calls[0].arguments[0] as { content: string }).content;
-  return { interaction, content };
-}
+const fakeInteraction = (subcommand: string, name?: string) =>
+  fakeInteractionOf({ subcommand, name });
 
 function setup(env: {
   listSchedulers?: () => Promise<{ status: number; items: SchedulerItem[] }>;
   triggerScheduler?: (id: string) => Promise<number>;
+  listLocalSchedulers?: () => DefinitionSummary[];
 }) {
-  const { logger, byLevel } = collectingLogger();
-  const handle = slashCommand("todaimori", "説明。", scheduler).handler({
-    logger,
-    idPrefix: "prefix",
-    stopConversation: async () => 204,
-    resetConversation: async () => ({ kind: "done", existed: true }),
-    conversationStatus: () => {
-      throw new Error("未使用である。");
-    },
-    listSchedulers:
-      env.listSchedulers ?? (async () => ({ status: 200, items: [] })),
-    triggerScheduler: env.triggerScheduler ?? (async () => 204),
-    runTask: async () => ({ kind: "ok" }),
-    listTasks: () => [],
-    restart: () => {},
-  });
-  return { handle, byLevel };
+  return setupCommand(scheduler, env);
 }
 
 const item = (id: string, schedule = "0 9 * * *", once = false) => ({
@@ -222,4 +193,40 @@ test("trigger は規則に合う名前 a_b:c-1 で <接頭辞>:<名前> を呼�
   await handle(interaction);
 
   assert.equal(triggerScheduler.mock.calls[0].arguments[0], "prefix:a_b:c-1");
+});
+
+test("trigger の autocomplete は listLocalSchedulers の名前を返し (説明があれば表示名に添える)、server へ問い合わせない", async () => {
+  const listSchedulers = mock.fn(async () => ({
+    status: 200,
+    items: [] as SchedulerItem[],
+  }));
+  const { handle } = setup({
+    listSchedulers,
+    listLocalSchedulers: () => [
+      { name: "morning", description: "朝の通知" },
+      { name: "night" },
+    ],
+  });
+  const respond = mock.fn(async (_choices: unknown) => {});
+  const interaction: any = {
+    type: InteractionType.ApplicationCommandAutocomplete,
+    commandName: "todaimori",
+    isChatInputCommand: () => false,
+    isAutocomplete: () => true,
+    responded: false,
+    options: {
+      getSubcommandGroup: () => null,
+      getSubcommand: () => "trigger",
+      getFocused: () => ({ name: "name", value: "" }),
+    },
+    respond,
+  };
+
+  await handle(interaction);
+
+  assert.deepEqual(respond.mock.calls[0].arguments[0], [
+    { name: "morning — 朝の通知", value: "morning" },
+    { name: "night", value: "night" },
+  ]);
+  assert.equal(listSchedulers.mock.callCount(), 0);
 });

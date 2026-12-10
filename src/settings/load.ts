@@ -11,6 +11,7 @@ import { taskConversationId } from "./taskId.ts";
 
 export type ConversationFileName =
   | { kind: "general" }
+  | { kind: "vc" }
   | { kind: "channel"; channelId: string }
   | { kind: "thread"; channelId: string }
   | { kind: "skip"; reason: string };
@@ -39,6 +40,11 @@ export type ConversationSettings = {
   trigger?: "all" | "mention";
   mention?: boolean;
   general?: boolean; // false なら general.md の本文を足さない。general.md には書けない
+  // 音声のキー。vc.md と個別ファイル (<名前>.<ID>.md) だけが持つ。書かれた分だけを持ち、書いていない項目は無い。
+  autoJoin?: boolean;
+  stt?: Partial<SttSettings>;
+  voicevox?: Partial<VoicevoxSettings>;
+  chat?: Partial<ChatSettings>;
   body: string; // 無ければ ""
 };
 
@@ -68,6 +74,8 @@ export type SchedulerDefinition = {
   model?: string;
   effort?: string;
   permissionMode?: PermissionMode;
+  // /todaimori scheduler trigger の候補に出す説明。1 行。
+  description?: string;
   body: string; // server の input。空は不可
 };
 
@@ -85,14 +93,73 @@ export type TaskDefinition = {
   model?: string;
   effort?: string;
   permissionMode?: PermissionMode;
+  // /todaimori task run の候補に出す説明。1 行。
+  description?: string;
   body: string; // 入力。空は不可
 };
+
+// 定義の名前と説明。候補の表示と一覧に使う。
+export type DefinitionSummary = { name: string; description?: string };
+
+// 名前をキーにした定義の Map から、名前の辞書順で名前と説明を返す。説明が無い定義では description を省く。
+export function definitionSummaries(
+  definitions: ReadonlyMap<string, { description?: string }>,
+): DefinitionSummary[] {
+  return [...definitions.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, definition]) => {
+      const summary: DefinitionSummary = { name };
+      if (definition.description !== undefined) {
+        summary.description = definition.description;
+      }
+      return summary;
+    });
+}
+
+export type SttSettings = {
+  language: string;
+  segmentOverrunSec: number;
+  boilerplates: string[];
+};
+
+export function defaultStt(): SttSettings {
+  return { language: "ja", segmentOverrunSec: 1, boilerplates: [] };
+}
+
+export type VoicevoxSettings = {
+  speaker: number;
+  // null は上書きしない (audio_query が返す値のまま)。
+  speedScale: number | null;
+  pitchScale: number | null;
+  intonationScale: number | null;
+};
+
+export function defaultVoicevox(): VoicevoxSettings {
+  return {
+    speaker: 3,
+    speedScale: null,
+    pitchScale: null,
+    intonationScale: null,
+  };
+}
+
+export type ChatSettings = {
+  // 聞き取った文を VC のチャットに投稿するか。
+  transcript: boolean;
+  // 読み上げた応答を VC のチャットに投稿するか。
+  response: boolean;
+};
+
+export function defaultChat(): ChatSettings {
+  return { transcript: true, response: true };
+}
 
 export type Settings = {
   conversations: {
     general: GeneralConversationSettings;
     channels: Map<string, ConversationSettings>; // キーは channelId
     threads: Map<string, ConversationSettings>; // キーは親 channelId
+    vc: ConversationSettings | null; // VC の会話にだけ重ねる層。無ければ null
   };
   schedulers: {
     general: SchedulerGeneralSettings | null;
@@ -108,6 +175,16 @@ export type Settings = {
 const EXTENSION = ".md";
 const THREAD_SUFFIX = ".thread";
 const GENERAL_FILE_NAME = "general.md";
+const VC_FILE_NAME = "vc.md";
+const CHAT_KEYS = ["transcript", "response"] as const;
+const STT_KEYS = ["language", "segmentOverrunSec", "boilerplates"] as const;
+
+const VOICEVOX_KEYS = [
+  "speaker",
+  "speedScale",
+  "pitchScale",
+  "intonationScale",
+] as const;
 
 // server の ID の上限。
 const MAX_ID_LENGTH = 128;
@@ -120,6 +197,9 @@ export function parseConversationFileName(
 ): ConversationFileName {
   if (fileName === GENERAL_FILE_NAME) {
     return { kind: "general" };
+  }
+  if (fileName === VC_FILE_NAME) {
+    return { kind: "vc" };
   }
 
   let rest = fileName.slice(0, -EXTENSION.length);
@@ -139,10 +219,10 @@ export function parseConversationFileName(
   return { kind, channelId };
 }
 
-// schedulers/ のファイル名を解釈する。名前は最後の "." 以降で、不正なら投げる。
-export function parseSchedulerFileName(
+// schedulers/ と tasks/ に共通のファイル名の解釈。ID の長さの見積もり (estimateId) だけが違う。
+function parseNamedFileName(
   fileName: string,
-  idPrefix: string,
+  estimateId: (name: string) => string,
 ): SchedulerFileName {
   if (fileName === GENERAL_FILE_NAME) {
     return { kind: "general" };
@@ -158,14 +238,7 @@ export function parseSchedulerFileName(
       `ファイル名 ${fileName} の名前 "${name}" は英数字で始まり、英数字・_・:・- だけからなる必要がある。`,
     );
   }
-  // 発火時の一時的な会話の ID は "<prefix>:sched:<runId>:<channel>:<名前>" になる。runId の長さは固定である。
-  // channel は frontmatter を読むまで分からないので、ここでは空として下限を見る。channel を含めた検査は frontmatter の解釈で行う。
-  const id = schedulerConversationId(
-    idPrefix,
-    "0".repeat(RUN_ID_LENGTH),
-    undefined,
-    name,
-  );
+  const id = estimateId(name);
   if (id.length > MAX_ID_LENGTH) {
     throw new Error(
       `ファイル名 ${fileName} の名前から作る ID ${id} が ${MAX_ID_LENGTH} 文字を超える。`,
@@ -174,38 +247,37 @@ export function parseSchedulerFileName(
   return { kind: "definition", name };
 }
 
+// schedulers/ のファイル名を解釈する。名前は最後の "." 以降で、不正なら投げる。
+export function parseSchedulerFileName(
+  fileName: string,
+  idPrefix: string,
+): SchedulerFileName {
+  // 発火時の一時的な会話の ID は "<prefix>:sched:<runId>:<channel>:<名前>" になる。runId の長さは固定である。
+  // channel は frontmatter を読むまで分からないので、ここでは空として下限を見る。channel を含めた検査は frontmatter の解釈で行う。
+  return parseNamedFileName(fileName, (name) =>
+    schedulerConversationId(
+      idPrefix,
+      "0".repeat(RUN_ID_LENGTH),
+      undefined,
+      name,
+    ),
+  );
+}
+
 // tasks/ のファイル名を解釈する。名前は最後の "." 以降で、不正なら投げる。
 export function parseTaskFileName(
   fileName: string,
   idPrefix: string,
 ): SchedulerFileName {
-  if (fileName === GENERAL_FILE_NAME) {
-    return { kind: "general" };
-  }
-
-  const rest = fileName.slice(0, -EXTENSION.length);
-  const name = rest.slice(rest.lastIndexOf(".") + 1);
-  if (name === "general") {
-    throw new Error(`ファイル名 ${fileName} の名前 general は予約済みである。`);
-  }
-  if (!isSchedulerName(name)) {
-    throw new Error(
-      `ファイル名 ${fileName} の名前 "${name}" は英数字で始まり、英数字・_・:・- だけからなる必要がある。`,
-    );
-  }
   // 実行時の会話の ID は "<prefix>:task:<runId>:<場所の ID>:<名前>" になる。場所の ID は最大の桁数で見積もる。
-  const id = taskConversationId(
-    idPrefix,
-    "0".repeat(RUN_ID_LENGTH),
-    "0".repeat(MAX_PLACE_ID_LENGTH),
-    name,
+  return parseNamedFileName(fileName, (name) =>
+    taskConversationId(
+      idPrefix,
+      "0".repeat(RUN_ID_LENGTH),
+      "0".repeat(MAX_PLACE_ID_LENGTH),
+      name,
+    ),
   );
-  if (id.length > MAX_ID_LENGTH) {
-    throw new Error(
-      `ファイル名 ${fileName} の名前から作る ID ${id} が ${MAX_ID_LENGTH} 文字を超える。`,
-    );
-  }
-  return { kind: "definition", name };
 }
 
 type Entry = { fileName: string; filePath: string };
@@ -278,6 +350,19 @@ class Checker {
     return value;
   }
 
+  // 候補の表示名は 1 行でしか出せないので、行を分ける文字 (CR・LF・VT・FF・NEL・LS・PS) を含む説明は誤りにする。
+  description(): string | undefined {
+    const value = this.string("description");
+    if (value === undefined) {
+      return undefined;
+    }
+    if (/[\r\n\v\f\u0085\u2028\u2029]/.test(value)) {
+      this.fail("description は 1 行である必要がある。");
+      return undefined;
+    }
+    return value;
+  }
+
   requiredString(key: string): string | undefined {
     if (this.frontmatter[key] === undefined) {
       this.fail(`${key} は必須である。`);
@@ -313,40 +398,162 @@ class Checker {
     return mode;
   }
 
-  mention(): boolean | undefined {
-    const value = this.frontmatter.mention;
+  // 省略は undefined。真偽値でなければ報告して undefined を返す。
+  private boolean(key: string): boolean | undefined {
+    const value = this.frontmatter[key];
     if (value === undefined) {
       return undefined;
     }
     if (typeof value !== "boolean") {
-      this.fail("mention は真偽値である必要がある。");
+      this.fail(`${key} は真偽値である必要がある。`);
       return undefined;
     }
     return value;
+  }
+
+  mention(): boolean | undefined {
+    return this.boolean("mention");
   }
 
   general(): boolean | undefined {
-    const value = this.frontmatter.general;
-    if (value === undefined) {
-      return undefined;
-    }
-    if (typeof value !== "boolean") {
-      this.fail("general は真偽値である必要がある。");
-      return undefined;
-    }
-    return value;
+    return this.boolean("general");
   }
 
   once(): boolean {
-    const value = this.frontmatter.once;
+    return this.boolean("once") ?? false;
+  }
+
+  autoJoin(): boolean | undefined {
+    return this.boolean("autoJoin");
+  }
+
+  // 入れ子の mapping stt を読む。省いた項目は省いたままにし、不正な値は報告して省く。
+  stt(): Partial<SttSettings> | undefined {
+    const result: Partial<SttSettings> = {};
+    const value = this.frontmatter.stt;
     if (value === undefined) {
-      return false;
+      return undefined;
     }
-    if (typeof value !== "boolean") {
-      this.fail("once は真偽値である必要がある。");
-      return false;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      this.fail("stt は mapping である必要がある。");
+      return undefined;
     }
-    return value;
+    const block = value as Record<string, unknown>;
+    for (const key of Object.keys(block)) {
+      if (!(STT_KEYS as readonly string[]).includes(key)) {
+        this.fail(`stt に未知のキー ${key} がある。`);
+      }
+    }
+    const { language, segmentOverrunSec, boilerplates } = block;
+    if (language !== undefined) {
+      if (typeof language !== "string" || language.trim() === "") {
+        this.fail("stt.language は空でない文字列である必要がある。");
+      } else {
+        result.language = language;
+      }
+    }
+    if (segmentOverrunSec !== undefined) {
+      if (
+        typeof segmentOverrunSec !== "number" ||
+        !Number.isFinite(segmentOverrunSec) ||
+        segmentOverrunSec < 0
+      ) {
+        this.fail(
+          "stt.segmentOverrunSec は 0 以上の有限の数値である必要がある。",
+        );
+      } else {
+        result.segmentOverrunSec = segmentOverrunSec;
+      }
+    }
+    if (boilerplates !== undefined) {
+      if (
+        !Array.isArray(boilerplates) ||
+        !boilerplates.every((v) => typeof v === "string" && v.trim() !== "")
+      ) {
+        this.fail("stt.boilerplates は空でない文字列の配列である必要がある。");
+      } else {
+        result.boilerplates = [...(boilerplates as string[])];
+      }
+    }
+    return result;
+  }
+
+  // 入れ子の mapping voicevox を読む。省いた項目は省いたままにし、不正な値は報告して省く。
+  voicevox(): Partial<VoicevoxSettings> | undefined {
+    const result: Partial<VoicevoxSettings> = {};
+    const value = this.frontmatter.voicevox;
+    if (value === undefined) {
+      return undefined;
+    }
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      this.fail("voicevox は mapping である必要がある。");
+      return undefined;
+    }
+    const block = value as Record<string, unknown>;
+    for (const key of Object.keys(block)) {
+      if (!(VOICEVOX_KEYS as readonly string[]).includes(key)) {
+        this.fail(`voicevox に未知のキー ${key} がある。`);
+      }
+    }
+    const { speaker } = block;
+    if (speaker !== undefined) {
+      if (
+        typeof speaker !== "number" ||
+        !Number.isInteger(speaker) ||
+        speaker < 0
+      ) {
+        this.fail("voicevox.speaker は 0 以上の整数である必要がある。");
+      } else {
+        result.speaker = speaker;
+      }
+    }
+    for (const key of [
+      "speedScale",
+      "pitchScale",
+      "intonationScale",
+    ] as const) {
+      const scale = block[key];
+      if (scale === undefined) {
+        continue;
+      }
+      if (typeof scale !== "number" || !Number.isFinite(scale)) {
+        this.fail(`voicevox.${key} は有限の数値である必要がある。`);
+      } else {
+        result[key] = scale;
+      }
+    }
+    return result;
+  }
+
+  // 入れ子の mapping chat を読む。省いた項目は省いたままにし、不正な値は報告して省く。
+  chat(): Partial<ChatSettings> | undefined {
+    const result: Partial<ChatSettings> = {};
+    const value = this.frontmatter.chat;
+    if (value === undefined) {
+      return undefined;
+    }
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      this.fail("chat は mapping である必要がある。");
+      return undefined;
+    }
+    const block = value as Record<string, unknown>;
+    for (const key of Object.keys(block)) {
+      if (!(CHAT_KEYS as readonly string[]).includes(key)) {
+        this.fail(`chat に未知のキー ${key} がある。`);
+      }
+    }
+    for (const key of CHAT_KEYS) {
+      const flag = block[key];
+      if (flag === undefined) {
+        continue;
+      }
+      if (typeof flag !== "boolean") {
+        this.fail(`chat.${key} は真偽値である必要がある。`);
+      } else {
+        result[key] = flag;
+      }
+    }
+    return result;
   }
 
   // 不正な値は報告して undefined を返す。呼び出し側は mode に依る検査を飛ばす。
@@ -394,8 +601,11 @@ const CONVERSATION_KEYS = [
   "mention",
   "general",
 ] as const;
+// vc.md と個別ファイルだけが書ける音声のキー。
+const VOICE_KEYS = ["autoJoin", "stt", "voicevox", "chat"] as const;
 const SCHEDULER_GENERAL_KEYS = ["model", "effort", "permissionMode"] as const;
-const TASK_KEYS = ["model", "effort", "permissionMode"] as const;
+const TASK_GENERAL_KEYS = ["model", "effort", "permissionMode"] as const;
+const TASK_KEYS = [...TASK_GENERAL_KEYS, "description"] as const;
 // 旧キー conversation は mode と channel に分かれた。未知のキーとは別の文面で知らせる。
 const OLD_SCHEDULER_KEY = "conversation";
 const SCHEDULER_KEYS = [
@@ -406,10 +616,67 @@ const SCHEDULER_KEYS = [
   "model",
   "effort",
   "permissionMode",
+  "description",
 ] as const;
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+// 存在しないときだけ無いものとして扱い、空の一覧を返す。それ以外の失敗は errors に積む。
+async function listOptionalDir(
+  dir: string,
+  errors: string[],
+): Promise<Entry[]> {
+  try {
+    return await listMarkdownFiles(dir, errors);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      errors.push(
+        `設定ディレクトリ ${dir} が読めない: ${describeError(error)}`,
+      );
+    }
+    return [];
+  }
+}
+
+type ModelOptions = {
+  model?: string;
+  effort?: string;
+  permissionMode?: PermissionMode;
+};
+
+// 定義されている model・effort・permissionMode だけを写す。
+function copyModelOptions(target: ModelOptions, source: ModelOptions): void {
+  if (source.model !== undefined) {
+    target.model = source.model;
+  }
+  if (source.effort !== undefined) {
+    target.effort = source.effort;
+  }
+  if (source.permissionMode !== undefined) {
+    target.permissionMode = source.permissionMode;
+  }
+}
+
+// 自身にも general にも model・effort が無ければ errors に積む。
+function checkModelEffortResolved(
+  errors: string[],
+  filePath: string,
+  own: ModelOptions,
+  general: ModelOptions | null,
+  generalPath: string,
+): void {
+  if (own.model === undefined && general?.model === undefined) {
+    errors.push(
+      `${filePath}: model が決まらない。自身か ${generalPath} に書く。`,
+    );
+  }
+  if (own.effort === undefined && general?.effort === undefined) {
+    errors.push(
+      `${filePath}: effort が決まらない。自身か ${generalPath} に書く。`,
+    );
+  }
 }
 
 // 設定ディレクトリ (conversations/・schedulers/・tasks/) の md を読み込んで検査する。
@@ -424,6 +691,7 @@ export async function loadSettings(
   const conversationsDir = path.join(configDir, "conversations");
   const schedulersDir = path.join(configDir, "schedulers");
   const tasksDir = path.join(configDir, "tasks");
+  const legacyVoiceDir = path.join(configDir, "voices");
 
   let conversationEntries: Entry[] = [];
   let conversationsReadable = true;
@@ -436,32 +704,24 @@ export async function loadSettings(
     );
   }
 
-  // schedulers/ は存在しないときだけ無いものとして扱う。それ以外の失敗はエラーにする。
-  let schedulerEntries: Entry[] = [];
-  try {
-    schedulerEntries = await listMarkdownFiles(schedulersDir, errors);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      errors.push(
-        `設定ディレクトリ ${schedulersDir} が読めない: ${describeError(error)}`,
-      );
-    }
-  }
+  // schedulers/ と tasks/ は存在しないときだけ無いものとして扱う。それ以外の失敗はエラーにする。
+  const schedulerEntries = await listOptionalDir(schedulersDir, errors);
+  const taskEntries = await listOptionalDir(tasksDir, errors);
 
-  // tasks/ も存在しないときだけ無いものとして扱う。
-  let taskEntries: Entry[] = [];
+  // voices/ は読まない。残っていたら知らせる。
   try {
-    taskEntries = await listMarkdownFiles(tasksDir, errors);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      errors.push(
-        `設定ディレクトリ ${tasksDir} が読めない: ${describeError(error)}`,
+    if ((await stat(legacyVoiceDir)).isDirectory()) {
+      warnings.push(
+        `${legacyVoiceDir}: voices/ は読まない。音声の設定は conversations/ の vc.md と個別ファイルに移す。`,
       );
     }
+  } catch {
+    // 読めないなら無いものとして扱う。
   }
 
   let generalFound = false;
   let general: ConversationSettings | null = null;
+  let vc: ConversationSettings | null = null;
   const channels = new Map<string, ConversationSettings>();
   const threads = new Map<string, ConversationSettings>();
 
@@ -484,10 +744,13 @@ export async function loadSettings(
       continue;
     }
 
+    // 音声のキーは vc.md と個別ファイルだけが書ける。general.md と thread のファイルでは未知のキーになる。
+    const takesVoice =
+      parsedName.kind === "vc" || parsedName.kind === "channel";
     const checker = new Checker(
       filePath,
       parsed.frontmatter,
-      CONVERSATION_KEYS,
+      takesVoice ? [...CONVERSATION_KEYS, ...VOICE_KEYS] : CONVERSATION_KEYS,
     );
     const settings: ConversationSettings = {
       path: filePath,
@@ -501,20 +764,30 @@ export async function loadSettings(
     // general.md ではキー自体が書けないので、値の型は見ずキーの有無だけを見る。
     const generalFlag =
       parsedName.kind === "general" ? undefined : checker.general();
-    if (model !== undefined) {
-      settings.model = model;
-    }
-    if (effort !== undefined) {
-      settings.effort = effort;
-    }
-    if (permissionMode !== undefined) {
-      settings.permissionMode = permissionMode;
-    }
+    copyModelOptions(settings, { model, effort, permissionMode });
     if (trigger !== undefined) {
       settings.trigger = trigger;
     }
     if (mention !== undefined) {
       settings.mention = mention;
+    }
+    if (takesVoice) {
+      const autoJoin = checker.autoJoin();
+      const stt = checker.stt();
+      const voicevox = checker.voicevox();
+      const chat = checker.chat();
+      if (autoJoin !== undefined) {
+        settings.autoJoin = autoJoin;
+      }
+      if (stt !== undefined) {
+        settings.stt = stt;
+      }
+      if (voicevox !== undefined) {
+        settings.voicevox = voicevox;
+      }
+      if (chat !== undefined) {
+        settings.chat = chat;
+      }
     }
     errors.push(...checker.problems);
     if (parsedName.kind === "general") {
@@ -527,6 +800,10 @@ export async function loadSettings(
 
     if (parsedName.kind === "general") {
       general = settings;
+      continue;
+    }
+    if (parsedName.kind === "vc") {
+      vc = settings;
       continue;
     }
     const target = parsedName.kind === "thread" ? threads : channels;
@@ -589,15 +866,7 @@ export async function loadSettings(
       const model = checker.string("model");
       const effort = checker.string("effort");
       const permissionMode = checker.permissionMode();
-      if (model !== undefined) {
-        settings.model = model;
-      }
-      if (effort !== undefined) {
-        settings.effort = effort;
-      }
-      if (permissionMode !== undefined) {
-        settings.permissionMode = permissionMode;
-      }
+      copyModelOptions(settings, { model, effort, permissionMode });
       errors.push(...checker.problems);
       schedulerGeneral = settings;
       continue;
@@ -616,6 +885,7 @@ export async function loadSettings(
     const once = checker.once();
     const mode = checker.mode();
     const channel = checker.channel();
+    const description = checker.description();
     let model: string | undefined;
     let effort: string | undefined;
     let permissionMode: PermissionMode | undefined;
@@ -680,15 +950,10 @@ export async function loadSettings(
     if (channel !== undefined) {
       definition.channel = channel;
     }
-    if (model !== undefined) {
-      definition.model = model;
+    if (description !== undefined) {
+      definition.description = description;
     }
-    if (effort !== undefined) {
-      definition.effort = effort;
-    }
-    if (permissionMode !== undefined) {
-      definition.permissionMode = permissionMode;
-    }
+    copyModelOptions(definition, { model, effort, permissionMode });
     definitions.set(parsedName.name, definition);
   }
 
@@ -698,19 +963,13 @@ export async function loadSettings(
     if (settings.mode !== "ephemeral") {
       continue;
     }
-    if (settings.model === undefined && schedulerGeneral?.model === undefined) {
-      errors.push(
-        `${filePath}: model が決まらない。自身か ${path.join(schedulersDir, GENERAL_FILE_NAME)} に書く。`,
-      );
-    }
-    if (
-      settings.effort === undefined &&
-      schedulerGeneral?.effort === undefined
-    ) {
-      errors.push(
-        `${filePath}: effort が決まらない。自身か ${path.join(schedulersDir, GENERAL_FILE_NAME)} に書く。`,
-      );
-    }
+    checkModelEffortResolved(
+      errors,
+      filePath,
+      settings,
+      schedulerGeneral,
+      path.join(schedulersDir, GENERAL_FILE_NAME),
+    );
   }
 
   let taskGeneral: TaskGeneralSettings | null = null;
@@ -733,11 +992,18 @@ export async function loadSettings(
       continue;
     }
 
-    // general.md も定義も、使える frontmatter のキーは同じである。
-    const checker = new Checker(filePath, parsed.frontmatter, TASK_KEYS);
+    // description は名前を持つ定義だけに書ける。
+    const checker = new Checker(
+      filePath,
+      parsed.frontmatter,
+      parsedName.kind === "general" ? TASK_GENERAL_KEYS : TASK_KEYS,
+    );
     const model = checker.string("model");
     const effort = checker.string("effort");
     const permissionMode = checker.permissionMode();
+    // general.md の description は未知のキーの誤りだけにするので、検査しない。
+    const description =
+      parsedName.kind === "general" ? undefined : checker.description();
     errors.push(...checker.problems);
 
     if (parsedName.kind === "general") {
@@ -745,15 +1011,7 @@ export async function loadSettings(
         path: filePath,
         body: parsed.body,
       };
-      if (model !== undefined) {
-        settings.model = model;
-      }
-      if (effort !== undefined) {
-        settings.effort = effort;
-      }
-      if (permissionMode !== undefined) {
-        settings.permissionMode = permissionMode;
-      }
+      copyModelOptions(settings, { model, effort, permissionMode });
       taskGeneral = settings;
       continue;
     }
@@ -773,14 +1031,9 @@ export async function loadSettings(
       path: filePath,
       body: parsed.body,
     };
-    if (model !== undefined) {
-      definition.model = model;
-    }
-    if (effort !== undefined) {
-      definition.effort = effort;
-    }
-    if (permissionMode !== undefined) {
-      definition.permissionMode = permissionMode;
+    copyModelOptions(definition, { model, effort, permissionMode });
+    if (description !== undefined) {
+      definition.description = description;
     }
     taskDefinitions.set(parsedName.name, definition);
   }
@@ -788,16 +1041,13 @@ export async function loadSettings(
   // task は一時的な会話を作るので、model と effort が要る。
   for (const settings of taskDefinitions.values()) {
     const filePath = settings.path;
-    if (settings.model === undefined && taskGeneral?.model === undefined) {
-      errors.push(
-        `${filePath}: model が決まらない。自身か ${path.join(tasksDir, GENERAL_FILE_NAME)} に書く。`,
-      );
-    }
-    if (settings.effort === undefined && taskGeneral?.effort === undefined) {
-      errors.push(
-        `${filePath}: effort が決まらない。自身か ${path.join(tasksDir, GENERAL_FILE_NAME)} に書く。`,
-      );
-    }
+    checkModelEffortResolved(
+      errors,
+      filePath,
+      settings,
+      taskGeneral,
+      path.join(tasksDir, GENERAL_FILE_NAME),
+    );
   }
 
   // model と effort が無ければ errors に積まれている。後ろの 2 つは型を絞るための検査である。
@@ -817,6 +1067,7 @@ export async function loadSettings(
       general: { ...general, model: general.model, effort: general.effort },
       channels,
       threads,
+      vc,
     },
     schedulers: { general: schedulerGeneral, definitions },
     tasks: { general: taskGeneral, definitions: taskDefinitions },

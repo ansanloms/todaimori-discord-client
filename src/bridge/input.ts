@@ -12,7 +12,11 @@ import type {
 } from "../discord/messages.ts";
 import type { Logger } from "../logger.ts";
 import type { Api } from "../server/api.ts";
-import { DEFAULT_REQUEST_TIMEOUT_MS, readDetail } from "../server/http.ts";
+import {
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  readDetail,
+  timeoutInit,
+} from "../server/http.ts";
 import { conversationId, resolveConversation } from "../settings/resolve.ts";
 import type { Place, ResolvedConversation } from "../settings/resolve.ts";
 import type { Settings } from "../settings/load.ts";
@@ -104,7 +108,7 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
   const postStop = (id: string) =>
     api.conversations[":id"].stop.$post(
       { param: { id } },
-      { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
+      timeoutInit(requestTimeoutMs),
     );
 
   const deliver = async (
@@ -287,7 +291,7 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
       try {
         const deleted = await api.conversations[":id"].$delete(
           { param: { id } },
-          { init: { signal: AbortSignal.timeout(requestTimeoutMs) } },
+          timeoutInit(requestTimeoutMs),
         );
         if (deleted.status !== 204 && deleted.status !== 404) {
           logger.error("会話の削除に失敗した。", {

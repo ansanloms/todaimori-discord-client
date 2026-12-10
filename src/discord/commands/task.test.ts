@@ -1,57 +1,32 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { InteractionType } from "discord.js";
-import { slashCommand } from "../slash.ts";
 import { task } from "./task.ts";
-import { collectingLogger } from "../../testing/logs.ts";
+import {
+  fakeInteraction as fakeInteractionOf,
+  setupCommand,
+} from "./fixture.ts";
+import type { DefinitionSummary } from "../../settings/load.ts";
 import type { TaskRunResult } from "../../bridge/task.ts";
 import type { Place } from "../../settings/resolve.ts";
 
-function fakeInteraction(subcommand: string, name?: string) {
-  const editReply = mock.fn(async (_options: unknown) => {});
-  const interaction: any = {
-    type: InteractionType.ApplicationCommand,
-    channelId: "channel-1",
-    channel: { isThread: () => false },
-    commandName: "todaimori",
-    isChatInputCommand: () => true,
-    options: {
-      getSubcommandGroup: () => null,
-      getSubcommand: () => subcommand,
-      getString: () => name,
-    },
-    deferReply: async () => {},
-    editReply,
-  };
-  const content = () =>
-    (editReply.mock.calls[0].arguments[0] as { content: string }).content;
-  return { interaction, content };
-}
+const fakeInteraction = (
+  subcommand: string,
+  name?: string,
+  channel: unknown = { isThread: () => false, type: 0 },
+) => fakeInteractionOf({ subcommand, name, channel });
 
 function setup(env: {
   runTask?: (name: string, place: Place) => Promise<TaskRunResult>;
-  listTasks?: () => string[];
+  listTasks?: () => DefinitionSummary[];
 }) {
-  const { logger } = collectingLogger();
-  const handle = slashCommand("todaimori", "説明。", task).handler({
-    logger,
-    idPrefix: "prefix",
-    stopConversation: async () => 204,
-    resetConversation: async () => ({ kind: "done", existed: true }),
-    conversationStatus: () => {
-      throw new Error("未使用である。");
-    },
-    listSchedulers: async () => ({ status: 200, items: [] }),
-    triggerScheduler: async () => 204,
-    runTask: env.runTask ?? (async () => ({ kind: "ok" })),
-    listTasks: env.listTasks ?? (() => []),
-    restart: () => {},
-  });
-  return { handle };
+  return setupCommand(task, env);
 }
 
 test("list は名前を 1 行ずつ出す", async () => {
-  const { handle } = setup({ listTasks: () => ["a", "b"] });
+  const { handle } = setup({
+    listTasks: () => [{ name: "a" }, { name: "b", description: "説明" }],
+  });
   const { interaction, content } = fakeInteraction("list");
 
   await handle(interaction);
@@ -84,6 +59,7 @@ test("run は打った場所と名前で runTask を呼び、始めた旨を返�
   assert.deepEqual(runTask.mock.calls[0].arguments[1], {
     kind: "channel",
     channelId: "channel-1",
+    voice: false,
   });
   assert.equal(content(), "task `review` をこの場所で始めた。");
 });
@@ -95,8 +71,11 @@ test("run は thread で打つと thread の場所を渡す", async () => {
     }),
   );
   const { handle } = setup({ runTask });
-  const { interaction } = fakeInteraction("run", "review");
-  interaction.channel = { isThread: () => true, parentId: "parent-1" };
+  const { interaction } = fakeInteraction("run", "review", {
+    isThread: () => true,
+    parentId: "parent-1",
+    type: 0,
+  });
 
   await handle(interaction);
 
@@ -171,3 +150,33 @@ for (const name of ["a/b", "a b", "-a", "   ", "a`b"]) {
     assert.equal(content(), "名前が不正である。");
   });
 }
+
+test("run の autocomplete は listTasks の名前を返し、説明があれば表示名に添える", async () => {
+  const { handle } = setup({
+    listTasks: () => [
+      { name: "daily", description: "毎日の確認" },
+      { name: "weekly" },
+    ],
+  });
+  const respond = mock.fn(async (_choices: unknown) => {});
+  const interaction: any = {
+    type: InteractionType.ApplicationCommandAutocomplete,
+    commandName: "todaimori",
+    isChatInputCommand: () => false,
+    isAutocomplete: () => true,
+    responded: false,
+    options: {
+      getSubcommandGroup: () => null,
+      getSubcommand: () => "run",
+      getFocused: () => ({ name: "name", value: "" }),
+    },
+    respond,
+  };
+
+  await handle(interaction);
+
+  assert.deepEqual(respond.mock.calls[0].arguments[0], [
+    { name: "daily — 毎日の確認", value: "daily" },
+    { name: "weekly", value: "weekly" },
+  ]);
+});

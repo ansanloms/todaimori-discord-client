@@ -1,4 +1,5 @@
 import type { Client, SendableChannels } from "discord.js";
+import { placeOf } from "../settings/resolve.ts";
 import type { Place } from "../settings/resolve.ts";
 
 export type PlaceLookup =
@@ -24,6 +25,11 @@ export async function fetchSendable(
   return { kind: "ok", channel };
 }
 
+// DM の channel は guild を持たないので null を返す。
+export function guildIdOf(channel: SendableChannels): string | null {
+  return channel.isDMBased() ? null : channel.guildId;
+}
+
 // discord.js の Client を channel ID から場所を引く関数の形に包む。
 // 例外はそのまま投げ、呼び出し側の catch に任せる。
 export function discordPlaces(
@@ -35,13 +41,10 @@ export function discordPlaces(
       return fetched;
     }
     const { channel } = fetched;
-    const place: Place = channel.isThread()
-      ? { kind: "thread", threadId: channel.id, parentId: channel.parentId }
-      : { kind: "channel", channelId: channel.id };
     return {
       kind: "ok",
-      guildId: channel.isDMBased() ? null : channel.guildId,
-      place,
+      guildId: guildIdOf(channel),
+      place: placeOf(channel.id, channel),
     };
   };
 }

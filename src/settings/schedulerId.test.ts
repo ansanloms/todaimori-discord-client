@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  isSchedulerConversationId,
   isSchedulerName,
   newRunId,
   parseSchedulerConversationId,
@@ -125,4 +126,14 @@ test("isSchedulerName は規則に合う名前だけを真にする", () => {
   assert.equal(isSchedulerName("-a"), false);
   assert.equal(isSchedulerName(" "), false);
   assert.equal(isSchedulerName(""), false);
+});
+
+test("isSchedulerConversationId は sched の接頭辞で始まる ID を真にする (旧形式も含む)", () => {
+  assert.equal(isSchedulerConversationId("discord", "discord:sched:x"), true);
+  assert.equal(
+    isSchedulerConversationId("discord", `discord:sched:${RUN_ID}::a`),
+    true,
+  );
+  assert.equal(isSchedulerConversationId("discord", "discord:task:x"), false);
+  assert.equal(isSchedulerConversationId("other", "discord:sched:x"), false);
 });

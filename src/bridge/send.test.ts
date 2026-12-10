@@ -98,6 +98,37 @@ test("send: correlationId があれば POST の json に入れ、無ければキ
   ]);
 });
 
+test("send: synthetic が true なら POST の json に入れ、無ければキーごと送らない", async () => {
+  const { logger } = collectingLogger("DEBUG");
+  const bodies: Record<string, unknown>[] = [];
+  const fetchFn = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    const request = new Request(input, init);
+    if (request.method === "POST") {
+      bodies.push(JSON.parse(await request.text()));
+      return new Response(null, { status: 202 });
+    }
+    return new Response(null, { status: 201 });
+  }) as typeof fetch;
+  const sender = createSender({
+    api: createApi("http://server.test", { fetch: fetchFn }),
+    logger,
+  });
+  const base = {
+    id: "d:100",
+    config: { model: "m", effort: "e" },
+    text: "hi",
+    context: {},
+  };
+
+  await sender.send({ ...base, synthetic: true });
+  await sender.send(base);
+
+  assert.deepEqual(bodies, [{ text: "hi", synthetic: true }, { text: "hi" }]);
+});
+
 test("send: rejected は入力の POST が 2xx 以外の応答のときだけ付く (通信の失敗には付かない)", async () => {
   const { logger } = collectingLogger("DEBUG");
   const request = {

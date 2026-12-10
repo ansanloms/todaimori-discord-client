@@ -1,3 +1,4 @@
+import { messageOf } from "./error-message.ts";
 import type { SyncResult } from "./server/schedulers.ts";
 import type { Settings } from "./settings/load.ts";
 
@@ -24,10 +25,6 @@ export type ReloaderDeps = {
   current: () => Settings;
   sync: (settings: Settings) => Promise<SyncResult>;
 };
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 type Waiter<T> = {
   resolve: (value: T) => void;

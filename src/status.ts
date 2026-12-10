@@ -50,7 +50,9 @@ export function conversationStatus(
 
   const resolved = resolveConversation(deps.conversations, place);
   const own = findOwn(deps.conversations, place);
-  const files = [deps.conversations.general.path, own?.path]
+  const vc =
+    place.kind === "channel" && place.voice ? deps.conversations.vc : null;
+  const files = [deps.conversations.general.path, vc?.path, own?.path]
     .filter((p): p is string => p !== undefined)
     .map((p) => path.relative(deps.configDir, p));
 

@@ -9,7 +9,7 @@ import {
 } from "discord.js";
 import type { MessageActionRowComponentBuilder } from "discord.js";
 import type { Approval } from "../server/state.ts";
-import { buildCustomId } from "./customId.ts";
+import { type ApprovalAction, buildCustomId } from "./customId.ts";
 import {
   CONTENT_LIMIT,
   INVALID_NOTICE,
@@ -28,7 +28,7 @@ const RULES_LIMIT = 300;
 const RULES_NOTICE =
   "常に許可すると次の規則を覚える。規則は server 全体に効き、取り消せない。";
 
-export const REASON_MODAL_TITLE = "理由を付けて拒否";
+const REASON_MODAL_TITLE = "理由を付けて拒否";
 // 理由を受ける text input の custom_id。
 export const REASON_INPUT_ID = "comment";
 
@@ -113,7 +113,7 @@ export function approvalComponents(
   key: string,
   approval: Approval,
 ): ActionRowBuilder<MessageActionRowComponentBuilder>[] {
-  const button = (action: "allow" | "always" | "deny" | "reason") =>
+  const button = (action: ApprovalAction) =>
     new ButtonBuilder().setCustomId(buildCustomId({ kind: "ap", key, action }));
   const buttons: ButtonBuilder[] = [
     button("allow").setLabel("許可").setStyle(ButtonStyle.Success),

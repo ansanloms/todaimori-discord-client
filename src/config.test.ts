@@ -259,3 +259,49 @@ test("LOG_LEVEL が不正なら変数名を含み、値を含まないエラー�
       !error.message.includes("bogus"),
   );
 });
+
+test("TODAIMORI_STT_URL が未設定か空文字なら null になる", () => {
+  assert.equal(loadConfig({ ...BASE_ENV }).sttUrl, null);
+  assert.equal(loadConfig({ ...BASE_ENV, TODAIMORI_STT_URL: "" }).sttUrl, null);
+});
+
+test("TODAIMORI_STT_URL があれば sttUrl に入る", () => {
+  const config = loadConfig({
+    ...BASE_ENV,
+    TODAIMORI_STT_URL: "https://stt.example.com",
+  });
+
+  assert.equal(config.sttUrl, "https://stt.example.com");
+});
+
+test("TODAIMORI_STT_URL が URL でないか http(s) でないなら変数名を含むエラーを投げる", () => {
+  for (const value of ["not a url", "ftp://stt.example.com"]) {
+    assert.throws(
+      () => loadConfig({ ...BASE_ENV, TODAIMORI_STT_URL: value }),
+      /TODAIMORI_STT_URL/,
+    );
+  }
+});
+
+test("TODAIMORI_TTS_URL が未設定か空文字なら null になる", () => {
+  assert.equal(loadConfig({ ...BASE_ENV }).ttsUrl, null);
+  assert.equal(loadConfig({ ...BASE_ENV, TODAIMORI_TTS_URL: "" }).ttsUrl, null);
+});
+
+test("TODAIMORI_TTS_URL があれば ttsUrl に入る", () => {
+  const config = loadConfig({
+    ...BASE_ENV,
+    TODAIMORI_TTS_URL: "https://tts.example.com",
+  });
+
+  assert.equal(config.ttsUrl, "https://tts.example.com");
+});
+
+test("TODAIMORI_TTS_URL が URL でないか http(s) でないなら変数名を含むエラーを投げる", () => {
+  for (const value of ["not a url", "ftp://tts.example.com"]) {
+    assert.throws(
+      () => loadConfig({ ...BASE_ENV, TODAIMORI_TTS_URL: value }),
+      /TODAIMORI_TTS_URL/,
+    );
+  }
+});

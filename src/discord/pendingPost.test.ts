@@ -12,16 +12,11 @@ import {
   isStaleEntry,
   reportAnswer,
 } from "./pendingPost.ts";
+import { flush } from "../testing/flush.ts";
 
 const { logger } = collectingLogger();
 
 const question = { id: "q1" } as unknown as Question;
-
-async function flush() {
-  for (let i = 0; i < 20; i++) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
-}
 
 // 積んだ順に 1 件ずつ走る poster。
 function setup(closedLimit?: number) {

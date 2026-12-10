@@ -5,7 +5,8 @@ import type { TemplateVars } from "../discord/template-vars.ts";
 import type { Logger } from "../logger.ts";
 import type { Api } from "../server/api.ts";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "../server/http.ts";
-import type { Settings } from "../settings/load.ts";
+import { definitionSummaries } from "../settings/load.ts";
+import type { DefinitionSummary, Settings } from "../settings/load.ts";
 import type { Place } from "../settings/resolve.ts";
 import { newRunId as defaultNewRunId } from "../settings/schedulerId.ts";
 import { replaceTemplateVariables } from "../settings/template.ts";
@@ -14,8 +15,12 @@ import {
   taskConversationId,
 } from "../settings/taskId.ts";
 import { errorReason } from "./send.ts";
-import type { ConversationConfig, Sender } from "./send.ts";
-import { checkPlace, createDeleteConversation } from "./temporary.ts";
+import type { Sender } from "./send.ts";
+import {
+  checkPlace,
+  createDeleteConversation,
+  resolveTemporaryConfig,
+} from "./temporary.ts";
 
 export type TaskBridgeOptions = {
   api: Api;
@@ -48,8 +53,8 @@ export type TaskRunResult =
 export type TaskBridge = {
   // 打った場所を届け先にした一時的な会話へ、名前の task の入力を送る。送信の成否まで待つ。例外は投げない。
   run(name: string, place: Place): Promise<TaskRunResult>;
-  // 定義の名前を辞書順で返す。
-  list(): string[];
+  // 定義の名前と説明を、名前の辞書順で返す。
+  list(): DefinitionSummary[];
   // 同期で返す。処理は裏で行い、例外は投げない。
   onEvent(event: ServerEvent): void;
 };
@@ -112,16 +117,13 @@ export function createTaskBridge(options: TaskBridgeOptions): TaskBridge {
       return { kind: "place", reason: "対象のギルドの場所ではない。" };
     }
 
-    const { general } = current;
-    const model = definition.model ?? general?.model;
-    const effort = definition.effort ?? general?.effort;
-    if (model === undefined || effort === undefined) {
+    const buildConfig = resolveTemporaryConfig(definition, current.general);
+    if (buildConfig === undefined) {
       logger.error("task の model または effort を決められなかった。", {
         ...attributes,
       });
       return { kind: "config", reason: "model または effort を決められない。" };
     }
-    const permissionMode = definition.permissionMode ?? general?.permissionMode;
 
     // 実行ごとに新しい ID を作る。既存の会話とは衝突しない。
     const id = taskConversationId(idPrefix, newRunId(), placeId, name);
@@ -130,13 +132,7 @@ export function createTaskBridge(options: TaskBridgeOptions): TaskBridge {
     const execute = async (): Promise<TaskRunResult> => {
       try {
         const vars = await templateVars.forPlace(check.place);
-        const config: ConversationConfig = { model, effort };
-        if (general !== null && general.body !== "") {
-          config.systemPrompt = replaceTemplateVariables(general.body, vars);
-        }
-        if (permissionMode !== undefined) {
-          config.permissionMode = permissionMode;
-        }
+        const config = buildConfig(vars);
         const text = replaceTemplateVariables(definition.body, vars);
         logger.info("task の入力を送る。", {
           ...attributes,
@@ -191,7 +187,7 @@ export function createTaskBridge(options: TaskBridgeOptions): TaskBridge {
 
   return {
     run,
-    list: () => [...tasks().definitions.keys()].sort(),
+    list: () => definitionSummaries(tasks().definitions),
     onEvent(event) {
       try {
         if (event.type === "conversation.idle") {

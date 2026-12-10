@@ -57,6 +57,7 @@ const conversations: Settings["conversations"] = {
       },
     ],
   ]),
+  vc: null,
 };
 
 const definition = (
@@ -198,7 +199,7 @@ function setup(
       (async () => ({
         kind: "ok",
         guildId: "guild-1",
-        place: { kind: "channel", channelId: "chan-1" },
+        place: { kind: "channel", channelId: "chan-1", voice: false },
       })),
     removeFile:
       options.removeFile ??
@@ -494,7 +495,7 @@ test("既存の会話へは thread の親で設定を解決し、DELETE せず�
       systemPrompt: "会話の指示",
     },
   });
-  assert.deepEqual(calls[1]?.body, { text: "朝の入力" });
+  assert.deepEqual(calls[1]?.body, { text: "朝の入力", synthetic: true });
 });
 
 test("既存の会話への注入の systemPrompt は場所の変数で置き換える", async () => {
@@ -520,7 +521,9 @@ test("既存の会話への注入の systemPrompt は場所の変数で置き換
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(places, [{ kind: "channel", channelId: "chan-1" }]);
+  assert.deepEqual(places, [
+    { kind: "channel", channelId: "chan-1", voice: false },
+  ]);
   assert.deepEqual(calls[0]?.body, {
     config: {
       model: "conv-model",
@@ -627,7 +630,7 @@ test("既存の会話への注入は別ギルドなら送らず error を出す"
     lookup: async () => ({
       kind: "ok",
       guildId: "guild-2",
-      place: { kind: "channel", channelId: "chan-1" },
+      place: { kind: "channel", channelId: "chan-1", voice: false },
     }),
   });
 
@@ -830,7 +833,7 @@ test("既存の会話への注入は、対象外のギルドなら通知しな�
     lookup: async () => ({
       kind: "ok",
       guildId: "guild-2",
-      place: { kind: "channel", channelId: "chan-1" },
+      place: { kind: "channel", channelId: "chan-1", voice: false },
     }),
   });
 
@@ -873,7 +876,9 @@ test("channel を持つ一時的な会話は検査を通れば forPlace の変�
     `PUT /conversations/d:sched:${RUN1}:chan-1:a`,
     `POST /conversations/d:sched:${RUN1}:chan-1:a/inputs`,
   ]);
-  assert.deepEqual(places, [{ kind: "channel", channelId: "chan-1" }]);
+  assert.deepEqual(places, [
+    { kind: "channel", channelId: "chan-1", voice: false },
+  ]);
   assert.deepEqual(guildCalls, []);
   assert.deepEqual(calls[0]?.body, {
     config: {
@@ -918,7 +923,7 @@ test("channel を持つ一時的な会話は、送り先を検査して通らな
     otherGuild: async () => ({
       kind: "ok",
       guildId: "guild-2",
-      place: { kind: "channel", channelId: "chan-1" },
+      place: { kind: "channel", channelId: "chan-1", voice: false },
     }),
   };
   for (const [label, lookup] of Object.entries(lookups)) {
@@ -948,7 +953,7 @@ test("検査で捨てた発火は DELETE せず、次の発火は始まる", asy
         ? {
             kind: "ok",
             guildId: "guild-1",
-            place: { kind: "channel", channelId: "chan-1" },
+            place: { kind: "channel", channelId: "chan-1", voice: false },
           }
         : { kind: "missing" },
   });

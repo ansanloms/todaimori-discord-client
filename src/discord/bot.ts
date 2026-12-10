@@ -1,10 +1,14 @@
 import { Client, Events, GatewayIntentBits } from "discord.js";
-import type { Interaction, Message } from "discord.js";
+import type { Interaction, Message, VoiceState } from "discord.js";
 import type { Logger } from "../logger.ts";
 
 export type BotOptions = {
   onInteraction: (interaction: Interaction) => Promise<void>;
   onMessage: (message: Message) => Promise<void>;
+  onVoiceStateUpdate: (
+    oldState: VoiceState,
+    newState: VoiceState,
+  ) => Promise<void>;
   // true のときだけ MessageContent (privileged intent) を指定する。
   messageContent: boolean;
 };
@@ -12,7 +16,12 @@ export type BotOptions = {
 // Client を作ってイベントを購読する。login は呼び出し側が行う。
 export function createBot(logger: Logger, options: BotOptions): Client {
   // 発言を受けるので GuildMessages を使う。本文が要るときだけ privileged intent の MessageContent を足す。
-  const intents = [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages];
+  // VC の操作に GuildVoiceStates を使う。privileged intent ではない。
+  const intents = [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.GuildVoiceStates,
+  ];
   if (options.messageContent) {
     intents.push(GatewayIntentBits.MessageContent);
   }
@@ -51,6 +60,11 @@ export function createBot(logger: Logger, options: BotOptions): Client {
   client.on(Events.MessageCreate, (message) => {
     options.onMessage(message).catch((error: unknown) => {
       logger.error("発言の処理に失敗した。", { err: error });
+    });
+  });
+  client.on(Events.VoiceStateUpdate, (oldState, newState) => {
+    options.onVoiceStateUpdate(oldState, newState).catch((error: unknown) => {
+      logger.error("VC の状態の変化の処理に失敗した。", { err: error });
     });
   });
 

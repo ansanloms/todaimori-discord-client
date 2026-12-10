@@ -2,7 +2,7 @@
 // server の id は埋めない。id は不透明で、長さの上限が定義に無いため。
 
 // 承認の操作。
-export const CUSTOM_ID_ACTIONS = [
+export const APPROVAL_ACTIONS = [
   "allow",
   "always",
   "deny",
@@ -11,7 +11,7 @@ export const CUSTOM_ID_ACTIONS = [
   // その modal 自身。
   "reasonModal",
 ] as const;
-export type CustomIdAction = (typeof CUSTOM_ID_ACTIONS)[number];
+export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
 
 // 質問の操作 (select を除く)。
 export const QUESTION_ACTIONS = [
@@ -27,7 +27,7 @@ export const QUESTION_ACTIONS = [
 export type QuestionAction = (typeof QUESTION_ACTIONS)[number];
 
 export type CustomId =
-  | { kind: "ap"; key: string; action: CustomIdAction }
+  | { kind: "ap"; key: string; action: ApprovalAction }
   | { kind: "qs"; key: string; action: QuestionAction }
   // 問いごとの select。index は問いの位置 (0〜3)。
   | { kind: "qs"; key: string; action: "sel"; index: number };
@@ -61,10 +61,10 @@ export function parseCustomId(customId: string): CustomId | undefined {
     if (index !== undefined) {
       return undefined;
     }
-    if (!(CUSTOM_ID_ACTIONS as readonly string[]).includes(action)) {
+    if (!(APPROVAL_ACTIONS as readonly string[]).includes(action)) {
       return undefined;
     }
-    return { kind, key, action: action as CustomIdAction };
+    return { kind, key, action: action as ApprovalAction };
   }
   if (kind === "qs") {
     if (action === "sel") {

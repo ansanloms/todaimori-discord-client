@@ -1,5 +1,20 @@
 # 開発
 
+## import 規則
+
+`.oxlintrc.json` の `no-restricted-imports` が層をまたぐ import を `npm run lint` で止める。違反のメッセージにある番号は次の規則を指す。層は `src/` 直下のディレクトリである。
+
+- 規則 1: `discord.js` を import してよいのは `src/discord/` だけ。`discord.js/` 配下のパスも同じ。
+- 規則 2: `@ansanloms/todaimori-server` を import してよいのは `src/server/` だけ。`@ansanloms/todaimori-server/` 配下のパスも同じ。ほかの層は型を `src/server/events.ts` 経由で使う。
+- 規則 3: `src/server/` は `src/discord/` と `src/bridge/` を import しない。
+- 規則 4: `src/discord/` が `src/server/` と `src/bridge/` を import してよいのは `import type` だけ。
+- 規則 5: `src/bridge/` が `src/discord/` を import してよいのは `import type` だけ。
+- 規則 7: `src/settings/` は `src/discord/`・`src/server/`・`src/bridge/` を import しない。
+
+規則 6 は `.oxlintrc.json` に無い。
+
+`src/discord/` と `src/bridge/` では `typescript/no-import-type-side-effects` も有効にしている。
+
 ## E2E 試験
 
 server と client をローカルで起動し、Discord を経由して動作を確かめる。slash command・ボタン・select・modal は bot からは操作できない。そこで、発言は試験用の bot に投稿させ、承認と質問は server の API で解決する。

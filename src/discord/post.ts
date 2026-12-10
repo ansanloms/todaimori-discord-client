@@ -5,11 +5,12 @@ import type {
 } from "discord.js";
 import type { ServerEvent } from "../server/events.ts";
 import type { Logger } from "../logger.ts";
-import { fetchSendable } from "./place.ts";
+import { fetchSendable, guildIdOf } from "./place.ts";
 import { createSerialQueue } from "./queue.ts";
 import { formatFailure } from "./notice.ts";
 import { channelIdOrSkip, routeConversation } from "./route.ts";
 import { splitMessage } from "./split.ts";
+import { CONTENT_LIMIT } from "./text.ts";
 
 // 部品付きのメッセージの部品。
 export type MessageComponents =
@@ -68,9 +69,6 @@ export type Poster = {
 
 type MessageCreated = Extract<ServerEvent, { type: "message.created" }>;
 type Failure = Extract<ServerEvent, { type: "failure" }>;
-
-// Discord の 1 メッセージの上限。
-const MAX_MESSAGE_LENGTH = 2000;
 
 const FAILURE_TEXT = "応答の生成に失敗した。";
 
@@ -269,7 +267,7 @@ export function createPoster(options: PosterOptions): Poster {
       return;
     }
     const text = event.message.text;
-    let pieces = splitMessage(text, MAX_MESSAGE_LENGTH);
+    let pieces = splitMessage(text, CONTENT_LIMIT);
     logger.debug("応答を受け取った。", {
       "todaimori.conversation.id": conversationId,
       "todaimori.message.text": text,
@@ -287,7 +285,7 @@ export function createPoster(options: PosterOptions): Poster {
     const speaker = options.speaker?.(event.correlationId);
     if (speaker !== undefined) {
       const prefix = `<@${speaker}>\n`;
-      pieces = splitMessage(text, MAX_MESSAGE_LENGTH - prefix.length);
+      pieces = splitMessage(text, CONTENT_LIMIT - prefix.length);
       pieces[0] = prefix + pieces[0];
     }
     enqueue(conversationId, channelId, pieces, speaker);
@@ -370,7 +368,7 @@ export function discordChannels(
     const { channel } = fetched;
     return {
       kind: "ok",
-      guildId: channel.isDMBased() ? null : channel.guildId,
+      guildId: guildIdOf(channel),
       send: async (content, sendOptions) => {
         // parse に users を入れると users 配列と併用できない。parse は空のまま、通知する 1 人だけを users に渡す。
         const mentionUser = sendOptions?.mentionUser;
