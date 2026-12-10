@@ -74,9 +74,9 @@ export function resolveConversation(
     source: own === undefined ? "general" : "individual",
   };
   // body は読み込み時に trim 済みである。空でないものだけを空行でつなぐ。
-  const systemPrompt = [general.body, own?.body ?? ""]
-    .filter((body) => body !== "")
-    .join("\n\n");
+  const bodies =
+    own?.general === false ? [own.body] : [general.body, own?.body ?? ""];
+  const systemPrompt = bodies.filter((body) => body !== "").join("\n\n");
   if (systemPrompt !== "") {
     resolved.systemPrompt = systemPrompt;
   }

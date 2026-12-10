@@ -161,6 +161,38 @@ test("systemPrompt は両方空ならキーごと省く", () => {
   assert.equal("systemPrompt" in resolved, false);
 });
 
+test("general: false なら systemPrompt は個別ファイルの本文だけになる", () => {
+  const c = conversations({ body: "G" }, { c1: { body: "C", general: false } });
+
+  assert.equal(
+    resolveConversation(c, { kind: "channel", channelId: "c1" }).systemPrompt,
+    "C",
+  );
+});
+
+test("general: false で個別ファイルの本文が空なら systemPrompt をキーごと省く", () => {
+  const c = conversations({ body: "G" }, { c1: { general: false } });
+
+  const resolved = resolveConversation(c, { kind: "channel", channelId: "c1" });
+
+  assert.equal("systemPrompt" in resolved, false);
+});
+
+test("general: false でも model などは general から継承する", () => {
+  const c = conversations(
+    { body: "G", trigger: "all", mention: false, permissionMode: "plan" },
+    { c1: { general: false } },
+  );
+
+  const resolved = resolveConversation(c, { kind: "channel", channelId: "c1" });
+
+  assert.equal(resolved.model, "m-general");
+  assert.equal(resolved.effort, "e-general");
+  assert.equal(resolved.trigger, "all");
+  assert.equal(resolved.mention, false);
+  assert.equal(resolved.permissionMode, "plan");
+});
+
 test("usesTriggerAll: general・channels・threads のどれかが all なら真", () => {
   assert.equal(usesTriggerAll(conversations()), false);
   assert.equal(usesTriggerAll(conversations({ trigger: "mention" })), false);

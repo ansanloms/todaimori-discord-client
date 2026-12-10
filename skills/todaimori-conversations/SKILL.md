@@ -37,6 +37,7 @@ workspace からの相対パスで `config/conversations/` である。
 | `permissionMode` | 任意             | 権限モード。値は次の 6 つのどれか。省くと、個別ファイルは general の値、general も省けば server の既定 (`default`)。                                                                   |
 | `trigger`        | 任意             | `all` か `mention`。`mention` は bot への mention (ユーザかロール) を含む発言だけに反応する。`all` は許可された人の全発言に反応する。省くと general の値、general も省けば `mention`。 |
 | `mention`        | 任意             | `true` か `false`。`true` は応答の先頭で、応答を起こした発言者に mention を付ける。`false` は付けない。省くと general の値、general も省けば `true`。                                  |
+| `general`        | 任意             | `true` か `false`。個別ファイルだけに書ける (general.md に書くと誤りになる)。`false` は general の本文を system prompt に足さない。省くと `true`。                                     |
 
 個別ファイルは書いたキーだけ general を上書きする。
 
@@ -46,7 +47,7 @@ workspace からの相対パスで `config/conversations/` である。
 
 ## 本文
 
-frontmatter より後ろの本文が system prompt になる。general の本文の後ろに、空行を挟んで個別ファイルの本文が足される。置き換えではない。本文が空ならその分は足されない。
+frontmatter より後ろの本文が system prompt になる。general の本文の後ろに、空行を挟んで個別ファイルの本文が足される。置き換えではない。本文が空ならその分は足されない。個別ファイルに `general: false` を書くと、general の本文だけが足されなくなる。`model`・`effort` などの値の継承は変わらない。
 
 本文には次の変数を書ける。会話ごとに置き換えて server へ送る。
 
@@ -109,6 +110,8 @@ frontmatter より後ろの本文が system prompt になる。general の本文
 - `未知のキー prompt がある。`: キー名を直すか、消す。
 - `trigger は "all" か "mention" である必要がある。`: `trigger` を `all` か `mention` にする。
 - `mention は真偽値である必要がある。`: `mention: false` のように引用符なしの真偽値にする。
+- `general は真偽値である必要がある。`: `general: false` のように引用符なしの真偽値にする。
+- `general は general.md には書けない。`: `general.md` から `general` を消す。外したいのは個別ファイルの側に書く。
 - `permissionMode は default・acceptEdits・bypassPermissions・plan・dontAsk・auto のいずれかである必要がある。`: 6 つの値のどれかに直す。
 - `チャンネル <ID> を指すファイルが重複している: <path1>, <path2>` (スレッドは `スレッド <ID> …`): 片方に統合して、もう片方を消す。
 - `必須のファイルが無い。`: `general.md` を足す。

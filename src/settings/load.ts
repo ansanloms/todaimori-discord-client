@@ -38,6 +38,7 @@ export type ConversationSettings = {
   permissionMode?: PermissionMode;
   trigger?: "all" | "mention";
   mention?: boolean;
+  general?: boolean; // false なら general.md の本文を足さない。general.md には書けない
   body: string; // 無ければ ""
 };
 
@@ -324,6 +325,18 @@ class Checker {
     return value;
   }
 
+  general(): boolean | undefined {
+    const value = this.frontmatter.general;
+    if (value === undefined) {
+      return undefined;
+    }
+    if (typeof value !== "boolean") {
+      this.fail("general は真偽値である必要がある。");
+      return undefined;
+    }
+    return value;
+  }
+
   once(): boolean {
     const value = this.frontmatter.once;
     if (value === undefined) {
@@ -379,6 +392,7 @@ const CONVERSATION_KEYS = [
   "permissionMode",
   "trigger",
   "mention",
+  "general",
 ] as const;
 const SCHEDULER_GENERAL_KEYS = ["model", "effort", "permissionMode"] as const;
 const TASK_KEYS = ["model", "effort", "permissionMode"] as const;
@@ -484,6 +498,9 @@ export async function loadSettings(
     const permissionMode = checker.permissionMode();
     const trigger = checker.trigger();
     const mention = checker.mention();
+    // general.md ではキー自体が書けないので、値の型は見ずキーの有無だけを見る。
+    const generalFlag =
+      parsedName.kind === "general" ? undefined : checker.general();
     if (model !== undefined) {
       settings.model = model;
     }
@@ -500,6 +517,13 @@ export async function loadSettings(
       settings.mention = mention;
     }
     errors.push(...checker.problems);
+    if (parsedName.kind === "general") {
+      if (parsed.frontmatter.general !== undefined) {
+        errors.push(`${filePath}: general は general.md には書けない。`);
+      }
+    } else if (generalFlag !== undefined) {
+      settings.general = generalFlag;
+    }
 
     if (parsedName.kind === "general") {
       general = settings;
