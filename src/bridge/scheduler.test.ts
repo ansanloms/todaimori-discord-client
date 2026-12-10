@@ -495,7 +495,7 @@ test("既存の会話へは thread の親で設定を解決し、DELETE せず�
       systemPrompt: "会話の指示",
     },
   });
-  assert.deepEqual(calls[1]?.body, { text: "朝の入力" });
+  assert.deepEqual(calls[1]?.body, { text: "朝の入力", synthetic: true });
 });
 
 test("既存の会話への注入の systemPrompt は場所の変数で置き換える", async () => {

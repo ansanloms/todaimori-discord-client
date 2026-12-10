@@ -269,6 +269,7 @@ export function createSchedulerBridge(
           await templateVars.forPlace(place),
         ),
         text,
+        synthetic: true,
         context: {
           "todaimori.scheduler.id": schedulerId(idPrefix, definition.name),
           "todaimori.scheduler.trigger": trigger,

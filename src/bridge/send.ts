@@ -62,6 +62,8 @@ export type SendRequest = {
   files?: PreparedFile[];
   // 入力が起こす実行のイベントに server が載せて返す印。省けば送らない。
   correlationId?: string;
+  // 利用者の発言ではない入力 (定期実行の発火等)。true のときだけ送る。
+  synthetic?: boolean;
   // ログに足す項目 (todaimori.discord.message.id 等)。
   context: LogAttributes;
 };
@@ -169,7 +171,15 @@ export function createSender(options: SenderOptions): Sender {
     );
 
   const deliver = async (request: SendRequest): Promise<SendResult> => {
-    const { id, config, text, files = [], correlationId, context } = request;
+    const {
+      id,
+      config,
+      text,
+      files = [],
+      correlationId,
+      synthetic,
+      context,
+    } = request;
     try {
       const put = await putConversation(id, config);
       if (put.status !== 200 && put.status !== 201) {
@@ -194,6 +204,7 @@ export function createSender(options: SenderOptions): Sender {
             text,
             ...(files.length === 0 ? {} : { files }),
             ...(correlationId === undefined ? {} : { correlationId }),
+            ...(synthetic === true ? { synthetic } : {}),
           },
         },
         timeoutInit(requestTimeoutMs),
