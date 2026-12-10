@@ -97,7 +97,13 @@ function mergeLayers(
     effort: own?.effort ?? vc?.effort ?? general.effort,
   };
   // body は読み込み時に trim 済みである。空でないものだけを空行でつなぐ。
-  const systemPrompt = [general.body, vc?.body ?? "", own?.body ?? ""]
+  // general: false で外れるのは general.md の本文だけで、vc.md の本文は残る。
+  const includeGeneral = own?.general ?? vc?.general ?? true;
+  const systemPrompt = [
+    includeGeneral ? general.body : "",
+    vc?.body ?? "",
+    own?.body ?? "",
+  ]
     .filter((body) => body !== "")
     .join("\n\n");
   if (systemPrompt !== "") {
