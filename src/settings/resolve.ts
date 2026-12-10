@@ -2,6 +2,8 @@ import { defaultChat, defaultStt, defaultVoicevox } from "./load.ts";
 import type {
   ChatSettings,
   ConversationSettings,
+  ExternalConversationSettings,
+  GeneralConversationSettings,
   PermissionMode,
   Settings,
   SttSettings,
@@ -79,21 +81,20 @@ export function findOwn(
     : conversations.threads.get(place.parentId);
 }
 
-// general・vc (VC の会話だけ)・個別ファイルを合わせた設定を返す。値は後ろの層を優先する。
-export function resolveConversation(
-  conversations: Settings["conversations"],
-  place: Place,
-): ResolvedConversation {
-  const { general } = conversations;
-  const vc = place.kind === "channel" && place.voice ? conversations.vc : null;
-  const own = findOwn(conversations, place);
+type MergedLayers = Pick<
+  ResolvedConversation,
+  "model" | "effort" | "systemPrompt" | "permissionMode"
+>;
 
-  const resolved: ResolvedConversation = {
+// general・上乗せの層・個別ファイルの model・effort・systemPrompt・permissionMode を合わせる。値は後ろの層を優先する。
+function mergeLayers(
+  general: GeneralConversationSettings,
+  vc: ConversationSettings | null,
+  own: ConversationSettings | undefined,
+): MergedLayers {
+  const resolved: MergedLayers = {
     model: own?.model ?? vc?.model ?? general.model,
     effort: own?.effort ?? vc?.effort ?? general.effort,
-    trigger: own?.trigger ?? vc?.trigger ?? general.trigger ?? "mention",
-    mention: own?.mention ?? vc?.mention ?? general.mention ?? true,
-    source: own === undefined ? "general" : "individual",
   };
   // body は読み込み時に trim 済みである。空でないものだけを空行でつなぐ。
   // general: false で外れるのは general.md の本文だけで、vc.md の本文は残る。
@@ -114,6 +115,31 @@ export function resolveConversation(
     resolved.permissionMode = permissionMode;
   }
   return resolved;
+}
+
+// general・vc (VC の会話だけ)・個別ファイルを合わせた設定を返す。値は後ろの層を優先する。
+export function resolveConversation(
+  conversations: Settings["conversations"],
+  place: Place,
+): ResolvedConversation {
+  const { general } = conversations;
+  const vc = place.kind === "channel" && place.voice ? conversations.vc : null;
+  const own = findOwn(conversations, place);
+
+  return {
+    ...mergeLayers(general, vc, own),
+    trigger: own?.trigger ?? vc?.trigger ?? general.trigger ?? "mention",
+    mention: own?.mention ?? vc?.mention ?? general.mention ?? true,
+    source: own === undefined ? "general" : "individual",
+  };
+}
+
+// general と external の個別ファイルを合わせた PUT 用の設定を返す。trigger・mention・source は Discord の発言の設定なので返さない。
+export function resolveExternal(
+  conversations: Settings["conversations"],
+  own: ExternalConversationSettings,
+): MergedLayers {
+  return mergeLayers(conversations.general, null, own);
 }
 
 export type ResolvedVoice = {

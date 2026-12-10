@@ -1,12 +1,12 @@
 ---
 name: todaimori-conversations
 description: >-
-  todaimori の会話の設定を、workspace の config/conversations/ に書く手順。チャンネルごと、またはチャンネルの下のスレッド全体の system prompt・model・effort・権限モード (permissionMode)・反応の条件 (trigger、mention) の追加・変更と、書いた設定が反映されたかの確認が対象。ユーザが明示的に頼んだときだけ使う。「このチャンネルの system prompt を変えて」「このチャンネルでは mention なしで反応して」「スレッドでは強いモデルを使って」などで使う。VC の音声の設定 (autoJoin・stt・voicevox・chat) の追加・変更も対象で、VC ごとに変えられる。「許可ユーザが VC に入ったら bot も入るようにして」「この VC では自動で入るのをやめて」「VC の読み上げの声を変えて」などでも使う。定期実行の定義 (config/schedulers/) は対象外である。
+  todaimori の会話の設定を、workspace の config/conversations/ に書く手順。チャンネルごと、またはチャンネルの下のスレッド全体の system prompt・model・effort・権限モード (permissionMode)・反応の条件 (trigger、mention) の追加・変更と、書いた設定が反映されたかの確認が対象。ユーザが明示的に頼んだときだけ使う。「このチャンネルの system prompt を変えて」「このチャンネルでは mention なしで反応して」「スレッドでは強いモデルを使って」などで使う。VC の音声の設定 (autoJoin・stt・voicevox・chat) の追加・変更も対象で、VC ごとに変えられる。「許可ユーザが VC に入ったら bot も入るようにして」「この VC では自動で入るのをやめて」「VC の読み上げの声を変えて」などでも使う。どのチャンネルにも紐付かない会話 (`external.md`、別のクライアントが入力を流す会話) の設定も対象である。定期実行の定義 (config/schedulers/) は対象外である。
 ---
 
 # todaimori 会話の設定
 
-会話の設定は workspace の `config/conversations/` に置く md ファイルで書く。client が読み込み、チャンネルとスレッドの会話ごとに system prompt・model・effort・権限モード (permissionMode)・反応の条件を決める。
+会話の設定は workspace の `config/conversations/` に置く md ファイルで書く。client が読み込み、チャンネルとスレッド、およびどのチャンネルにも紐付かない会話 (external) ごとに system prompt・model・effort・権限モード (permissionMode)・反応の条件を決める。
 
 ## 置き場所
 
@@ -20,6 +20,7 @@ workspace からの相対パスで `config/conversations/` である。
 | `vc.md`                               | VC (voice channel) の会話だけに重ねる既定。音声のキーも書ける。省ける     |
 | `<label>.<チャンネル ID>.md`          | そのチャンネルの会話。label は読み捨てる。VC の ID なら、その VC の上書き |
 | `<label>.<親チャンネル ID>.thread.md` | 親がそのチャンネルである全スレッドの会話。スレッドごとの個別設定は無い    |
+| `<label>.external.md`                 | どのチャンネルにも紐付かない会話。ID は frontmatter の `id`。複数置ける   |
 
 - label は省ける。`<チャンネル ID>.md` と `<親チャンネル ID>.thread.md` でも読める。
 - ID は最後の `.` より後ろ (`.thread` を除く) で、数字だけでなければならない。数字でなければ警告を出して読み飛ばす。
@@ -27,20 +28,28 @@ workspace からの相対パスで `config/conversations/` である。
 - チャンネル用とスレッド用は別に扱うので、`<ID>.md` と `<ID>.thread.md` は同じ ID で共存できる。
 - `vc.md` は固有の名前で、label と ID を持たない。効くのは Discord の channel の種別が voice channel の会話だけで、テキストの channel とスレッドには効かない。
 - VC の ID を指す個別ファイル (`<label>.<VC の ID>.md`) は、その VC の上書きになる。音声のキーも書ける。ファイル名からは種別が分からないので、テキストの channel の個別ファイルに音声のキーを書いても誤りにはならず、使われないだけである。
+- `external.md` は label を省ける。会話の ID はファイル名ではなく frontmatter の `id` で決まる。`id` が同じファイルが 2 つあると誤りになる。
+- external の会話は、別のクライアントが入力を流す。client は設定を server へ送るだけで、その会話の応答・承認要求・質問は Discord に投稿しない。ファイルを消しても、server の会話は消えない。
 - `.` で始まるファイルと、`.md` で終わらないファイルは無視される。
 
 ## frontmatter
 
 先頭の `---` で挟んだ YAML。frontmatter ごと省いてもよい。未知のキーは誤りになる。音声のキーは `vc.md` と個別ファイルだけが書ける。`general.md` と thread のファイルに書くと、未知のキーとして誤りになる。
 
-| キー             | 必須             | 内容                                                                                                                                                                                                                                                     |
-| ---------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `model`          | general では必須 | 空でない文字列。使うモデル。省くと、個別ファイルは general の値。                                                                                                                                                                                        |
-| `effort`         | general では必須 | 空でない文字列。推論の強さ。省くと、個別ファイルは general の値。                                                                                                                                                                                        |
-| `permissionMode` | 任意             | 権限モード。値は次の 6 つのどれか。省くと、個別ファイルは general の値、general も省けば server の既定 (`default`)。                                                                                                                                     |
-| `trigger`        | 任意             | `all` か `mention`。`mention` は bot への mention (ユーザかロール) を含む発言だけに反応する。`all` は許可された人の全発言に反応する。省くと general の値、general も省けば `mention`。                                                                   |
-| `mention`        | 任意             | `true` か `false`。`true` は応答の先頭で、応答を起こした発言者に mention を付ける。`false` は付けない。省くと general の値、general も省けば `true`。                                                                                                    |
-| `general`        | 任意             | `true` か `false`。`vc.md` と個別ファイル (チャンネル用とスレッド用のどちらも) に書け、general.md に書くと誤りになる。`false` は general の本文を system prompt に足さない。省くと、個別ファイルは `vc.md` の値 (VC の会話だけ)、それも無ければ `true`。 |
+| キー             | 必須             | 内容                                                                                                                                                                                                                                                              |
+| ---------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`          | general では必須 | 空でない文字列。使うモデル。省くと、個別ファイルは general の値。                                                                                                                                                                                                 |
+| `effort`         | general では必須 | 空でない文字列。推論の強さ。省くと、個別ファイルは general の値。                                                                                                                                                                                                 |
+| `permissionMode` | 任意             | 権限モード。値は次の 6 つのどれか。省くと、個別ファイルは general の値、general も省けば server の既定 (`default`)。                                                                                                                                              |
+| `trigger`        | 任意             | `all` か `mention`。`mention` は bot への mention (ユーザかロール) を含む発言だけに反応する。`all` は許可された人の全発言に反応する。省くと general の値、general も省けば `mention`。                                                                            |
+| `mention`        | 任意             | `true` か `false`。`true` は応答の先頭で、応答を起こした発言者に mention を付ける。`false` は付けない。省くと general の値、general も省けば `true`。                                                                                                             |
+| `general`        | 任意             | `true` か `false`。`vc.md` と個別ファイル (チャンネル用・スレッド用・external のどれも) に書け、general.md に書くと誤りになる。`false` は general の本文を system prompt に足さない。省くと、個別ファイルは `vc.md` の値 (VC の会話だけ)、それも無ければ `true`。 |
+
+external のファイルが書けるのは `id`・`model`・`effort`・`permissionMode`・`general` だけで、`trigger`・`mention` と音声のキーは未知のキーとして誤りになる。`id` は external だけの必須のキーである。
+
+| キー | 必須              | 内容                                                                                                                                                                                            |
+| ---- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id` | external では必須 | 空でない文字列で、128 文字以内。会話の ID になる。英数字で始まり、英数字と `_` `:` `.` `-` だけで書く。client の会話 ID の接頭辞 (既定は `discord`) に `:` を付けた `discord:` で始められない。 |
 
 個別ファイルは書いたキーだけ general を上書きする。`vc.md` は `general` を含む上の 6 つのキーに加えて音声のキー (次節) を書け、すべて省ける。必須の `model` と `effort` も省ける。
 
@@ -122,7 +131,7 @@ frontmatter より後ろの本文が system prompt になる。general の本文
 | `{{discord.channel.parent.id}}`   | 親 channel の ID。親があるスレッドだけ         |
 | `{{discord.channel.parent.name}}` | 親 channel の名前。親があるスレッドだけ        |
 
-名前を取れないときは空文字になる。上に無い変数は置き換えずにそのまま残る。
+名前を取れないときは空文字になる。上に無い変数は置き換えずにそのまま残る。external の会話で使える変数は `discord.guild.*` だけで、`discord.channel.*` は置き換えられずにそのまま残る。
 
 ## 書く手順
 
@@ -139,9 +148,9 @@ frontmatter より後ろの本文が system prompt になる。general の本文
 
 1. `at` (UTC の ISO 文字列) が、書く手順の 3 で控えた時刻より後であることを確かめる。文字列ではなく時刻として比べる。理由: `at` の小数秒の桁数は一定でない。前なら、まだ読み直されていない。5 秒ほど待って読み直す。3 回読み直しても前なら、未反映として伝える。
 2. `kind` を見る。
-   - `done`: 反映された。`autoJoin` を true に変えて許可ユーザがその VC にいれば、bot はその場で入る。`warnings` に自分の書いたファイル名が出ていれば、読み飛ばされている。`notices` に再起動が要る旨などの注意が出る。
+   - `done`: 反映された。`autoJoin` を true に変えて許可ユーザがその VC にいれば、bot はその場で入る。`warnings` に自分の書いたファイル名が出ていれば、読み飛ばされている。`notices` に再起動が要る旨などの注意が出る。`errors` に、external の会話の設定を server へ送れなかった旨が出る。
    - `load-failed`: 読み込みに失敗した。`message` に従って直す。失敗している間は前の設定が効き続け、config ディレクトリのどの変更も反映されない。原因が自分の書いていないファイルなら、頼まれない限りそのファイルは直さず、原因と直し方の案をユーザに伝える。
-   - `sync-failed`: 会話の設定は反映済みである。定期実行の server への同期だけが失敗した。`message` に理由が出る。
+   - `sync-failed`: 会話の設定は反映済みである。定期実行の server への同期だけが失敗した。`message` に理由が出る。external の会話の設定を送れなかった場合は `done` の `errors` に出る。定期実行の同期と同時に失敗したときは、`message` に両方が出る。
 
 ## 反映の時期
 
@@ -166,6 +175,7 @@ frontmatter より後ろの本文が system prompt になる。general の本文
 - [examples/voice-room.123456789012345680.md](examples/voice-room.123456789012345680.md): VC の個別ファイル。`autoJoin: true` だけを書き、この VC だけ自動参加にする。
 - [examples/chat.123456789012345678.md](examples/chat.123456789012345678.md): チャンネルの設定。`trigger: all` と `mention: false`。
 - [examples/dev.123456789012345679.thread.md](examples/dev.123456789012345679.thread.md): スレッドの設定。親チャンネルの名前の変数と、model・effort の上書き。
+- [examples/notes.external.md](examples/notes.external.md): どのチャンネルにも紐付かない会話の設定。`id` と model の上書き。
 
 ## 典型的な誤り
 
@@ -177,6 +187,8 @@ frontmatter より後ろの本文が system prompt になる。general の本文
 - `general は真偽値である必要がある。`: `general: false` のように引用符なしの真偽値にする。
 - `general は general.md には書けない。`: `general.md` から `general` を消す。外したいのは個別ファイルの側に書く。
 - `permissionMode は default・acceptEdits・bypassPermissions・plan・dontAsk・auto のいずれかである必要がある。`: 6 つの値のどれかに直す。
+- `id は英数字で始まり、英数字と _ : . - だけで書く必要がある。`: external の `id` に `/` `#` 空白などが入っている。使える文字だけにする。
+- `会話 ID <id> を指すファイルが重複している: <path1>, <path2>`: external の `id` が重なっている。片方の `id` を変えるか、片方を消す。
 - `チャンネル <ID> を指すファイルが重複している: <path1>, <path2>` (スレッドは `スレッド <ID> …`): 片方に統合して、もう片方を消す。
 - `general.md` か thread のファイルに音声のキー (`autoJoin` 等) を書く: 未知のキーなので誤りになる。`vc.md` か個別ファイルへ移す。
 - 値を文字列で書く (`autoJoin: "true"`): 真偽値でないので誤りになる。引用符を外して `true` か `false` と書く。

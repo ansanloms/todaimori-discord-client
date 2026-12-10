@@ -11,6 +11,7 @@ import {
   VoiceConnectionStatus,
 } from "@discordjs/voice";
 import type { VoiceConnection } from "@discordjs/voice";
+import { syncExternalConversations } from "./bridge/external.ts";
 import { createInputBridge } from "./bridge/input.ts";
 import { createSchedulerBridge } from "./bridge/scheduler.ts";
 import { createTaskBridge } from "./bridge/task.ts";
@@ -48,7 +49,8 @@ import { authorize } from "./discord/authorize.ts";
 import { createMessageEntry } from "./discord/messages.ts";
 import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
-import { createReloader } from "./reload.ts";
+import { createReloader, type ReloadSyncResult } from "./reload.ts";
+import { syncSettings } from "./sync.ts";
 import { writeReloadStatus } from "./reload-status.ts";
 import { createAnswerApi } from "./server/answers.ts";
 import {
@@ -79,6 +81,7 @@ async function run(config: Config) {
       "todaimori.settings.thread_count": loaded.conversations.threads.size,
       "todaimori.settings.scheduler_count": loaded.schedulers.definitions.size,
       "todaimori.settings.task_count": loaded.tasks.definitions.size,
+      "todaimori.settings.external_count": loaded.conversations.externals.size,
     });
   };
 
@@ -129,28 +132,41 @@ async function run(config: Config) {
     },
     current: () => settings,
     sync: (target) =>
-      syncSchedulers({
-        api: schedulerApi,
-        idPrefix: config.idPrefix,
-        definitions: target.schedulers.definitions,
+      syncSettings({
+        // guild の cache が埋まる前 (起動時の最初の同期) は変数が空になるので、ready まで external は送らない。ready の後に 1 回送り直す。
+        // 同期を待つ間に ready になりうるので、先頭で 1 回だけ読む。
+        sendExternal: discordReady,
+        syncSchedulers: () =>
+          syncSchedulers({
+            api: schedulerApi,
+            idPrefix: config.idPrefix,
+            definitions: target.schedulers.definitions,
+          }),
+        syncExternal: () =>
+          syncExternalConversations({
+            api,
+            conversations: target.conversations,
+            templateVars: () => templateVars.forGuild(),
+            logger,
+          }),
       }),
   });
+  let discordReady = false;
   const syncVoice = () => {
     voiceFollow.sync().catch((error: unknown) => {
       logger.error("VC への出入りを揃えられなかった。", { err: error });
     });
   };
-  const logSync = (
-    label: string,
-    result: { registered: number; removed: number; errors: string[] },
-  ) => {
+  const logSync = (label: string, result: ReloadSyncResult) => {
     logger.info(label, {
       "todaimori.scheduler.sync.registered_count": result.registered,
       "todaimori.scheduler.sync.removed_count": result.removed,
-      "todaimori.scheduler.sync.error_count": result.errors.length,
+      // external の失敗は todaimori.external.sync.error_count が数える。
+      "todaimori.scheduler.sync.error_count":
+        result.errors.length - (result.externalErrorCount ?? 0),
     });
     for (const detail of result.errors) {
-      logger.error("定期実行の同期でエラーが出た。", {
+      logger.error("server との同期でエラーが出た。", {
         "todaimori.error.message": detail,
       });
     }
@@ -158,9 +174,9 @@ async function run(config: Config) {
   // 手元の設定を server と揃える。待たず、失敗しても動き続ける。
   const syncToServer = () => {
     reloader.sync().then(
-      (result) => logSync("定期実行を server と揃えた。", result),
+      (result) => logSync("設定を server と揃えた。", result),
       (error: unknown) => {
-        logger.error("定期実行を server と揃えられなかった。", { err: error });
+        logger.error("設定を server と揃えられなかった。", { err: error });
       },
     );
   };
@@ -176,7 +192,7 @@ async function run(config: Config) {
         });
         break;
       case "sync-failed":
-        logger.error("定期実行を server と揃えられなかった。", {
+        logger.error("設定を server と揃えられなかった。", {
           "todaimori.error.message": outcome.message,
         });
         break;
@@ -187,7 +203,7 @@ async function run(config: Config) {
           });
         }
         logSettings("設定を読み直した。", outcome.settings);
-        logSync("定期実行を server と揃えた。", outcome.sync);
+        logSync("設定を server と揃えた。", outcome.sync);
         break;
     }
     await writeReloadStatus(
@@ -422,6 +438,11 @@ async function run(config: Config) {
   // 登録の失敗では起動を止めない。command が古いまま動くだけで、再起動すれば直せる。
   onceReady(client, (readyClient) => {
     syncVoice();
+    // external の会話の設定を、guild の cache が埋まった今、初めて送る。
+    discordReady = true;
+    if (settings.conversations.externals.size > 0) {
+      syncToServer();
+    }
     registerCommands(readyClient, config.guildId, [todaimori.definition]).then(
       () => {
         logger.info("slash command を登録した。");

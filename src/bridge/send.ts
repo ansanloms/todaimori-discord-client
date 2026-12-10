@@ -100,7 +100,10 @@ export type SenderOptions = {
 };
 
 // 期待した status でなかった失敗の原因の文。
-function statusReason(status: number, detail: string | undefined): string {
+export function statusReason(
+  status: number,
+  detail: string | undefined,
+): string {
   return detail === undefined || detail === ""
     ? `server が ${status} を返した。`
     : `server が ${status} を返した。${detail}`;
