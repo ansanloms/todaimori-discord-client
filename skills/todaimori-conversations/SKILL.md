@@ -33,15 +33,16 @@ workspace からの相対パスで `config/conversations/` である。
 
 先頭の `---` で挟んだ YAML。frontmatter ごと省いてもよい。未知のキーは誤りになる。音声のキーは `vc.md` と個別ファイルだけが書ける。`general.md` と thread のファイルに書くと、未知のキーとして誤りになる。
 
-| キー             | 必須             | 内容                                                                                                                                                                                   |
-| ---------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `model`          | general では必須 | 空でない文字列。使うモデル。省くと、個別ファイルは general の値。                                                                                                                      |
-| `effort`         | general では必須 | 空でない文字列。推論の強さ。省くと、個別ファイルは general の値。                                                                                                                      |
-| `permissionMode` | 任意             | 権限モード。値は次の 6 つのどれか。省くと、個別ファイルは general の値、general も省けば server の既定 (`default`)。                                                                   |
-| `trigger`        | 任意             | `all` か `mention`。`mention` は bot への mention (ユーザかロール) を含む発言だけに反応する。`all` は許可された人の全発言に反応する。省くと general の値、general も省けば `mention`。 |
-| `mention`        | 任意             | `true` か `false`。`true` は応答の先頭で、応答を起こした発言者に mention を付ける。`false` は付けない。省くと general の値、general も省けば `true`。                                  |
+| キー             | 必須             | 内容                                                                                                                                                                                                                                                     |
+| ---------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`          | general では必須 | 空でない文字列。使うモデル。省くと、個別ファイルは general の値。                                                                                                                                                                                        |
+| `effort`         | general では必須 | 空でない文字列。推論の強さ。省くと、個別ファイルは general の値。                                                                                                                                                                                        |
+| `permissionMode` | 任意             | 権限モード。値は次の 6 つのどれか。省くと、個別ファイルは general の値、general も省けば server の既定 (`default`)。                                                                                                                                     |
+| `trigger`        | 任意             | `all` か `mention`。`mention` は bot への mention (ユーザかロール) を含む発言だけに反応する。`all` は許可された人の全発言に反応する。省くと general の値、general も省けば `mention`。                                                                   |
+| `mention`        | 任意             | `true` か `false`。`true` は応答の先頭で、応答を起こした発言者に mention を付ける。`false` は付けない。省くと general の値、general も省けば `true`。                                                                                                    |
+| `general`        | 任意             | `true` か `false`。`vc.md` と個別ファイル (チャンネル用とスレッド用のどちらも) に書け、general.md に書くと誤りになる。`false` は general の本文を system prompt に足さない。省くと、個別ファイルは `vc.md` の値 (VC の会話だけ)、それも無ければ `true`。 |
 
-個別ファイルは書いたキーだけ general を上書きする。`vc.md` は上の 5 つのキーに加えて音声のキー (次節) を書け、すべて省ける。必須の `model` と `effort` も省ける。
+個別ファイルは書いたキーだけ general を上書きする。`vc.md` は `general` を含む上の 6 つのキーに加えて音声のキー (次節) を書け、すべて省ける。必須の `model` と `effort` も省ける。
 
 VC の会話は general、`vc.md`、個別ファイルの順に重ね、値は後ろに書いたものが勝つ。`vc.md` が無い VC は、今までどおり general と個別ファイルだけで決まる。
 
@@ -107,7 +108,7 @@ VC ごとに、個別ファイル、`vc.md`、既定の順に引き、先に書�
 
 ## 本文
 
-frontmatter より後ろの本文が system prompt になる。general の本文の後ろに、空行を挟んで個別ファイルの本文が足される。VC の会話では、general、`vc.md`、個別ファイルの順に足される。置き換えではない。本文が空ならその分は足されない。
+frontmatter より後ろの本文が system prompt になる。general の本文の後ろに、空行を挟んで個別ファイルの本文が足される。VC の会話では、general、`vc.md`、個別ファイルの順に足される。置き換えではない。本文が空ならその分は足されない。`general: false` を書くと、general の本文だけが足されなくなる。`vc.md` の本文と、`model`・`effort` などの値の継承は変わらない。
 
 本文には次の変数を書ける。会話ごとに置き換えて server へ送る。
 
@@ -173,6 +174,8 @@ frontmatter より後ろの本文が system prompt になる。general の本文
 - `未知のキー prompt がある。`: キー名を直すか、消す。
 - `trigger は "all" か "mention" である必要がある。`: `trigger` を `all` か `mention` にする。
 - `mention は真偽値である必要がある。`: `mention: false` のように引用符なしの真偽値にする。
+- `general は真偽値である必要がある。`: `general: false` のように引用符なしの真偽値にする。
+- `general は general.md には書けない。`: `general.md` から `general` を消す。外したいのは個別ファイルの側に書く。
 - `permissionMode は default・acceptEdits・bypassPermissions・plan・dontAsk・auto のいずれかである必要がある。`: 6 つの値のどれかに直す。
 - `チャンネル <ID> を指すファイルが重複している: <path1>, <path2>` (スレッドは `スレッド <ID> …`): 片方に統合して、もう片方を消す。
 - `general.md` か thread のファイルに音声のキー (`autoJoin` 等) を書く: 未知のキーなので誤りになる。`vc.md` か個別ファイルへ移す。

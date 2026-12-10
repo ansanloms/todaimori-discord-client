@@ -39,6 +39,7 @@ export type ConversationSettings = {
   permissionMode?: PermissionMode;
   trigger?: "all" | "mention";
   mention?: boolean;
+  general?: boolean; // false なら general.md の本文を足さない。general.md には書けない
   // 音声のキー。vc.md と個別ファイル (<名前>.<ID>.md) だけが持つ。書かれた分だけを持ち、書いていない項目は無い。
   autoJoin?: boolean;
   stt?: Partial<SttSettings>;
@@ -414,6 +415,10 @@ class Checker {
     return this.boolean("mention");
   }
 
+  general(): boolean | undefined {
+    return this.boolean("general");
+  }
+
   once(): boolean {
     return this.boolean("once") ?? false;
   }
@@ -594,6 +599,7 @@ const CONVERSATION_KEYS = [
   "permissionMode",
   "trigger",
   "mention",
+  "general",
 ] as const;
 // vc.md と個別ファイルだけが書ける音声のキー。
 const VOICE_KEYS = ["autoJoin", "stt", "voicevox", "chat"] as const;
@@ -755,6 +761,9 @@ export async function loadSettings(
     const permissionMode = checker.permissionMode();
     const trigger = checker.trigger();
     const mention = checker.mention();
+    // general.md ではキー自体が書けないので、値の型は見ずキーの有無だけを見る。
+    const generalFlag =
+      parsedName.kind === "general" ? undefined : checker.general();
     copyModelOptions(settings, { model, effort, permissionMode });
     if (trigger !== undefined) {
       settings.trigger = trigger;
@@ -781,6 +790,13 @@ export async function loadSettings(
       }
     }
     errors.push(...checker.problems);
+    if (parsedName.kind === "general") {
+      if (parsed.frontmatter.general !== undefined) {
+        errors.push(`${filePath}: general は general.md には書けない。`);
+      }
+    } else if (generalFlag !== undefined) {
+      settings.general = generalFlag;
+    }
 
     if (parsedName.kind === "general") {
       general = settings;

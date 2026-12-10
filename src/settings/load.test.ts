@@ -932,6 +932,84 @@ test("loadSettings は mention が真偽値でなければエラーにする", a
   );
 });
 
+test("loadSettings は個別ファイルの general の真偽値を読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/a.111.md": "---\ngeneral: false\n---\n本文",
+    },
+    async (dir) => {
+      const settings = await loadSettings(dir, "discord");
+
+      assert.equal(settings.conversations.general.general, undefined);
+      assert.equal(settings.conversations.channels.get("111")?.general, false);
+    },
+  );
+});
+
+test("loadSettings は vc.md の general の真偽値を読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/vc.md": "---\ngeneral: false\n---\n音声",
+    },
+    async (dir) => {
+      const settings = await loadSettings(dir, "discord");
+
+      assert.equal(settings.conversations.vc?.general, false);
+    },
+  );
+});
+
+test("loadSettings は general が真偽値でなければエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "conversations/a.111.md": '---\ngeneral: "no"\n---\n',
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        /general は真偽値である必要がある。/,
+      );
+    },
+  );
+});
+
+test("loadSettings は general.md に general を書くとエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md":
+        "---\nmodel: m\neffort: e\ngeneral: false\n---\n",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        /general は general\.md には書けない。/,
+      );
+    },
+  );
+});
+
+test("loadSettings は general.md の general が真偽値でなくても書けないエラーだけを出す", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md":
+        '---\nmodel: m\neffort: e\ngeneral: "no"\n---\n',
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        (error: Error) => {
+          assert.match(error.message, /general は general\.md には書けない。/);
+          assert.doesNotMatch(error.message, /general は真偽値である/);
+          return true;
+        },
+      );
+    },
+  );
+});
+
 test("loadSettings は mode の不正な値のとき model・effort が決まらないエラーを足さない", async () => {
   await withConfigDir(
     {
