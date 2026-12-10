@@ -14,6 +14,7 @@ export type ConversationFileName =
   | { kind: "vc" }
   | { kind: "channel"; channelId: string }
   | { kind: "thread"; channelId: string }
+  | { kind: "external" }
   | { kind: "skip"; reason: string };
 
 export type SchedulerFileName =
@@ -45,6 +46,11 @@ export type ConversationSettings = {
   voicevox?: Partial<VoicevoxSettings>;
   chat?: Partial<ChatSettings>;
   body: string; // 無ければ ""
+};
+
+// どのチャンネルにも紐付かない会話。id は frontmatter で決まり、trigger と mention は持たない。
+export type ExternalConversationSettings = ConversationSettings & {
+  id: string;
 };
 
 // general.md は model と effort が必須で、loadSettings が読み込み時に保証する。
@@ -159,6 +165,7 @@ export type Settings = {
     channels: Map<string, ConversationSettings>; // キーは channelId
     threads: Map<string, ConversationSettings>; // キーは親 channelId
     vc: ConversationSettings | null; // VC の会話にだけ重ねる層。無ければ null
+    externals: Map<string, ExternalConversationSettings>; // キーは会話 ID (frontmatter の id)
   };
   schedulers: {
     general: SchedulerGeneralSettings | null;
@@ -173,6 +180,7 @@ export type Settings = {
 
 const EXTENSION = ".md";
 const THREAD_SUFFIX = ".thread";
+const EXTERNAL_NAME = "external";
 const GENERAL_FILE_NAME = "general.md";
 const VC_FILE_NAME = "vc.md";
 const CHAT_KEYS = ["transcript", "response"] as const;
@@ -187,6 +195,8 @@ const VOICEVOX_KEYS = [
 
 // server の ID の上限。
 const MAX_ID_LENGTH = 128;
+// external の会話 ID に使える文字。PUT の URL のパスにそのまま入るので、区切りや % を含められない。
+const EXTERNAL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_:.-]*$/;
 // task の会話 ID に入る場所の ID の最大の桁数。Discord の ID は 10 進で最大 20 桁である。
 const MAX_PLACE_ID_LENGTH = 20;
 
@@ -202,6 +212,9 @@ export function parseConversationFileName(
   }
 
   let rest = fileName.slice(0, -EXTENSION.length);
+  if (rest === EXTERNAL_NAME || rest.endsWith(`.${EXTERNAL_NAME}`)) {
+    return { kind: "external" };
+  }
   let kind: "channel" | "thread" = "channel";
   if (rest.endsWith(THREAD_SUFFIX) && rest.length > THREAD_SUFFIX.length) {
     rest = rest.slice(0, -THREAD_SUFFIX.length);
@@ -595,6 +608,8 @@ const CONVERSATION_KEYS = [
   "trigger",
   "mention",
 ] as const;
+// external は Discord の発言を持たないので、trigger と mention を書けない。
+const EXTERNAL_KEYS = ["id", "model", "effort", "permissionMode"] as const;
 // vc.md と個別ファイルだけが書ける音声のキー。
 const VOICE_KEYS = ["autoJoin", "stt", "voicevox", "chat"] as const;
 const SCHEDULER_GENERAL_KEYS = ["model", "effort", "permissionMode"] as const;
@@ -718,6 +733,7 @@ export async function loadSettings(
   let vc: ConversationSettings | null = null;
   const channels = new Map<string, ConversationSettings>();
   const threads = new Map<string, ConversationSettings>();
+  const externals = new Map<string, ExternalConversationSettings>();
 
   for (const { fileName, filePath } of conversationEntries) {
     const parsedName = parseConversationFileName(fileName);
@@ -735,6 +751,47 @@ export async function loadSettings(
       parsed = await readMarkdown(filePath);
     } catch (error) {
       errors.push(`${filePath}: ${describeError(error)}`);
+      continue;
+    }
+
+    if (parsedName.kind === "external") {
+      const checker = new Checker(filePath, parsed.frontmatter, EXTERNAL_KEYS);
+      const id = checker.requiredString("id");
+      const model = checker.string("model");
+      const effort = checker.string("effort");
+      const permissionMode = checker.permissionMode();
+      if (id !== undefined) {
+        if (id.length > MAX_ID_LENGTH) {
+          checker.fail(`id は ${MAX_ID_LENGTH} 文字以内である必要がある。`);
+        }
+        if (!EXTERNAL_ID_PATTERN.test(id)) {
+          checker.fail(
+            "id は英数字で始まり、英数字と _ : . - だけで書く必要がある。",
+          );
+        }
+        // client 自身の会話 ID (<prefix>:<channelId>・sched:・task:) と衝突させない。
+        if (id.startsWith(`${idPrefix}:`)) {
+          checker.fail(`id は "${idPrefix}:" で始められない。`);
+        }
+      }
+      errors.push(...checker.problems);
+      if (id === undefined) {
+        continue;
+      }
+      const external: ExternalConversationSettings = {
+        id,
+        path: filePath,
+        body: parsed.body,
+      };
+      copyModelOptions(external, { model, effort, permissionMode });
+      const existing = externals.get(id);
+      if (existing) {
+        errors.push(
+          `会話 ID ${id} を指すファイルが重複している: ${existing.path}, ${filePath}`,
+        );
+        continue;
+      }
+      externals.set(id, external);
       continue;
     }
 
@@ -1052,6 +1109,7 @@ export async function loadSettings(
       channels,
       threads,
       vc,
+      externals,
     },
     schedulers: { general: schedulerGeneral, definitions },
     tasks: { general: taskGeneral, definitions: taskDefinitions },

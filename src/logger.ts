@@ -139,6 +139,7 @@ export type LogAttributes = {
   "todaimori.settings.thread_count"?: number;
   "todaimori.settings.scheduler_count"?: number;
   "todaimori.settings.task_count"?: number;
+  "todaimori.settings.external_count"?: number;
   "todaimori.task.name"?: string;
   "todaimori.scheduler.id"?: string;
   "todaimori.scheduler.trigger"?: string;
@@ -149,6 +150,8 @@ export type LogAttributes = {
   "todaimori.scheduler.sync.registered_count"?: number;
   "todaimori.scheduler.sync.removed_count"?: number;
   "todaimori.scheduler.sync.error_count"?: number;
+  "todaimori.external.sync.put_count"?: number;
+  "todaimori.external.sync.error_count"?: number;
   "todaimori.error.message"?: string;
   // 例外を渡す口。exception.* と todaimori.exception.* の属性に開く。
   err?: unknown;

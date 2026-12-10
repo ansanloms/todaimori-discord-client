@@ -58,6 +58,7 @@ const conversations: Settings["conversations"] = {
     ],
   ]),
   vc: null,
+  externals: new Map(),
 };
 
 const definition = (
