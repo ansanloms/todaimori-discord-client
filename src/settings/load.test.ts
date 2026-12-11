@@ -62,16 +62,6 @@ test("conversations の .thread.md は thread になる", () => {
   });
 });
 
-test("conversations の external.md と <label>.external.md は external になる", () => {
-  assert.deepEqual(parseConversationFileName("external.md"), {
-    kind: "external",
-  });
-  assert.deepEqual(parseConversationFileName("notes.external.md"), {
-    kind: "external",
-  });
-  assert.equal(parseConversationFileName("myexternal.md").kind, "skip");
-});
-
 test("conversations の ID が数字だけでなければ skip になる", () => {
   for (const fileName of [
     "memo.md",
@@ -643,120 +633,6 @@ test("loadSettings は複数のエラーを 1 つの Error にまとめる", asy
   );
 });
 
-test("loadSettings は external の会話を id で持つ", async () => {
-  await withConfigDir(
-    {
-      "conversations/general.md": GENERAL,
-      "conversations/external.md": "---\nid: a\n---\n本文A",
-      "conversations/n.external.md":
-        "---\nid: b\nmodel: bm\npermissionMode: plan\n---\n",
-    },
-    async (dir) => {
-      const { conversations, warnings } = await loadSettings(dir, "discord");
-
-      assert.equal(warnings.length, 0);
-      assert.equal(conversations.externals.size, 2);
-      assert.equal(conversations.externals.get("a")?.body, "本文A");
-      assert.equal(conversations.externals.get("a")?.id, "a");
-      assert.equal(conversations.externals.get("b")?.model, "bm");
-      assert.equal(conversations.externals.get("b")?.permissionMode, "plan");
-      assert.equal(conversations.channels.size, 0);
-    },
-  );
-});
-
-test("loadSettings は external の general を読む", async () => {
-  await withConfigDir(
-    {
-      "conversations/general.md": GENERAL,
-      "conversations/a.external.md": "---\nid: a\ngeneral: false\n---\n",
-      "conversations/b.external.md": "---\nid: b\n---\n",
-    },
-    async (dir) => {
-      const { conversations } = await loadSettings(dir, "discord");
-
-      assert.equal(conversations.externals.get("a")?.general, false);
-      assert.equal(conversations.externals.get("b")?.general, undefined);
-    },
-  );
-});
-
-test("loadSettings は external の general が真偽値でなければ誤りにする", async () => {
-  await withConfigDir(
-    {
-      "conversations/general.md": GENERAL,
-      "conversations/external.md": '---\nid: a\ngeneral: "no"\n---\n',
-    },
-    async (dir) => {
-      await assert.rejects(loadSettings(dir, "discord"), /general/);
-    },
-  );
-});
-
-test("loadSettings は external の不備を誤りにする", async () => {
-  const cases: [string, string, RegExp][] = [
-    ["", "本文", /id は必須である/],
-    ["id: discord:1", "", /"discord:" で始められない/],
-    [`id: ${"x".repeat(129)}`, "", /128 文字以内/],
-    ["id: a\ntrigger: all", "", /未知のキー trigger/],
-    ["id: a\nmention: false", "", /未知のキー mention/],
-  ];
-  for (const [frontmatter, body, pattern] of cases) {
-    await withConfigDir(
-      {
-        "conversations/general.md": GENERAL,
-        "conversations/external.md": `---\n${frontmatter}\n---\n${body}`,
-      },
-      async (dir) => {
-        await assert.rejects(() => loadSettings(dir, "discord"), pattern);
-      },
-    );
-  }
-});
-
-test("loadSettings は external の id に使えない文字を誤りにする", async () => {
-  for (const id of ["a/b", "notes#v2", "a b", "-a"]) {
-    await withConfigDir(
-      {
-        "conversations/general.md": GENERAL,
-        "conversations/external.md": `---\nid: "${id}"\n---\n`,
-      },
-      async (dir) => {
-        await assert.rejects(
-          () => loadSettings(dir, "discord"),
-          /英数字で始まり、英数字と _ : \. - だけ/,
-        );
-      },
-    );
-  }
-  await withConfigDir(
-    {
-      "conversations/general.md": GENERAL,
-      "conversations/external.md": "---\nid: a.b:c_d-1\n---\n",
-    },
-    async (dir) => {
-      const { conversations } = await loadSettings(dir, "discord");
-      assert.ok(conversations.externals.has("a.b:c_d-1"));
-    },
-  );
-});
-
-test("loadSettings は external の id の重複を誤りにする", async () => {
-  await withConfigDir(
-    {
-      "conversations/general.md": GENERAL,
-      "conversations/a.external.md": "---\nid: same\n---\n",
-      "conversations/b.external.md": "---\nid: same\n---\n",
-    },
-    async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        /会話 ID same を指すファイルが重複している: .*a\.external\.md, .*b\.external\.md/,
-      );
-    },
-  );
-});
-
 test("examples/config をそのまま読み込める", async () => {
   const dir = path.resolve(import.meta.dirname, "../../examples/config");
 
@@ -815,12 +691,10 @@ test("会話の skill の例をそのまま読み込める", async () => {
     const room = settings.conversations.channels.get("123456789012345680");
     assert.equal(room?.autoJoin, true);
     assert.equal(room?.stt, undefined);
-    const external = settings.conversations.externals.get("notes-agent");
-    assert.equal(external?.model, "example-model-large");
   });
 
   const skillText = await readFile(path.join(skillDir, "SKILL.md"), "utf8");
-  assert.equal(exampleNames.length, 6);
+  assert.equal(exampleNames.length, 5);
   for (const name of exampleNames) {
     assert.ok(
       skillText.includes(`](examples/${name})`),
