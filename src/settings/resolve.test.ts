@@ -6,7 +6,6 @@ import {
   GUILD_VOICE,
   placeOf,
   resolveConversation,
-  resolveExternal,
   resolveVoice,
   schedulerId,
   usesTriggerAll,
@@ -34,7 +33,6 @@ function conversations(
     channels: new Map(Object.entries(channels).map(([k, v]) => [k, own(v)])),
     threads: new Map(Object.entries(threads).map(([k, v]) => [k, own(v)])),
     vc: vc === null ? null : own(vc),
-    externals: new Map(),
   };
 }
 
@@ -565,45 +563,4 @@ test("resolveVoice: autoJoin は VC ごとに決まる", () => {
 
   assert.equal(resolveVoice(c, "v1").autoJoin, true);
   assert.equal(resolveVoice(c, "v2").autoJoin, false);
-});
-
-test("resolveExternal は general と自身を合わせ、trigger と mention を返さない", () => {
-  const c = conversations({
-    model: "m-general",
-    permissionMode: "plan",
-    trigger: "all",
-    body: "共通",
-  });
-
-  const resolved = resolveExternal(c, {
-    ...own({ effort: "e-ext", body: "個別" }),
-    id: "ext",
-  });
-
-  assert.deepEqual(resolved, {
-    model: "m-general",
-    effort: "e-ext",
-    permissionMode: "plan",
-    systemPrompt: "共通\n\n個別",
-  });
-});
-
-test("resolveExternal は general: false で general の本文を外し、値は引き継ぐ", () => {
-  const c = conversations({
-    model: "m-general",
-    permissionMode: "plan",
-    body: "共通",
-  });
-
-  const resolved = resolveExternal(c, {
-    ...own({ effort: "e-ext", body: "個別", general: false }),
-    id: "ext",
-  });
-
-  assert.deepEqual(resolved, {
-    model: "m-general",
-    effort: "e-ext",
-    permissionMode: "plan",
-    systemPrompt: "個別",
-  });
 });

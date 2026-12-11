@@ -24,7 +24,6 @@ const conversations: Settings["conversations"] = {
   ]),
   threads: new Map(),
   vc: null,
-  externals: new Map(),
 };
 
 type Reply = (signal?: AbortSignal) => Promise<Response>;

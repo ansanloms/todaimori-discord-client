@@ -2,9 +2,6 @@ import { messageOf } from "./error-message.ts";
 import type { SyncResult } from "./server/schedulers.ts";
 import type { Settings } from "./settings/load.ts";
 
-// errors には定期実行と external の失敗が並ぶ。externalErrorCount はそのうち external の件数。
-export type ReloadSyncResult = SyncResult & { externalErrorCount?: number };
-
 export type ReloadOutcome =
   | { kind: "load-failed"; message: string }
   | {
@@ -17,7 +14,7 @@ export type ReloadOutcome =
       kind: "done";
       settings: Settings;
       notices: string[];
-      sync: ReloadSyncResult;
+      sync: SyncResult;
     };
 
 export type ReloaderDeps = {
@@ -26,7 +23,7 @@ export type ReloaderDeps = {
   apply: (settings: Settings) => string[];
   // 今の設定。sync() が走る時点で引く。
   current: () => Settings;
-  sync: (settings: Settings) => Promise<ReloadSyncResult>;
+  sync: (settings: Settings) => Promise<SyncResult>;
 };
 
 type Waiter<T> = {
@@ -39,7 +36,7 @@ export function createReloader(deps: ReloaderDeps) {
   // 実行中に来た要求は種類ごとに 1 つの保留へまとめ、待っている全員がその追い実行の結果を受け取る。
   let running = false;
   let pendingReload: Waiter<ReloadOutcome>[] | undefined;
-  let pendingSync: Waiter<ReloadSyncResult>[] | undefined;
+  let pendingSync: Waiter<SyncResult>[] | undefined;
 
   async function runReload(): Promise<ReloadOutcome> {
     let settings: Settings;
@@ -108,7 +105,7 @@ export function createReloader(deps: ReloaderDeps) {
     },
 
     // 今の設定を server と揃える。reject したら呼び出し元へ伝えるが、キューは止めない。
-    sync(): Promise<ReloadSyncResult> {
+    sync(): Promise<SyncResult> {
       return new Promise((resolve, reject) => {
         (pendingSync ??= []).push({ resolve, reject });
         if (!running) {

@@ -27,7 +27,6 @@ function conversations(
     channels: new Map(Object.entries(channels).map(([k, v]) => [k, own(v)])),
     threads: new Map(Object.entries(threads).map(([k, v]) => [k, own(v)])),
     vc: vc === null ? null : own(vc),
-    externals: new Map(),
   };
 }
 
