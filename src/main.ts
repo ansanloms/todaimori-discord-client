@@ -439,6 +439,7 @@ async function run(config: Config) {
     resolveChannel,
     logger,
     speaker: (correlationId) => speakers.take(correlationId),
+    mentionableUsers: config.userIds,
   });
   // STT の URL が無ければ、発話を受信のログだけで捨てる。
   const onUtterance =

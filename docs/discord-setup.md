@@ -30,7 +30,7 @@ bot に要る権限は次の 5 つである。
 
 - `READ_MESSAGE_HISTORY`: 履歴を取得せず、返信 (reply) の形でも投稿しない。
 - `ATTACH_FILES`・`EMBED_LINKS`: 添付も埋め込みも送らない。
-- `MENTION_EVERYONE`: 投稿では `allowedMentions: { parse: [] }` で mention を無効にしている。入力 1 件の最初の応答の先頭で発話者を呼ぶときだけ、その 1 人を `users` に渡して通知する (`@everyone`・ロール・本文中のほかのユーザは無効のまま)。ユーザへの mention に権限は要らない。発話者が bot でも mention する。mention に応答する bot を許可ユーザ (`DISCORD_USER_ID`) に入れると、応答の応酬が続きうるので入れない。
+- `MENTION_EVERYONE`: 投稿では `allowedMentions: { parse: [] }` で mention を無効にしている。入力 1 件の最初の応答の先頭で発話者を呼ぶときは、その 1 人だけを `users` に渡して通知し、本文中の mention は通知しない。発話者を呼ばない応答 (定期実行から送られた入力への応答や、同じ入力の 2 件目以降の応答) では、本文中の mention のうち `DISCORD_USER_ID` のユーザ宛てだけを通知する。`@everyone` とロールは常に無効のままにする。ユーザへの mention に権限は要らない。発話者が bot でも mention する。mention に応答する bot を許可ユーザ (`DISCORD_USER_ID`) に入れると、応答の応酬が続きうるので入れない。
 - `MANAGE_MESSAGES`: 書き換えるのは自分の投稿だけである。自分の投稿の `content` と `components` は、投稿者自身が編集できる。
 
 `MANAGE_THREADS` (`1 << 34`) は、次の場合にだけ要る。

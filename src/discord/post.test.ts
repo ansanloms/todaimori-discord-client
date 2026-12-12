@@ -51,9 +51,13 @@ function setup(
   resolve?: (channelId: string) => Promise<ChannelLookup>,
   sendImpl?: (content: string) => Promise<void>,
   speaker?: (correlationId: string | undefined) => string | undefined,
+  mentionableUsers?: readonly string[],
 ) {
-  const sent: { channelId: string; content: string; mentionUser?: string }[] =
-    [];
+  const sent: {
+    channelId: string;
+    content: string;
+    mentionUsers?: readonly string[];
+  }[] = [];
   const resolved: string[] = [];
   const { logger, logs } = collectingLogger();
   const poster = createPoster({
@@ -61,6 +65,7 @@ function setup(
     guildId: "g1",
     logger,
     speaker,
+    mentionableUsers,
     resolveChannel:
       resolve ??
       (async (channelId) => {
@@ -75,7 +80,7 @@ function setup(
             sent.push({
               channelId,
               content,
-              mentionUser: sendOptions?.mentionUser,
+              mentionUsers: sendOptions?.mentionUsers,
             });
           },
         };
@@ -642,10 +647,10 @@ test("createPoster: 発話者がいれば先頭の断片だけに mention を付
   await poster.drain();
   assert.equal(sent.length, 2);
   assert.ok(sent[0]?.content.startsWith("<@u1>\na"));
-  assert.equal(sent[0]?.mentionUser, "u1");
+  assert.deepEqual(sent[0]?.mentionUsers, ["u1"]);
   assert.ok(sent.every((s) => s.content.length <= 2000));
   assert.equal(sent[1]?.content.startsWith("<@"), false);
-  assert.equal(sent[1]?.mentionUser, undefined);
+  assert.equal(sent[1]?.mentionUsers, undefined);
 });
 
 test("createPoster: mention は先頭の行に単独で置き、本文の Markdown を崩さない", async () => {
@@ -669,7 +674,7 @@ test("createPoster: 発話者がいなければ従来どおり mention を付け
   poster.onEvent(messageCreated("discord:100", "hello"));
   await poster.drain();
   assert.deepEqual(sent, [
-    { channelId: "100", content: "hello", mentionUser: undefined },
+    { channelId: "100", content: "hello", mentionUsers: undefined },
   ]);
 });
 
@@ -692,9 +697,9 @@ test("createPoster: event.correlationId で発話者を引く", async () => {
   poster.onEvent(messageCreatedWith("discord:100", "c"));
   await poster.drain();
   assert.deepEqual(
-    sent.map((s) => [s.content, s.mentionUser]),
+    sent.map((s) => [s.content, s.mentionUsers]),
     [
-      ["<@u1>\na", "u1"],
+      ["<@u1>\na", ["u1"]],
       ["b", undefined],
       ["c", undefined],
     ],
@@ -707,10 +712,10 @@ test("createPoster: failure の通知には mention を付けない", async () =
   await poster.drain();
   assert.equal(sent.length, 1);
   assert.equal(sent[0]?.content.includes("<@u1>"), false);
-  assert.equal(sent[0]?.mentionUser, undefined);
+  assert.equal(sent[0]?.mentionUsers, undefined);
 });
 
-test("discordChannels: send は mentionUser があるときだけ users を許可する", async () => {
+test("discordChannels: send は mentionUsers があるときだけ users を許可する", async () => {
   const calls: unknown[] = [];
   const channel = {
     isSendable: () => true,
@@ -729,11 +734,58 @@ test("discordChannels: send は mentionUser があるときだけ users を許�
     return;
   }
   await ok.send("plain");
-  await ok.send("<@u1>\nhi", { mentionUser: "u1" });
+  await ok.send("<@u1>\nhi", { mentionUsers: ["u1"] });
+  await ok.send("<@u1> <@u2>", { mentionUsers: ["u1", "u2"] });
+  await ok.send("empty", { mentionUsers: [] });
   assert.deepEqual(calls, [
     { content: "plain", allowedMentions: { parse: [] } },
     { content: "<@u1>\nhi", allowedMentions: { parse: [], users: ["u1"] } },
+    {
+      content: "<@u1> <@u2>",
+      allowedMentions: { parse: [], users: ["u1", "u2"] },
+    },
+    { content: "empty", allowedMentions: { parse: [] } },
   ]);
+});
+
+test("createPoster: 発話者がいない応答は、本文中の許可ユーザの mention を通知の対象にする", async () => {
+  const { poster, sent } = setup(undefined, undefined, undefined, ["200"]);
+  poster.onEvent(messageCreated("discord:100", "<@200> 時間だ <@!200>"));
+  await poster.drain();
+  assert.deepEqual(sent, [
+    {
+      channelId: "100",
+      content: "<@200> 時間だ <@!200>",
+      mentionUsers: ["200"],
+    },
+  ]);
+});
+
+test("createPoster: 許可ユーザでない ID と、許可ユーザの指定が無いときは通知の対象にしない", async () => {
+  const other = setup(undefined, undefined, undefined, ["200"]);
+  other.poster.onEvent(messageCreated("discord:100", "<@300> hi"));
+  await other.poster.drain();
+  assert.equal(other.sent[0]?.mentionUsers, undefined);
+  const none = setup();
+  none.poster.onEvent(messageCreated("discord:100", "<@200> hi"));
+  await none.poster.drain();
+  assert.equal(none.sent[0]?.mentionUsers, undefined);
+});
+
+test("createPoster: 発話者がいる応答は、本文に許可ユーザの mention があっても発話者だけを通知する", async () => {
+  const { poster, sent } = setup(undefined, undefined, () => "u1", ["200"]);
+  poster.onEvent(messageCreated("discord:100", "<@200> hi"));
+  await poster.drain();
+  assert.deepEqual(sent[0]?.mentionUsers, ["u1"]);
+});
+
+test("createPoster: failure には本文に許可ユーザの mention があっても通知を付けない", async () => {
+  const { poster, sent } = setup(undefined, undefined, undefined, ["200"]);
+  poster.onEvent(failure("discord:100", "<@200> 壊れた"));
+  await poster.drain();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.content.includes("<@200>"), true);
+  assert.equal(sent[0]?.mentionUsers, undefined);
 });
 
 test("createPoster: 同じ correlationId の 2 件目の message.created には mention を付けない", async () => {
@@ -748,11 +800,11 @@ test("createPoster: 同じ correlationId の 2 件目の message.created には 
   poster.onEvent(messageCreatedWith("discord:100", "c", c2));
   await poster.drain();
   assert.deepEqual(
-    sent.map((s) => [s.content, s.mentionUser]),
+    sent.map((s) => [s.content, s.mentionUsers]),
     [
-      ["<@u1>\na", "u1"],
+      ["<@u1>\na", ["u1"]],
       ["b", undefined],
-      ["<@u2>\nc", "u2"],
+      ["<@u2>\nc", ["u2"]],
     ],
   );
 });
@@ -767,8 +819,8 @@ test("createPoster: 空白だけの message.created は mention を消費せず�
   poster.onEvent(messageCreatedWith("discord:100", "real", c1));
   await poster.drain();
   assert.deepEqual(
-    sent.map((s) => [s.content, s.mentionUser]),
-    [["<@u1>\nreal", "u1"]],
+    sent.map((s) => [s.content, s.mentionUsers]),
+    [["<@u1>\nreal", ["u1"]]],
   );
 });
 

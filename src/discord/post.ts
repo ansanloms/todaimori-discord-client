@@ -24,8 +24,11 @@ export type ComponentMessage = {
 export type OkChannel = {
   kind: "ok";
   guildId: string | null;
-  // mentionUser があれば、その 1 人だけを通知の対象にする。
-  send(content: string, options?: { mentionUser?: string }): Promise<void>;
+  // mentionUsers があれば、そのユーザだけを通知の対象にする。
+  send(
+    content: string,
+    options?: { mentionUsers?: readonly string[] },
+  ): Promise<void>;
   sendTyping(): Promise<void>;
   // 部品付きで投稿してメッセージ ID を返す。
   post(message: ComponentMessage): Promise<string>;
@@ -47,6 +50,8 @@ export type PosterOptions = {
   logger: Logger;
   // correlationId から発話者 (返信の先頭で mention する相手) を引く。入力 1 件の最初の返信だけが相手を受け取る想定で、2 回目以降は undefined を返す。省くと mention を付けない。
   speaker?: (correlationId: string | undefined) => string | undefined;
+  // 本文中の mention を通知してよいユーザの ID。通知するのは発話者を先頭で呼ばない応答だけで、発話者を呼ぶ応答では発話者だけを通知する。省くと本文中の mention は通知しない。
+  mentionableUsers?: readonly string[];
   // drain() が送信待ちを待つ上限 (ミリ秒)。
   drainMs?: number;
 };
@@ -71,6 +76,24 @@ type MessageCreated = Extract<ServerEvent, { type: "message.created" }>;
 type Failure = Extract<ServerEvent, { type: "failure" }>;
 
 const FAILURE_TEXT = "応答の生成に失敗した。";
+
+// 本文中の <@ID> のうち、通知してよいユーザの ID を重複なく返す。
+function mentionedUsers(
+  text: string,
+  mentionable: readonly string[] | undefined,
+): string[] {
+  if (mentionable === undefined) {
+    return [];
+  }
+  const found = new Set<string>();
+  for (const match of text.matchAll(/<@!?(\d+)>/g)) {
+    const id = match[1];
+    if (id !== undefined && mentionable.includes(id)) {
+      found.add(id);
+    }
+  }
+  return [...found];
+}
 
 const stringOrUndefined = (value: unknown) =>
   typeof value === "string" ? value : undefined;
@@ -183,7 +206,7 @@ export function createPoster(options: PosterOptions): Poster {
     conversationId: string,
     channelId: string,
     pieces: string[],
-    mentionUser?: string,
+    mentionUsers?: string[][],
   ) => {
     await withChannel(
       conversationId,
@@ -198,11 +221,11 @@ export function createPoster(options: PosterOptions): Poster {
             });
             return;
           }
-          // mention は先頭の断片だけに付ける。
+          const targets = mentionUsers?.[index];
           await channel.send(
             piece,
-            index === 0 && mentionUser !== undefined
-              ? { mentionUser }
+            targets !== undefined && targets.length > 0
+              ? { mentionUsers: targets }
               : undefined,
           );
         }
@@ -240,10 +263,10 @@ export function createPoster(options: PosterOptions): Poster {
     conversationId: string,
     channelId: string,
     pieces: string[],
-    mentionUser?: string,
+    mentionUsers?: string[][],
   ) => {
     const accepted = queue.push(conversationId, () =>
-      deliver(conversationId, channelId, pieces, mentionUser),
+      deliver(conversationId, channelId, pieces, mentionUsers),
     );
     if (!accepted) {
       logger.warn("終了処理に入っているため投稿を受け付けない。", {
@@ -283,12 +306,18 @@ export function createPoster(options: PosterOptions): Poster {
     // 発話者は idle で消えるので、非同期の投稿ではなく受け取った時点で引く。
     // 空白だけの応答では引かない (引くと、次の実際の応答に mention が付かない)。
     const speaker = options.speaker?.(event.correlationId);
+    let targets: string[][];
     if (speaker !== undefined) {
       const prefix = `<@${speaker}>\n`;
       pieces = splitMessage(text, CONTENT_LIMIT - prefix.length);
       pieces[0] = prefix + pieces[0];
+      targets = pieces.map((_, index) => (index === 0 ? [speaker] : []));
+    } else {
+      targets = pieces.map((piece) =>
+        mentionedUsers(piece, options.mentionableUsers),
+      );
     }
-    enqueue(conversationId, channelId, pieces, speaker);
+    enqueue(conversationId, channelId, pieces, targets);
   };
 
   const onFailure = (event: Failure) => {
@@ -370,14 +399,14 @@ export function discordChannels(
       kind: "ok",
       guildId: guildIdOf(channel),
       send: async (content, sendOptions) => {
-        // parse に users を入れると users 配列と併用できない。parse は空のまま、通知する 1 人だけを users に渡す。
-        const mentionUser = sendOptions?.mentionUser;
+        // parse に users を入れると users 配列と併用できない。parse は空のまま、通知するユーザだけを users に渡す。
+        const mentionUsers = sendOptions?.mentionUsers;
         await channel.send({
           content,
           allowedMentions:
-            mentionUser === undefined
+            mentionUsers === undefined || mentionUsers.length === 0
               ? { parse: [] }
-              : { parse: [], users: [mentionUser] },
+              : { parse: [], users: [...mentionUsers] },
         });
       },
       sendTyping: () => channel.sendTyping(),
