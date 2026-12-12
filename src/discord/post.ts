@@ -24,8 +24,7 @@ export type ComponentMessage = {
 export type OkChannel = {
   kind: "ok";
   guildId: string | null;
-  // mentionUser があれば、その 1 人だけを通知の対象にする。
-  send(content: string, options?: { mentionUser?: string }): Promise<void>;
+  send(content: string): Promise<void>;
   sendTyping(): Promise<void>;
   // 部品付きで投稿してメッセージ ID を返す。
   post(message: ComponentMessage): Promise<string>;
@@ -183,7 +182,6 @@ export function createPoster(options: PosterOptions): Poster {
     conversationId: string,
     channelId: string,
     pieces: string[],
-    mentionUser?: string,
   ) => {
     await withChannel(
       conversationId,
@@ -198,13 +196,7 @@ export function createPoster(options: PosterOptions): Poster {
             });
             return;
           }
-          // mention は先頭の断片だけに付ける。
-          await channel.send(
-            piece,
-            index === 0 && mentionUser !== undefined
-              ? { mentionUser }
-              : undefined,
-          );
+          await channel.send(piece);
         }
         logger.debug("投稿した。", {
           "todaimori.conversation.id": conversationId,
@@ -240,10 +232,9 @@ export function createPoster(options: PosterOptions): Poster {
     conversationId: string,
     channelId: string,
     pieces: string[],
-    mentionUser?: string,
   ) => {
     const accepted = queue.push(conversationId, () =>
-      deliver(conversationId, channelId, pieces, mentionUser),
+      deliver(conversationId, channelId, pieces),
     );
     if (!accepted) {
       logger.warn("終了処理に入っているため投稿を受け付けない。", {
@@ -288,7 +279,7 @@ export function createPoster(options: PosterOptions): Poster {
       pieces = splitMessage(text, CONTENT_LIMIT - prefix.length);
       pieces[0] = prefix + pieces[0];
     }
-    enqueue(conversationId, channelId, pieces, speaker);
+    enqueue(conversationId, channelId, pieces);
   };
 
   const onFailure = (event: Failure) => {
@@ -369,15 +360,11 @@ export function discordChannels(
     return {
       kind: "ok",
       guildId: guildIdOf(channel),
-      send: async (content, sendOptions) => {
-        // parse に users を入れると users 配列と併用できない。parse は空のまま、通知する 1 人だけを users に渡す。
-        const mentionUser = sendOptions?.mentionUser;
+      send: async (content) => {
+        // 本文中のユーザへの mention を通知する。@everyone とロールは通さない。
         await channel.send({
           content,
-          allowedMentions:
-            mentionUser === undefined
-              ? { parse: [] }
-              : { parse: [], users: [mentionUser] },
+          allowedMentions: { parse: ["users"] },
         });
       },
       sendTyping: () => channel.sendTyping(),
