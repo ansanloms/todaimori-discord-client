@@ -14,12 +14,6 @@ updates:
       npm:
         patterns:
           - "*"
-    ignore:
-      # server (@ansanloms/todaimori-server) が依存する hono-openapi の peer が
-      # hono ^4 のため、hono は 5 系に上げられない。
-      - dependency-name: "hono"
-        update-types:
-          - "version-update:semver-major"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
