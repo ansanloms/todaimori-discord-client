@@ -233,8 +233,13 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
       trigger: resolved.trigger,
       source: resolved.source,
     };
-    // 返信の宛先は、mention が有効なときだけ発言者にする。登録するのは server へ送る直前 (deliver)。
-    const speakerId = resolved.mention ? message.authorId : undefined;
+    // 返信の宛先を登録するのは、server へ送る直前 (deliver)。
+    const speakerId =
+      typeof resolved.mention === "string"
+        ? resolved.mention
+        : resolved.mention
+          ? message.authorId
+          : undefined;
     await enqueue(() =>
       deliver(
         id,

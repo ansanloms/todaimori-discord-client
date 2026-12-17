@@ -1286,6 +1286,29 @@ test("mention: false の会話では、登録せず correlationId も送らな�
   assert.equal("correlationId" in inputs[0], false);
 });
 
+test("mention がユーザ ID の会話では、発言者ではなくそのユーザを登録して correlationId を送る", async () => {
+  const target: Settings["conversations"] = {
+    ...conversations,
+    channels: new Map([
+      ["chan-id", { path: "/id.md", mention: "user-9", body: "" }],
+    ]),
+  };
+  const { bridge, speakers, inputs } = setup({}, target);
+
+  await bridge.send(
+    message({
+      authorId: "user-7",
+      place: { kind: "channel", channelId: "chan-id", voice: false },
+    }),
+  );
+
+  assert.deepEqual(speakers.all("d:chan-id"), ["user-9"]);
+  assert.deepEqual(
+    inputs.map((b) => b.correlationId),
+    ["c0"],
+  );
+});
+
 test("trigger で送らない発言は何も登録しない", async () => {
   const { bridge, speakers, inputs } = setup();
 

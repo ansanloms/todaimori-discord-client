@@ -378,6 +378,20 @@ test("mention がどちらにも無ければ true になる", () => {
   );
 });
 
+test("mention は general のユーザ ID を使い、個別ファイルの false と別のユーザ ID が上書きする", () => {
+  const c = conversations(
+    { mention: "111" },
+    { c1: { mention: false }, c2: { mention: "222" } },
+  );
+  const resolve = (channelId: string) =>
+    resolveConversation(c, { kind: "channel", channelId, voice: false })
+      .mention;
+
+  assert.equal(resolve("c1"), false);
+  assert.equal(resolve("c2"), "222");
+  assert.equal(resolve("c3"), "111");
+});
+
 test("mention は general の値を使い、個別ファイルが上書きする", () => {
   const c = conversations({ mention: false }, { c1: { mention: true } });
 

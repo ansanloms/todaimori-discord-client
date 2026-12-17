@@ -38,7 +38,7 @@ export type ConversationSettings = {
   effort?: string;
   permissionMode?: PermissionMode;
   trigger?: "all" | "mention";
-  mention?: boolean;
+  mention?: boolean | string;
   general?: boolean; // false なら general.md の本文を足さない。general.md には書けない
   // 音声のキー。vc.md と個別ファイル (<名前>.<ID>.md) だけが持つ。書かれた分だけを持ち、書いていない項目は無い。
   autoJoin?: boolean;
@@ -411,8 +411,23 @@ class Checker {
     return value;
   }
 
-  mention(): boolean | undefined {
-    return this.boolean("mention");
+  mention(): boolean | string | undefined {
+    const value = this.frontmatter.mention;
+    if (value === undefined || typeof value === "boolean") {
+      return value;
+    }
+    if (typeof value === "number") {
+      // 桁の大きい数値は丸められているので、文字列に直して使わない。
+      this.fail(
+        `mention が数値になっている。丸められている恐れがあるので、引用符で囲んで文字列にする。`,
+      );
+      return undefined;
+    }
+    if (typeof value !== "string" || !DISCORD_ID_PATTERN.test(value)) {
+      this.fail("mention は真偽値か、数字だけの文字列である必要がある。");
+      return undefined;
+    }
+    return value;
   }
 
   general(): boolean | undefined {

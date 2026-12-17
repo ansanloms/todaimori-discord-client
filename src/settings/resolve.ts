@@ -58,8 +58,8 @@ export type ResolvedConversation = {
   model: string;
   effort: string;
   trigger: "all" | "mention";
-  // 返信の先頭に発話者への mention を付けるか。
-  mention: boolean;
+  // true は発話者に、文字列はそのユーザ ID に、返信の先頭で mention を付ける。
+  mention: boolean | string;
   // 個別ファイルが在れば individual、無ければ general。ログにだけ使い、server へは送らない。
   source: "general" | "individual";
   systemPrompt?: string;
