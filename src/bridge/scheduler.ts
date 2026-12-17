@@ -19,7 +19,7 @@ import {
   createDeleteConversation,
   resolveTemporaryConfig,
 } from "./temporary.ts";
-import type { Notify, Sender } from "./send.ts";
+import type { Notify, SendRequest, SendResult, Sender } from "./send.ts";
 
 export type SchedulerBridgeOptions = {
   api: Api;
@@ -29,6 +29,11 @@ export type SchedulerBridgeOptions = {
   schedulers: () => Settings["schedulers"];
   conversations: () => Settings["conversations"];
   sender: Sender;
+  // 定期実行の応答の宛先にするユーザを会話ごとに覚える。省くと mention を付けない。
+  speakers?: {
+    register(conversationId: string, userId: string): string;
+    cancel(correlationId: string): void;
+  };
   // channel を持つ定期実行の失敗を、その channel へ通知する。省くと通知しない。
   notify?: Notify;
   lookupPlace(channelId: string): Promise<PlaceLookup>;
@@ -162,6 +167,26 @@ export function createSchedulerBridge(
     return undefined;
   };
 
+  // 宛先のユーザ ID があれば登録して correlationId を付けて送る。
+  // 送信が失敗したとき、cancelOnFailure が true なら理由を問わず登録を取り除く。
+  // false なら server が拒否したと確定したときだけ取り除く。通信の失敗では、server が受理しているかもしれず、宛先が無いと mention が付かない。
+  const sendTo = async (
+    request: SendRequest,
+    userId: string | undefined,
+    cancelOnFailure: boolean,
+  ): Promise<SendResult> => {
+    const { speakers } = options;
+    if (userId === undefined || speakers === undefined) {
+      return sender.send(request);
+    }
+    const correlationId = speakers.register(request.id, userId);
+    const result = await sender.send({ ...request, correlationId });
+    if (!result.ok && (cancelOnFailure || result.rejected === true)) {
+      speakers.cancel(correlationId);
+    }
+    return result;
+  };
+
   // 失敗の通知を作る。通知は送り先の channel に投稿できると分かった後の失敗に限る。
   const failureNotifier = (
     id: string,
@@ -224,15 +249,19 @@ export function createSchedulerBridge(
         await deleteConversation(id);
         return;
       }
-      const result = await sender.send({
-        id,
-        config,
-        text,
-        context: {
-          "todaimori.scheduler.id": schedulerId(idPrefix, definition.name),
-          "todaimori.scheduler.trigger": trigger,
+      const result = await sendTo(
+        {
+          id,
+          config,
+          text,
+          context: {
+            "todaimori.scheduler.id": schedulerId(idPrefix, definition.name),
+            "todaimori.scheduler.trigger": trigger,
+          },
         },
-      });
+        typeof definition.mention === "string" ? definition.mention : undefined,
+        true,
+      );
       if (!result.ok) {
         // 実行が始まらないので idle は来ない。
         notifyFailure?.("send", result.reason);
@@ -261,20 +290,26 @@ export function createSchedulerBridge(
     const notifyFailure = failureNotifier(id, definition, attributes);
     try {
       // trigger は見ない。定期実行側の model・effort・permissionMode と schedulers/general.md も使わない。
+      // mention だけは定期実行側の値が優先し、無ければ会話の値を使う。
       const resolved = resolveConversation(conversations(), place);
-      const result = await sender.send({
-        id,
-        config: conversationConfig(
-          resolved,
-          await templateVars.forPlace(place),
-        ),
-        text,
-        synthetic: true,
-        context: {
-          "todaimori.scheduler.id": schedulerId(idPrefix, definition.name),
-          "todaimori.scheduler.trigger": trigger,
+      const mention = definition.mention ?? resolved.mention;
+      const result = await sendTo(
+        {
+          id,
+          config: conversationConfig(
+            resolved,
+            await templateVars.forPlace(place),
+          ),
+          text,
+          synthetic: true,
+          context: {
+            "todaimori.scheduler.id": schedulerId(idPrefix, definition.name),
+            "todaimori.scheduler.trigger": trigger,
+          },
         },
-      });
+        typeof mention === "string" ? mention : undefined,
+        false,
+      );
       if (!result.ok) {
         notifyFailure("send", result.reason);
       }

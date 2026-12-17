@@ -529,6 +529,7 @@ async function run(config: Config) {
       isSchedulerConversationId(config.idPrefix, id),
     logger,
     templateVars,
+    speakers,
   });
   const taskBridge = createTaskBridge({
     api,
