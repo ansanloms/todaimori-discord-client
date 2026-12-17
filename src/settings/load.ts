@@ -71,6 +71,8 @@ export type SchedulerDefinition = {
   mode: "ephemeral" | "conversation";
   // conversation では必須。ephemeral では投稿先で、省くと投稿しない。
   channel?: string;
+  // 応答の先頭で mention を付けるユーザ ID。false は注入先の会話の ID も使わない。
+  mention?: string | false;
   model?: string;
   effort?: string;
   permissionMode?: PermissionMode;
@@ -411,7 +413,9 @@ class Checker {
     return value;
   }
 
-  mention(): boolean | string | undefined {
+  mention(
+    invalidMessage = "mention は真偽値か、数字だけの文字列である必要がある。",
+  ): boolean | string | undefined {
     const value = this.frontmatter.mention;
     if (value === undefined || typeof value === "boolean") {
       return value;
@@ -424,7 +428,7 @@ class Checker {
       return undefined;
     }
     if (typeof value !== "string" || !DISCORD_ID_PATTERN.test(value)) {
-      this.fail("mention は真偽値か、数字だけの文字列である必要がある。");
+      this.fail(invalidMessage);
       return undefined;
     }
     return value;
@@ -628,6 +632,7 @@ const SCHEDULER_KEYS = [
   "once",
   "mode",
   "channel",
+  "mention",
   "model",
   "effort",
   "permissionMode",
@@ -900,6 +905,24 @@ export async function loadSettings(
     const once = checker.once();
     const mode = checker.mode();
     const channel = checker.channel();
+    const mention = checker.mention(
+      "mention はユーザ ID (数字だけの文字列) か false である必要がある。",
+    );
+    if (mention === true) {
+      checker.fail(
+        "mention に true は書けない。定期実行には発言者がいない。ユーザ ID か false を書く。",
+      );
+    }
+    if (
+      mode === "ephemeral" &&
+      channel === undefined &&
+      !checker.has("channel") &&
+      typeof mention === "string"
+    ) {
+      checker.fail(
+        "mention にユーザ ID を書くには channel が要る。channel を省いた定期実行は投稿しない。",
+      );
+    }
     const description = checker.description();
     let model: string | undefined;
     let effort: string | undefined;
@@ -964,6 +987,9 @@ export async function loadSettings(
     };
     if (channel !== undefined) {
       definition.channel = channel;
+    }
+    if (typeof mention === "string" || mention === false) {
+      definition.mention = mention;
     }
     if (description !== undefined) {
       definition.description = description;

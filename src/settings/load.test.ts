@@ -532,6 +532,96 @@ test("loadSettings は mode: conversation の model・effort をエラーにす�
   );
 });
 
+test("loadSettings は schedulers/ の mention にユーザ ID と false を読み込む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "schedulers/e-id.md":
+        '---\nschedule: s\nchannel: "5"\nmention: "123"\n---\n本文',
+      "schedulers/e-off.md":
+        '---\nschedule: s\nchannel: "5"\nmention: false\n---\n本文',
+      "schedulers/c-id.md":
+        '---\nschedule: s\nmode: conversation\nchannel: "5"\nmention: "123"\n---\n本文',
+      "schedulers/c-off.md":
+        '---\nschedule: s\nmode: conversation\nchannel: "5"\nmention: false\n---\n本文',
+      "schedulers/none.md": '---\nschedule: s\nchannel: "5"\n---\n本文',
+    },
+    async (dir) => {
+      const { definitions } = (await loadSettings(dir, "discord")).schedulers;
+
+      assert.equal(definitions.get("e-id")?.mention, "123");
+      assert.equal(definitions.get("e-off")?.mention, false);
+      assert.equal(definitions.get("c-id")?.mention, "123");
+      assert.equal(definitions.get("c-off")?.mention, false);
+      assert.equal(definitions.get("none")?.mention, undefined);
+      assert.equal(
+        definitions.get("none") !== undefined &&
+          "mention" in definitions.get("none")!,
+        false,
+      );
+    },
+  );
+});
+
+test("loadSettings は channel の無い ephemeral の mention: false を通す", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": SCHED_GENERAL,
+      "schedulers/a.job.md": "---\nschedule: s\nmention: false\n---\n本文",
+    },
+    async (dir) => {
+      const { definitions } = (await loadSettings(dir, "discord")).schedulers;
+      assert.equal(definitions.get("job")?.mention, false);
+    },
+  );
+});
+
+test("loadSettings は schedulers/ の mention: true をエラーにする", async () => {
+  await rejectsWith(
+    'schedule: s\nchannel: "5"\nmention: true',
+    /mention に true は書けない/,
+  );
+  await rejectsWith(
+    'schedule: s\nmode: conversation\nchannel: "5"\nmention: true',
+    /mention に true は書けない/,
+  );
+});
+
+test("loadSettings は channel の無い ephemeral に mention のユーザ ID を書くとエラーにする", async () => {
+  await rejectsWith(
+    'schedule: s\nmention: "123"',
+    /mention にユーザ ID を書くには channel が要る/,
+  );
+});
+
+test("loadSettings は schedulers/ の mention がユーザ ID でも false でもなければエラーにする", async () => {
+  await rejectsWith(
+    'schedule: s\nchannel: "5"\nmention: abc',
+    /mention はユーザ ID \(数字だけの文字列\) か false である必要がある/,
+  );
+});
+
+test("loadSettings は schedulers/ の mention が引用符なしの数値ならエラーにする", async () => {
+  await rejectsWith(
+    'schedule: s\nchannel: "5"\nmention: 123',
+    /mention が数値になっている/,
+  );
+});
+
+test("loadSettings は schedulers/general.md の mention を未知のキーとしてエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md": GENERAL,
+      "schedulers/general.md": '---\nmodel: m\nmention: "123"\n---\n',
+    },
+    async (dir) => {
+      await assert.rejects(() => loadSettings(dir, "discord"), /mention/);
+    },
+  );
+});
+
 test("loadSettings は ephemeral の定期実行でも数字だけでない channel をエラーにする", async () => {
   await rejectsWith("schedule: s\nchannel: abc", /channel は数字/);
 });

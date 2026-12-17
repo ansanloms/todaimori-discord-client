@@ -123,6 +123,7 @@ function setup(
     general?: Settings["schedulers"]["general"];
     conversations?: () => Settings["conversations"];
     templateVars?: TemplateVars;
+    speakers?: boolean;
   } = {},
 ) {
   const calls: Call[] = [];
@@ -178,6 +179,24 @@ function setup(
   }) as typeof fetch;
   const api = createApi("http://server.test", { fetch: fetchFn });
   const sender = createSender({ api, logger });
+  const registered = new Map<
+    string,
+    { conversationId: string; userId: string }
+  >();
+  let nextCorrelation = 0;
+  const speakers = {
+    register: (conversationId: string, userId: string) => {
+      const correlationId = `c${nextCorrelation++}`;
+      registered.set(correlationId, { conversationId, userId });
+      return correlationId;
+    },
+    cancel: (correlationId: string) => void registered.delete(correlationId),
+    // 登録中の宛先を、登録順に返す。
+    all: (conversationId: string) =>
+      [...registered.values()]
+        .filter((entry) => entry.conversationId === conversationId)
+        .map((entry) => entry.userId),
+  };
   const bridge = createSchedulerBridge({
     api,
     idPrefix: "d",
@@ -211,6 +230,7 @@ function setup(
       forPlace: async () => ({}),
       forGuild: async () => ({}),
     },
+    ...(options.speakers === true ? { speakers } : {}),
   });
   // 止めた要求が来るまで待つ。
   const arrived = async (method: Method): Promise<void> => {
@@ -230,7 +250,17 @@ function setup(
       quiet = inflight === 0 ? quiet + 1 : 0;
     }
   };
-  return { calls, bridge, logs, removed, notices, arrived, release, settled };
+  return {
+    calls,
+    bridge,
+    logs,
+    removed,
+    notices,
+    arrived,
+    release,
+    settled,
+    speakers,
+  };
 }
 
 const status =
@@ -1087,4 +1117,167 @@ test("既存の会話への注入は会話の側の permissionMode を載せる"
       permissionMode: "dontAsk",
     },
   });
+});
+
+const MENTION_CONVERSATIONS = (
+  mention?: boolean | string,
+): Settings["conversations"] => ({
+  ...conversations,
+  general: {
+    ...conversations.general,
+    ...(mention === undefined ? {} : { mention }),
+  },
+});
+
+const injection = (mention?: string | false) =>
+  definition({
+    name: "a",
+    mode: "conversation",
+    channel: "chan-1",
+    ...(mention === undefined ? {} : { mention }),
+  });
+
+test("mention の ID がある一時的な会話は、その ID を登録して correlationId を載せる", async () => {
+  const { calls, bridge, speakers } = setup({
+    defs: [{ ...ephemeralWithChannel(), mention: "111" }],
+    speakers: true,
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  const id = `d:sched:${RUN1}:chan-1:a`;
+  assert.deepEqual(speakers.all(id), ["111"]);
+  assert.deepEqual(calls[1]?.body, { text: "朝の入力", correlationId: "c0" });
+});
+
+test("mention が無い一時的な会話は登録せず、correlationId を載せない", async () => {
+  const { calls, bridge, speakers } = setup({
+    defs: [ephemeralWithChannel()],
+    speakers: true,
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(speakers.all(`d:sched:${RUN1}:chan-1:a`), []);
+  assert.deepEqual(calls[1]?.body, { text: "朝の入力" });
+});
+
+test("既存の会話への注入は、schedulers/ の ID を使う (会話が true でも)", async () => {
+  const { calls, bridge, speakers } = setup({
+    defs: [injection("111")],
+    conversations: () => MENTION_CONVERSATIONS(true),
+    speakers: true,
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["111"]);
+  assert.deepEqual(calls[1]?.body, {
+    text: "朝の入力",
+    synthetic: true,
+    correlationId: "c0",
+  });
+});
+
+test("既存の会話への注入は、schedulers/ に無ければ会話の ID を使う", async () => {
+  const { bridge, speakers } = setup({
+    defs: [injection()],
+    conversations: () => MENTION_CONVERSATIONS("222"),
+    speakers: true,
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["222"]);
+});
+
+test("既存の会話への注入は、schedulers/ が false なら会話が ID でも登録しない", async () => {
+  const { calls, bridge, speakers } = setup({
+    defs: [injection(false)],
+    conversations: () => MENTION_CONVERSATIONS("222"),
+    speakers: true,
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(speakers.all("d:chan-1"), []);
+  assert.deepEqual(calls[1]?.body, { text: "朝の入力", synthetic: true });
+});
+
+test("既存の会話への注入は、schedulers/ に無く会話が true か省略なら登録しない", async () => {
+  for (const mention of [true, undefined]) {
+    const { bridge, speakers } = setup({
+      defs: [injection()],
+      conversations: () => MENTION_CONVERSATIONS(mention),
+      speakers: true,
+    });
+
+    bridge.onEvent(triggered("d:a"));
+    await wait();
+
+    assert.deepEqual(speakers.all("d:chan-1"), []);
+  }
+});
+
+test("server が入力を拒否したら登録を取り除く", async () => {
+  const { bridge, speakers } = setup({
+    defs: [injection("111")],
+    replies: { POST: [status(500)] },
+    speakers: true,
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(speakers.all("d:chan-1"), []);
+});
+
+test("mode が ephemeral の通信が失敗したら登録を取り除く", async () => {
+  const { bridge, speakers } = setup({
+    defs: [
+      definition({
+        name: "a",
+        mode: "ephemeral",
+        channel: "chan-1",
+        mention: "111",
+      }),
+    ],
+    replies: {
+      POST: [
+        () => {
+          throw new Error("network");
+        },
+      ],
+    },
+    speakers: true,
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(speakers.all(`d:sched:${RUN1}:chan-1:a`), []);
+});
+
+test("mode が conversation の通信が失敗しても登録は取り除かない", async () => {
+  const { bridge, speakers } = setup({
+    defs: [injection("111")],
+    replies: {
+      POST: [
+        () => {
+          throw new Error("network");
+        },
+      ],
+    },
+    speakers: true,
+  });
+
+  bridge.onEvent(triggered("d:a"));
+  await wait();
+
+  assert.deepEqual(speakers.all("d:chan-1"), ["111"]);
 });
