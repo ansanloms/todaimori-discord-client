@@ -920,14 +920,49 @@ test("loadSettings は mention の真偽値を読む", async () => {
   );
 });
 
-test("loadSettings は mention が真偽値でなければエラーにする", async () => {
+test("loadSettings は mention が真偽値でもユーザ ID でもなければエラーにする", async () => {
   await withConfigDir(
     {
       "conversations/general.md":
         '---\nmodel: m\neffort: e\nmention: "yes"\n---\n',
     },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), /mention/);
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        /mention は真偽値か、数字だけの文字列である必要がある/,
+      );
+    },
+  );
+});
+
+test("loadSettings は mention の引用符付きのユーザ ID を文字列として読む", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md":
+        '---\nmodel: m\neffort: e\nmention: "123456789012345678"\n---\n',
+    },
+    async (dir) => {
+      const settings = await loadSettings(dir, "discord");
+
+      assert.equal(
+        settings.conversations.general.mention,
+        "123456789012345678",
+      );
+    },
+  );
+});
+
+test("loadSettings は mention が引用符なしの数値ならエラーにする", async () => {
+  await withConfigDir(
+    {
+      "conversations/general.md":
+        "---\nmodel: m\neffort: e\nmention: 123456789012345678\n---\n",
+    },
+    async (dir) => {
+      await assert.rejects(
+        () => loadSettings(dir, "discord"),
+        /mention が数値になっている/,
+      );
     },
   );
 });
