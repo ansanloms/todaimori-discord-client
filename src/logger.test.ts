@@ -98,7 +98,6 @@ test("Issue #162 の形で出る (resource・scope・時刻・severity・body・
         value: { stringValue: "todaimori-discord-client" },
       },
     ],
-    droppedAttributesCount: 0,
   });
   assert.deepEqual(data.resourceLogs[0]?.scopeLogs[0]?.scope, {
     name: "todaimori-discord-client",
@@ -119,7 +118,6 @@ test("Issue #162 の形で出る (resource・scope・時刻・severity・body・
   assert.deepEqual(Object.keys(record ?? {}).sort(), [
     "attributes",
     "body",
-    "droppedAttributesCount",
     "observedTimeUnixNano",
     "severityNumber",
     "severityText",

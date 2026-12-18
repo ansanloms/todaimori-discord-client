@@ -445,7 +445,6 @@ function fallbackLine(
           attributes: [
             { key: "service.name", value: { stringValue: serviceName } },
           ],
-          droppedAttributesCount: 0,
         },
         scopeLogs: [
           {
@@ -468,7 +467,6 @@ function fallbackLine(
                     },
                   },
                 ],
-                droppedAttributesCount: 0,
               },
             ],
           },
