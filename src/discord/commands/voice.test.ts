@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { expect, mock, test } from "bun:test";
 import { voice } from "./voice.ts";
 import type { JoinResult, LeaveResult } from "../voice.ts";
 import {
@@ -25,12 +24,12 @@ const joinCases: [JoinResult, string][] = [
 
 for (const [result, content] of joinCases) {
   test(`voice join は ${result} のとき「${content}」と返す`, async () => {
-    const joinVoice = mock.fn(async (_userId: string) => result);
+    const joinVoice = mock(async (_userId: string) => result);
     const handle = setup({ joinVoice });
     const { interaction, editReply } = fakeInteraction("join");
     await handle(interaction);
-    assert.deepEqual(joinVoice.mock.calls[0].arguments, ["user-1"]);
-    assert.deepEqual(editReply.mock.calls[0].arguments, [{ content }]);
+    expect(joinVoice.mock.calls[0]).toStrictEqual(["user-1"]);
+    expect(editReply.mock.calls[0]).toStrictEqual([{ content }]);
   });
 }
 
@@ -44,6 +43,6 @@ for (const [result, content] of leaveCases) {
     const handle = setup({ leaveVoice: async () => result });
     const { interaction, editReply } = fakeInteraction("leave");
     await handle(interaction);
-    assert.deepEqual(editReply.mock.calls[0].arguments, [{ content }]);
+    expect(editReply.mock.calls[0]).toStrictEqual([{ content }]);
   });
 }

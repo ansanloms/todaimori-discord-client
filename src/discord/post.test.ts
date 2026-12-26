@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, jest, onTestFinished, test } from "bun:test";
 import type { ServerEvent } from "../server/events.ts";
 import { collectingLogger } from "../testing/logs.ts";
 import type { Client } from "discord.js";
@@ -88,11 +87,8 @@ test("createPoster: 長い応答は断片に分けて先頭から順に送る", 
   const { poster, sent } = setup();
   poster.onEvent(messageCreated("discord:100", `${"a".repeat(1998)}\n\nb`));
   await poster.drain();
-  assert.deepEqual(
-    sent.map((s) => s.content.length),
-    [2000, 1],
-  );
-  assert.equal(sent[0]?.channelId, "100");
+  expect(sent.map((s) => s.content.length)).toStrictEqual([2000, 1]);
+  expect(sent[0]?.channelId).toBe("100");
 });
 
 test("createPoster: 同じ会話の Message は順序を保って送る", async () => {
@@ -110,13 +106,10 @@ test("createPoster: 同じ会話の Message は順序を保って送る", async 
   poster.onEvent(messageCreated("discord:100", "one"));
   poster.onEvent(messageCreated("discord:100", "two"));
   await flush();
-  assert.equal(sent.length, 0);
+  expect(sent.length).toBe(0);
   release();
   await poster.drain();
-  assert.deepEqual(
-    sent.map((s) => s.content),
-    ["one", "two"],
-  );
+  expect(sent.map((s) => s.content)).toStrictEqual(["one", "two"]);
 });
 
 test("createPoster: 別ギルドの channel には送らず warn を出す", async () => {
@@ -132,8 +125,8 @@ test("createPoster: 別ギルドの channel には送らず warn を出す", asy
   }));
   poster.onEvent(messageCreated("discord:100", "hi"));
   await poster.drain();
-  assert.deepEqual(sent, []);
-  assert.ok(logs().some((l) => l.severityText === "WARN"));
+  expect(sent).toStrictEqual([]);
+  expect(logs().some((l) => l.severityText === "WARN")).toBe(true);
 });
 
 test("createPoster: DM (guildId が null) の channel には送らない", async () => {
@@ -149,7 +142,7 @@ test("createPoster: DM (guildId が null) の channel には送らない", async
   }));
   poster.onEvent(messageCreated("discord:100", "hi"));
   await poster.drain();
-  assert.deepEqual(sent, []);
+  expect(sent).toStrictEqual([]);
 });
 
 test("createPoster: missing と unsendable では送らず warn を出す", async () => {
@@ -157,10 +150,10 @@ test("createPoster: missing と unsendable では送らず warn を出す", asyn
     const { poster, logs } = setup(async () => ({ kind }));
     poster.onEvent(messageCreated("discord:100", "hi"));
     await poster.drain();
-    assert.ok(
+    expect(
       logs().some((l) => l.severityText === "WARN"),
       kind,
-    );
+    ).toBe(true);
   }
 });
 
@@ -184,60 +177,50 @@ test("createPoster: 送信が失敗したら残りの断片を捨て、次の Me
   poster.onEvent(messageCreated("discord:100", `${"a".repeat(1999)}\n\nb`));
   poster.onEvent(messageCreated("discord:100", "next"));
   await poster.drain();
-  assert.equal(attempts.length, 2);
-  assert.equal(attempts[1], "next");
+  expect(attempts.length).toBe(2);
+  expect(attempts[1]).toBe("next");
   const error = logs().find((l) => l.severityText === "ERROR");
-  assert.equal(error?.attributes["todaimori.conversation.id"], "discord:100");
-  assert.equal(error?.attributes["todaimori.discord.channel.id"], "100");
+  expect(error?.attributes["todaimori.conversation.id"]).toBe("discord:100");
+  expect(error?.attributes["todaimori.discord.channel.id"]).toBe("100");
 });
 
 test("createPoster: failure は見出しに detail を足して送り、ログにも残す", async () => {
   const { poster, sent, logs } = setup();
   poster.onEvent(failure("discord:100", "secret detail"));
   await poster.drain();
-  assert.deepEqual(
-    sent.map((s) => s.content),
-    ["応答の生成に失敗した。\n原因:\n```\nsecret detail\n```"],
-  );
-  assert.ok(
+  expect(sent.map((s) => s.content)).toStrictEqual([
+    "応答の生成に失敗した。\n原因:\n```\nsecret detail\n```",
+  ]);
+  expect(
     logs().some(
       (l) =>
         l.severityText === "ERROR" &&
         l.attributes["todaimori.failure.detail"] === "secret detail",
     ),
-  );
+  ).toBe(true);
 });
 
 test("createPoster: 対象外の会話の failure は resolveChannel も ERROR も出さない", async () => {
   const { poster, resolved, sent, logs } = setup();
   poster.onEvent(failure("slack:100", "x"));
   await poster.drain();
-  assert.deepEqual(resolved, []);
-  assert.deepEqual(sent, []);
-  assert.equal(
-    logs().some((l) => l.severityText === "ERROR"),
-    false,
-  );
+  expect(resolved).toStrictEqual([]);
+  expect(sent).toStrictEqual([]);
+  expect(logs().some((l) => l.severityText === "ERROR")).toBe(false);
 });
 
 test("createPoster: failure に detail が無ければ見出しだけを送る", async () => {
   const { poster, sent } = setup();
   poster.onEvent(failure("discord:100"));
   await poster.drain();
-  assert.deepEqual(
-    sent.map((s) => s.content),
-    ["応答の生成に失敗した。"],
-  );
+  expect(sent.map((s) => s.content)).toStrictEqual(["応答の生成に失敗した。"]);
 });
 
 test("createPoster: failure の detail が null でも、見出しだけを送る", async () => {
   const { poster, sent } = setup();
   poster.onEvent(failure("discord:100", null as unknown as string));
   await poster.drain();
-  assert.deepEqual(
-    sent.map((s) => s.content),
-    ["応答の生成に失敗した。"],
-  );
+  expect(sent.map((s) => s.content)).toStrictEqual(["応答の生成に失敗した。"]);
 });
 
 test("createPoster: failure の detail が object なら、ログには JSON の文字列を載せ、見出しだけを送る", async () => {
@@ -246,17 +229,13 @@ test("createPoster: failure の detail が object なら、ログには JSON の
     failure("discord:100", { code: "x", msg: "y" } as unknown as string),
   );
   await poster.drain();
-  assert.deepEqual(
-    sent.map((s) => s.content),
-    ["応答の生成に失敗した。"],
-  );
+  expect(sent.map((s) => s.content)).toStrictEqual(["応答の生成に失敗した。"]);
   const error = logs().find(
     (l) =>
       l.severityText === "ERROR" &&
       l.body === "server が応答の生成の失敗を伝えた。",
   );
-  assert.equal(
-    error?.attributes["todaimori.failure.detail"],
+  expect(error?.attributes["todaimori.failure.detail"]).toBe(
     '{"code":"x","msg":"y"}',
   );
 });
@@ -274,10 +253,13 @@ test("createPoster: failure の status が文字列なら、ログに載せず�
       l.severityText === "ERROR" &&
       l.body === "server が応答の生成の失敗を伝えた。",
   );
-  assert.ok(error);
-  assert.equal("todaimori.failure.status" in error.attributes, false);
-  assert.equal(error.attributes["todaimori.failure.title"], "boom");
-  assert.equal(error.attributes["todaimori.failure.detail"], "x");
+  expect(error).toBeTruthy();
+  if (!error) {
+    expect.unreachable();
+  }
+  expect("todaimori.failure.status" in error.attributes).toBe(false);
+  expect(error.attributes["todaimori.failure.title"]).toBe("boom");
+  expect(error.attributes["todaimori.failure.detail"]).toBe("x");
 });
 
 test("createPoster: failure が無いイベントでも、見出しだけを送り、ERROR を残す", async () => {
@@ -287,19 +269,15 @@ test("createPoster: failure が無いイベントでも、見出しだけを送�
     conversation: { id: "discord:100" },
   } as unknown as ServerEvent);
   await poster.drain();
-  assert.deepEqual(
-    sent.map((s) => s.content),
-    ["応答の生成に失敗した。"],
-  );
-  assert.ok(
+  expect(sent.map((s) => s.content)).toStrictEqual(["応答の生成に失敗した。"]);
+  expect(
     logs().some(
       (l) =>
         l.severityText === "ERROR" &&
         l.body === "server が応答の生成の失敗を伝えた。",
     ),
-  );
-  assert.equal(
-    logs().some((l) => l.body === "イベントの処理に失敗した。"),
+  ).toBe(true);
+  expect(logs().some((l) => l.body === "イベントの処理に失敗した。")).toBe(
     false,
   );
 });
@@ -312,10 +290,7 @@ test("createPoster: failure が null のイベントでも、見出しだけを�
     failure: null,
   } as unknown as ServerEvent);
   await poster.drain();
-  assert.deepEqual(
-    sent.map((s) => s.content),
-    ["応答の生成に失敗した。"],
-  );
+  expect(sent.map((s) => s.content)).toStrictEqual(["応答の生成に失敗した。"]);
 });
 
 test("createPoster: conversation が無い failure は送らず、detail を ERROR に残す", async () => {
@@ -325,16 +300,15 @@ test("createPoster: conversation が無い failure は送らず、detail を ERR
     failure: { detail: "x" },
   } as unknown as ServerEvent);
   await poster.drain();
-  assert.deepEqual(resolved, []);
-  assert.deepEqual(sent, []);
+  expect(resolved).toStrictEqual([]);
+  expect(sent).toStrictEqual([]);
   const error = logs().find(
     (l) => l.body === "server が応答の生成の失敗を伝えた。",
   );
-  assert.equal(error?.severityText, "ERROR");
-  assert.equal(error?.attributes["todaimori.failure.detail"], "x");
-  assert.equal("todaimori.conversation.id" in (error?.attributes ?? {}), false);
-  assert.equal(
-    logs().some((l) => l.body === "イベントの処理に失敗した。"),
+  expect(error?.severityText).toBe("ERROR");
+  expect(error?.attributes["todaimori.failure.detail"]).toBe("x");
+  expect("todaimori.conversation.id" in (error?.attributes ?? {})).toBe(false);
+  expect(logs().some((l) => l.body === "イベントの処理に失敗した。")).toBe(
     false,
   );
 });
@@ -347,16 +321,15 @@ test("createPoster: conversation.id が数値の failure は送らず、detail �
     failure: { detail: "x" },
   } as unknown as ServerEvent);
   await poster.drain();
-  assert.deepEqual(resolved, []);
-  assert.deepEqual(sent, []);
+  expect(resolved).toStrictEqual([]);
+  expect(sent).toStrictEqual([]);
   const error = logs().find(
     (l) => l.body === "server が応答の生成の失敗を伝えた。",
   );
-  assert.equal(error?.severityText, "ERROR");
-  assert.equal(error?.attributes["todaimori.failure.detail"], "x");
-  assert.equal("todaimori.conversation.id" in (error?.attributes ?? {}), false);
-  assert.equal(
-    logs().some((l) => l.body === "イベントの処理に失敗した。"),
+  expect(error?.severityText).toBe("ERROR");
+  expect(error?.attributes["todaimori.failure.detail"]).toBe("x");
+  expect("todaimori.conversation.id" in (error?.attributes ?? {})).toBe(false);
+  expect(logs().some((l) => l.body === "イベントの処理に失敗した。")).toBe(
     false,
   );
 });
@@ -367,14 +340,14 @@ test("createPoster: scheduler の failure は送らず detail をログに残す
     failure("discord:sched:123e4567-e89b-12d3-a456-426614174000::daily", "why"),
   );
   await poster.drain();
-  assert.deepEqual(resolved, []);
-  assert.ok(
+  expect(resolved).toStrictEqual([]);
+  expect(
     logs().some(
       (l) =>
         l.severityText === "ERROR" &&
         l.attributes["todaimori.failure.detail"] === "why",
     ),
-  );
+  ).toBe(true);
 });
 
 test("createPoster: foreign と scheduler の応答では resolveChannel を呼ばない", async () => {
@@ -388,22 +361,22 @@ test("createPoster: foreign と scheduler の応答では resolveChannel を呼�
   );
   poster.onEvent(messageCreated("discord:abc", "hi"));
   await poster.drain();
-  assert.deepEqual(resolved, []);
+  expect(resolved).toStrictEqual([]);
 });
 
 test("createPoster: 空白だけの text は送らない", async () => {
   const { poster, resolved } = setup();
   poster.onEvent(messageCreated("discord:100", " \n\n "));
   await poster.drain();
-  assert.deepEqual(resolved, []);
+  expect(resolved).toStrictEqual([]);
 });
 
 test("createPoster: 対象外の種類のイベントは何もしない", async () => {
   const { poster, resolved, logs } = setup();
   poster.onEvent({ type: "other" } as unknown as ServerEvent);
   await poster.drain();
-  assert.deepEqual(resolved, []);
-  assert.deepEqual(logs(), []);
+  expect(resolved).toStrictEqual([]);
+  expect(logs()).toStrictEqual([]);
 });
 
 test("createPoster: 応答の本文は DEBUG 以外のログに出ない", async () => {
@@ -417,20 +390,21 @@ test("createPoster: 応答の本文は DEBUG 以外のログに出ない", async
   await poster.drain();
   for (const log of logs()) {
     if (log.severityText !== "DEBUG") {
-      assert.equal(JSON.stringify(log).includes(text), false);
+      expect(JSON.stringify(log).includes(text)).toBe(false);
     }
   }
-  assert.ok(
+  expect(
     logs().some(
       (l) =>
         l.severityText === "DEBUG" &&
         l.attributes["todaimori.message.text"] === text,
     ),
-  );
+  ).toBe(true);
 });
 
-test("createPoster: drain は上限を過ぎたら warn を出して解決する", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("createPoster: drain は上限を過ぎたら warn を出して解決する", async () => {
+  jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => jest.useRealTimers());
   const { logger, logs } = collectingLogger();
   const poster = createPoster({
     idPrefix: "discord",
@@ -442,19 +416,20 @@ test("createPoster: drain は上限を過ぎたら warn を出して解決する
   poster.onEvent(messageCreated("discord:100", "hi"));
   const draining = poster.drain();
   await Promise.resolve();
-  t.mock.timers.tick(500);
+  jest.advanceTimersByTime(500);
   await draining;
-  assert.ok(
+  expect(
     logs().some(
       (l) =>
         l.severityText === "WARN" &&
         l.attributes["todaimori.discord.post.pending_count"] === 1,
     ),
-  );
+  ).toBe(true);
 });
 
-test("createPoster: drain の上限を過ぎたら、送信中の応答の残りの断片を送らない", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("createPoster: drain の上限を過ぎたら、送信中の応答の残りの断片を送らない", async () => {
+  jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => jest.useRealTimers());
   const { logger, logs } = collectingLogger();
   const sent: string[] = [];
   let release: () => void = () => {};
@@ -487,36 +462,36 @@ test("createPoster: drain の上限を過ぎたら、送信中の応答の残り
   await flush();
   const draining = poster.drain();
   await Promise.resolve();
-  t.mock.timers.tick(500);
+  jest.advanceTimersByTime(500);
   await draining;
   release();
   await flush();
-  assert.equal(sent.length, 1);
+  expect(sent.length).toBe(1);
   const skipped = logs().find(
     (l) =>
       l.severityText === "WARN" &&
       typeof l.attributes["todaimori.discord.post.skipped_count"] === "number",
   );
-  assert.equal(skipped?.attributes["todaimori.conversation.id"], "discord:100");
-  assert.equal(skipped?.attributes["todaimori.discord.channel.id"], "100");
-  assert.ok(
+  expect(skipped?.attributes["todaimori.conversation.id"]).toBe("discord:100");
+  expect(skipped?.attributes["todaimori.discord.channel.id"]).toBe("100");
+  expect(
     (skipped?.attributes["todaimori.discord.post.skipped_count"] as number) >=
       1,
-  );
+  ).toBe(true);
 });
 
 test("createPoster: invalid の failure は detail を error に残し、投稿しない", async () => {
   const { poster, resolved, logs } = setup();
   poster.onEvent(failure("discord:abc", "why"));
   await poster.drain();
-  assert.deepEqual(resolved, []);
-  assert.ok(
+  expect(resolved).toStrictEqual([]);
+  expect(
     logs().some(
       (l) =>
         l.severityText === "ERROR" &&
         l.attributes["todaimori.failure.detail"] === "why",
     ),
-  );
+  ).toBe(true);
 });
 
 function runSetup(overrides?: Partial<Extract<ChannelLookup, { kind: "ok" }>>) {
@@ -552,10 +527,10 @@ test("createPoster.run: 同じ会話の task は積んだ順に走り、true を
     order.push("second");
   });
   await flush();
-  assert.deepEqual(order, []);
+  expect(order).toStrictEqual([]);
   release();
-  assert.deepEqual(await Promise.all([first, second]), [true, true]);
-  assert.deepEqual(order, ["first", "second"]);
+  expect(await Promise.all([first, second])).toStrictEqual([true, true]);
+  expect(order).toStrictEqual(["first", "second"]);
 });
 
 test("createPoster.run: channel を使えなければ task を呼ばず false を返す", async () => {
@@ -564,9 +539,9 @@ test("createPoster.run: channel を使えなければ task を呼ばず false �
   const ok = await poster.run("discord:100", "100", async () => {
     called = true;
   });
-  assert.equal(ok, false);
-  assert.equal(called, false);
-  assert.ok(logs().some((l) => l.severityText === "WARN"));
+  expect(ok).toBe(false);
+  expect(called).toBe(false);
+  expect(logs().some((l) => l.severityText === "WARN")).toBe(true);
 });
 
 test("createPoster.run: channel が見つからない・送れないなら task を呼ばず false を返す", async () => {
@@ -576,8 +551,8 @@ test("createPoster.run: channel が見つからない・送れないなら task 
     const ok = await poster.run("discord:100", "100", async () => {
       called = true;
     });
-    assert.equal(ok, false, kind);
-    assert.equal(called, false, kind);
+    expect(ok, kind).toBe(false);
+    expect(called, kind).toBe(false);
   }
 });
 
@@ -586,16 +561,16 @@ test("createPoster.run: task が投げたら error を残して false を返す"
   const ok = await poster.run("discord:100", "100", async () => {
     throw new Error("boom");
   });
-  assert.equal(ok, false);
-  assert.ok(logs().some((l) => l.severityText === "ERROR"));
+  expect(ok).toBe(false);
+  expect(logs().some((l) => l.severityText === "ERROR")).toBe(true);
 });
 
 test("createPoster.run: drain の後は積めず false を返す", async () => {
   const { poster, logs } = runSetup();
   await poster.drain();
   const ok = await poster.run("discord:100", "100", async () => {});
-  assert.equal(ok, false);
-  assert.ok(logs().some((l) => l.severityText === "WARN"));
+  expect(ok).toBe(false);
+  expect(logs().some((l) => l.severityText === "WARN")).toBe(true);
 });
 
 test("discordChannels: fetch が null なら missing、送れなければ unsendable、送れれば ok を返す", async () => {
@@ -604,8 +579,8 @@ test("discordChannels: fetch が null なら missing、送れなければ unsend
       channels: { fetch: async () => channel },
     } as unknown as Client)("1");
 
-  assert.deepEqual(await lookup(null), { kind: "missing" });
-  assert.deepEqual(await lookup({ isSendable: () => false }), {
+  expect(await lookup(null)).toStrictEqual({ kind: "missing" });
+  expect(await lookup({ isSendable: () => false })).toStrictEqual({
     kind: "unsendable",
   });
   const ok = await lookup({
@@ -613,8 +588,8 @@ test("discordChannels: fetch が null なら missing、送れなければ unsend
     isDMBased: () => false,
     guildId: "g9",
   });
-  assert.equal(ok.kind, "ok");
-  assert.equal(ok.kind === "ok" ? ok.guildId : undefined, "g9");
+  expect(ok.kind).toBe("ok");
+  expect(ok.kind === "ok" ? ok.guildId : undefined).toBe("g9");
 });
 
 test("createPoster.run: failureMessage を渡すと、task の失敗をその文言で error に残す", async () => {
@@ -627,48 +602,48 @@ test("createPoster.run: failureMessage を渡すと、task の失敗をその文
     },
     "失敗の通知の投稿に失敗した。",
   );
-  assert.equal(ok, false);
-  assert.ok(
+  expect(ok).toBe(false);
+  expect(
     logs().some(
       (l) =>
         l.severityText === "ERROR" && l.body === "失敗の通知の投稿に失敗した。",
     ),
-  );
+  ).toBe(true);
 });
 
 test("createPoster: 発話者がいれば先頭の断片だけに mention を付ける", async () => {
   const { poster, sent } = setup(undefined, undefined, () => "u1");
   poster.onEvent(messageCreated("discord:100", `${"a".repeat(2500)}`));
   await poster.drain();
-  assert.equal(sent.length, 2);
-  assert.ok(sent[0]?.content.startsWith("<@u1>\na"));
-  assert.equal(sent[0]?.mentionUser, "u1");
-  assert.ok(sent.every((s) => s.content.length <= 2000));
-  assert.equal(sent[1]?.content.startsWith("<@"), false);
-  assert.equal(sent[1]?.mentionUser, undefined);
+  expect(sent.length).toBe(2);
+  expect(sent[0]?.content.startsWith("<@u1>\na")).toBe(true);
+  expect(sent[0]?.mentionUser).toBe("u1");
+  expect(sent.every((s) => s.content.length <= 2000)).toBe(true);
+  expect(sent[1]?.content.startsWith("<@")).toBe(false);
+  expect(sent[1]?.mentionUser).toBe(undefined);
 });
 
 test("createPoster: mention は先頭の行に単独で置き、本文の Markdown を崩さない", async () => {
   const { poster, sent } = setup(undefined, undefined, () => "u1");
   poster.onEvent(messageCreated("discord:100", "# 見出し"));
   await poster.drain();
-  assert.equal(sent[0]?.content, "<@u1>\n# 見出し");
+  expect(sent[0]?.content).toBe("<@u1>\n# 見出し");
 });
 
 test("createPoster: mention を付けても先頭の断片は 2000 文字に収まる", async () => {
   const { poster, sent } = setup(undefined, undefined, () => "12345678901234");
   poster.onEvent(messageCreated("discord:100", "a".repeat(2000)));
   await poster.drain();
-  assert.equal(sent.length, 2);
-  assert.ok(sent.every((s) => s.content.length <= 2000));
-  assert.equal(sent[0]?.content.length, 2000);
+  expect(sent.length).toBe(2);
+  expect(sent.every((s) => s.content.length <= 2000)).toBe(true);
+  expect(sent[0]?.content.length).toBe(2000);
 });
 
 test("createPoster: 発話者がいなければ従来どおり mention を付けない", async () => {
   const { poster, sent } = setup(undefined, undefined, () => undefined);
   poster.onEvent(messageCreated("discord:100", "hello"));
   await poster.drain();
-  assert.deepEqual(sent, [
+  expect(sent).toStrictEqual([
     { channelId: "100", content: "hello", mentionUser: undefined },
   ]);
 });
@@ -679,7 +654,7 @@ test("createPoster: 発話者は受け取った時点で引く", async () => {
   poster.onEvent(messageCreated("discord:100", "hello"));
   current = undefined;
   await poster.drain();
-  assert.equal(sent[0]?.content, "<@u1>\nhello");
+  expect(sent[0]?.content).toBe("<@u1>\nhello");
 });
 
 test("createPoster: event.correlationId で発話者を引く", async () => {
@@ -691,23 +666,20 @@ test("createPoster: event.correlationId で発話者を引く", async () => {
   poster.onEvent(messageCreatedWith("discord:100", "b", "c2"));
   poster.onEvent(messageCreatedWith("discord:100", "c"));
   await poster.drain();
-  assert.deepEqual(
-    sent.map((s) => [s.content, s.mentionUser]),
-    [
-      ["<@u1>\na", "u1"],
-      ["b", undefined],
-      ["c", undefined],
-    ],
-  );
+  expect(sent.map((s) => [s.content, s.mentionUser])).toStrictEqual([
+    ["<@u1>\na", "u1"],
+    ["b", undefined],
+    ["c", undefined],
+  ]);
 });
 
 test("createPoster: failure の通知には mention を付けない", async () => {
   const { poster, sent } = setup(undefined, undefined, () => "u1");
   poster.onEvent(failure("discord:100", "壊れた"));
   await poster.drain();
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0]?.content.includes("<@u1>"), false);
-  assert.equal(sent[0]?.mentionUser, undefined);
+  expect(sent.length).toBe(1);
+  expect(sent[0]?.content.includes("<@u1>")).toBe(false);
+  expect(sent[0]?.mentionUser).toBe(undefined);
 });
 
 test("discordChannels: send は mentionUser があるときだけ users を許可する", async () => {
@@ -724,13 +696,13 @@ test("discordChannels: send は mentionUser があるときだけ users を許�
   const ok = await discordChannels({
     channels: { fetch: async () => channel },
   } as unknown as Client)("1");
-  assert.equal(ok.kind, "ok");
+  expect(ok.kind).toBe("ok");
   if (ok.kind !== "ok") {
     return;
   }
   await ok.send("plain");
   await ok.send("<@u1>\nhi", { mentionUser: "u1" });
-  assert.deepEqual(calls, [
+  expect(calls).toStrictEqual([
     { content: "plain", allowedMentions: { parse: [] } },
     { content: "<@u1>\nhi", allowedMentions: { parse: [], users: ["u1"] } },
   ]);
@@ -747,14 +719,11 @@ test("createPoster: 同じ correlationId の 2 件目の message.created には 
   poster.onEvent(messageCreatedWith("discord:100", "b", c1));
   poster.onEvent(messageCreatedWith("discord:100", "c", c2));
   await poster.drain();
-  assert.deepEqual(
-    sent.map((s) => [s.content, s.mentionUser]),
-    [
-      ["<@u1>\na", "u1"],
-      ["b", undefined],
-      ["<@u2>\nc", "u2"],
-    ],
-  );
+  expect(sent.map((s) => [s.content, s.mentionUser])).toStrictEqual([
+    ["<@u1>\na", "u1"],
+    ["b", undefined],
+    ["<@u2>\nc", "u2"],
+  ]);
 });
 
 test("createPoster: 空白だけの message.created は mention を消費せず、次の応答に付く", async () => {
@@ -766,10 +735,9 @@ test("createPoster: 空白だけの message.created は mention を消費せず�
   poster.onEvent(messageCreatedWith("discord:100", "  \n ", c1));
   poster.onEvent(messageCreatedWith("discord:100", "real", c1));
   await poster.drain();
-  assert.deepEqual(
-    sent.map((s) => [s.content, s.mentionUser]),
-    [["<@u1>\nreal", "u1"]],
-  );
+  expect(sent.map((s) => [s.content, s.mentionUser])).toStrictEqual([
+    ["<@u1>\nreal", "u1"],
+  ]);
 });
 
 // #110: once の定義は md が消えた後でも、ID に入った channel だけで投稿先が決まる。
@@ -788,10 +756,9 @@ test("createPoster: ID に channel を持つ定期実行の応答はその chann
     ),
   );
   await poster.drain();
-  assert.deepEqual(
-    sent.map((s) => [s.channelId, s.content]),
-    [["555", "hi"]],
-  );
+  expect(sent.map((s) => [s.channelId, s.content])).toStrictEqual([
+    ["555", "hi"],
+  ]);
 });
 
 test("createPoster: ID に channel を持つ定期実行の失敗はその channel へ送る", async () => {
@@ -803,5 +770,5 @@ test("createPoster: ID に channel を持つ定期実行の失敗はその chann
     ),
   );
   await poster.drain();
-  assert.equal(sent[0]?.channelId, "555");
+  expect(sent[0]?.channelId).toBe("555");
 });

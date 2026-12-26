@@ -7,9 +7,9 @@
     "check": "tsc --noEmit",
     "lint": "oxlint --disable-nested-config && oxfmt --check --disable-nested-config",
     "fix": "oxlint --disable-nested-config --fix && oxfmt --disable-nested-config",
-    "test": "node --test \"src/**/*.test.ts\"",
-    "dev": "node --watch --env-file-if-exists=.env src/main.ts",
-    "start": "node --env-file-if-exists=.env src/main.ts"
+    "test": "bun test",
+    "dev": "bun --watch --env-file=.env src/main.ts",
+    "start": "bun --env-file=.env src/main.ts"
   },
   "dependencies": {
     "@discordjs/voice": "0.19.2",
@@ -26,9 +26,12 @@
   },
   "devDependencies": {
     "@ansanloms/todaimori-server": "github:ansanloms/todaimori-server#main",
-    "@types/node": "26.6.11",
+    "@types/bun": "1.5.0",
     "oxfmt": "0.82.0",
     "oxlint": "1.97.0",
     "typescript": "7.0.2"
+  },
+  "engines": {
+    "bun": ">=1.5"
   }
 }

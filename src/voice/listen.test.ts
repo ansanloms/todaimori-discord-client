@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import type { IncomingMessage } from "../discord/messages.ts";
 import type { Utterance } from "../discord/voice.ts";
 import { collectingLogger } from "../testing/logs.ts";
@@ -113,26 +112,26 @@ test("聞き取った文を引用で投稿してから、会話に入力する",
   listener(utterance());
   await settled();
 
-  assert.deepEqual(calls, ["transcribe", "heard", "post", "send"]);
-  assert.deepEqual(posted, [
+  expect(calls).toStrictEqual(["transcribe", "heard", "post", "send"]);
+  expect(posted).toStrictEqual([
     { conversationId: "discord:c1", channelId: "c1", text: "> こんにちは" },
   ]);
-  assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0].place, {
+  expect(sent.length).toBe(1);
+  expect(sent[0].place).toStrictEqual({
     kind: "channel",
     channelId: "c1",
     voice: true,
   });
-  assert.equal(sent[0].authorId, "u1");
-  assert.equal(sent[0].text, "こんにちは");
-  assert.equal(sent[0].mentioned, true);
-  assert.deepEqual(sent[0].attachments, []);
-  assert.equal(wavs[0].toString("ascii", 0, 4), "RIFF");
+  expect(sent[0].authorId).toBe("u1");
+  expect(sent[0].text).toBe("こんにちは");
+  expect(sent[0].mentioned).toBe(true);
+  expect(sent[0].attachments).toStrictEqual([]);
+  expect(wavs[0].toString("ascii", 0, 4)).toBe("RIFF");
   const line = byLevel("INFO").find(
     (log) => log.body === "VC の発話を聞き取った。",
   );
-  assert.equal(line?.attributes["todaimori.voice.text_length"], 5);
-  assert.equal(JSON.stringify(line).includes("こんにちは"), false);
+  expect(line?.attributes["todaimori.voice.text_length"]).toBe(5);
+  expect(JSON.stringify(line).includes("こんにちは")).toBe(false);
 });
 
 test("postTranscript が false なら、投稿せずに会話へ入力する", async () => {
@@ -144,9 +143,9 @@ test("postTranscript が false なら、投稿せずに会話へ入力する", a
   listener(utterance());
   await settled();
 
-  assert.deepEqual(calls, ["transcribe", "heard", "send"]);
-  assert.deepEqual(posted, []);
-  assert.equal(sent[0].text, "こんにちは");
+  expect(calls).toStrictEqual(["transcribe", "heard", "send"]);
+  expect(posted).toStrictEqual([]);
+  expect(sent[0].text).toBe("こんにちは");
 });
 
 test("発話の VC の設定で、聞き取りと投稿を決める。設定は 1 発話に 1 回だけ引く", async () => {
@@ -163,12 +162,9 @@ test("発話の VC の設定で、聞き取りと投稿を決める。設定は 
   listener(utterance("u1", "c2"));
   await settled();
 
-  assert.deepEqual(lookups, ["c1", "c2"]);
-  assert.deepEqual(languages, ["ja", "en"]);
-  assert.deepEqual(
-    posted.map((post) => post.channelId),
-    ["c1"],
-  );
+  expect(lookups).toStrictEqual(["c1", "c2"]);
+  expect(languages).toStrictEqual(["ja", "en"]);
+  expect(posted.map((post) => post.channelId)).toStrictEqual(["c1"]);
 });
 
 test("聞き取った文が空なら、投稿も入力もしない", async () => {
@@ -177,7 +173,7 @@ test("聞き取った文が空なら、投稿も入力もしない", async () =>
   listener(utterance());
   await settled();
 
-  assert.deepEqual(calls, ["transcribe"]);
+  expect(calls).toStrictEqual(["transcribe"]);
 });
 
 test("segment の end が音声の長さを超えるときは、捨てて投稿も入力もしない", async () => {
@@ -188,17 +184,16 @@ test("segment の end が音声の長さを超えるときは、捨てて投稿�
   listener(utterance());
   await settled();
 
-  assert.deepEqual(calls, ["transcribe"]);
+  expect(calls).toStrictEqual(["transcribe"]);
   const infos = byLevel("INFO");
-  assert.equal(
-    infos.some((log) => log.body === "VC の発話を聞き取った。"),
+  expect(infos.some((log) => log.body === "VC の発話を聞き取った。")).toBe(
     false,
   );
   const line = infos.find(
     (log) => log.body === "VC の聞き取りを幻聴と判定して捨てた。",
   );
-  assert.equal(line?.attributes["todaimori.voice.segment_end_ms"], 30000);
-  assert.equal(JSON.stringify(line).includes("ご視聴"), false);
+  expect(line?.attributes["todaimori.voice.segment_end_ms"]).toBe(30000);
+  expect(JSON.stringify(line).includes("ご視聴")).toBe(false);
 });
 
 test("segment の超過が閾値以内なら捨てず、閾値を小さくすると捨てる", async () => {
@@ -207,12 +202,12 @@ test("segment の超過が閾値以内なら捨てず、閾値を小さくする
   const loose = setup(async () => over(), { segmentOverrunSec: 2 });
   loose.listener(utterance());
   await loose.settled();
-  assert.deepEqual(loose.calls, ["transcribe", "heard", "post", "send"]);
+  expect(loose.calls).toStrictEqual(["transcribe", "heard", "post", "send"]);
 
   const strict = setup(async () => over(), { segmentOverrunSec: 1 });
   strict.listener(utterance());
   await strict.settled();
-  assert.deepEqual(strict.calls, ["transcribe"]);
+  expect(strict.calls).toStrictEqual(["transcribe"]);
 });
 
 test("定型文の一覧が空なら、定型文でも捨てない", async () => {
@@ -224,7 +219,7 @@ test("定型文の一覧が空なら、定型文でも捨てない", async () =>
   listener(utterance());
   await settled();
 
-  assert.deepEqual(calls, ["transcribe", "heard", "post", "send"]);
+  expect(calls).toStrictEqual(["transcribe", "heard", "post", "send"]);
 });
 
 test("聞き取った文が定型文なら、投稿も入力もしない", async () => {
@@ -239,17 +234,16 @@ test("聞き取った文が定型文なら、投稿も入力もしない", async
   listener(utterance());
   await settled();
 
-  assert.deepEqual(calls, ["transcribe"]);
+  expect(calls).toStrictEqual(["transcribe"]);
   const infos = byLevel("INFO");
-  assert.equal(
-    infos.some((log) => log.body === "VC の発話を聞き取った。"),
+  expect(infos.some((log) => log.body === "VC の発話を聞き取った。")).toBe(
     false,
   );
   const line = infos.find(
     (log) => log.body === "VC の聞き取りが定型文だったので捨てた。",
   );
-  assert.equal(line?.attributes["todaimori.voice.segment_end_ms"], 1500);
-  assert.equal(JSON.stringify(line).includes("ご視聴"), false);
+  expect(line?.attributes["todaimori.voice.segment_end_ms"]).toBe(1500);
+  expect(JSON.stringify(line).includes("ご視聴")).toBe(false);
 });
 
 test("2 つの発話は、前の処理が終わってから次に進む", async () => {
@@ -264,11 +258,11 @@ test("2 つの発話は、前の処理が終わってから次に進む", async 
   listener(utterance("u1"));
   listener(utterance("u2"));
   await settled();
-  assert.deepEqual(calls, ["transcribe"]);
+  expect(calls).toStrictEqual(["transcribe"]);
 
   release[0]();
   await settled();
-  assert.deepEqual(calls, [
+  expect(calls).toStrictEqual([
     "transcribe",
     "heard",
     "post",
@@ -278,10 +272,7 @@ test("2 つの発話は、前の処理が終わってから次に進む", async 
 
   release[1]();
   await settled();
-  assert.deepEqual(
-    sent.map((message) => message.authorId),
-    ["u1", "u2"],
-  );
+  expect(sent.map((message) => message.authorId)).toStrictEqual(["u1", "u2"]);
 });
 
 test("投稿が失敗しても、入力は続ける", async () => {
@@ -306,5 +297,5 @@ test("投稿が失敗しても、入力は続ける", async () => {
   listener(utterance());
   await new Promise((resolve) => setImmediate(resolve));
 
-  assert.equal(sent.length, 1);
+  expect(sent.length).toBe(1);
 });

@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import OpusScript from "opusscript";
 import { decodeOpus } from "./opus.ts";
 
@@ -8,7 +7,7 @@ test("960 サンプルの Opus パケットは 1920 バイトの PCM に復号�
   try {
     const packet = encoder.encode(Buffer.alloc(1920), 960);
     const pcm = decodeOpus([packet, packet]);
-    assert.equal(pcm.length, 3840);
+    expect(pcm.length).toBe(3840);
   } finally {
     encoder.delete();
   }

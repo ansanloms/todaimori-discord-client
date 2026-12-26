@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { expect, mock, test } from "bun:test";
 import { InteractionType } from "discord.js";
 import { task } from "./task.ts";
 import {
@@ -31,7 +30,7 @@ test("list は名前を 1 行ずつ出す", async () => {
 
   await handle(interaction);
 
-  assert.equal(content(), ["task は 2 件ある。", "- `a`", "- `b`"].join("\n"));
+  expect(content()).toBe(["task は 2 件ある。", "- `a`", "- `b`"].join("\n"));
 });
 
 test("list は 0 件なら無い旨を返す", async () => {
@@ -40,11 +39,11 @@ test("list は 0 件なら無い旨を返す", async () => {
 
   await handle(interaction);
 
-  assert.equal(content(), "この client の task は無い。");
+  expect(content()).toBe("この client の task は無い。");
 });
 
 test("run は打った場所と名前で runTask を呼び、始めた旨を返す", async () => {
-  const runTask = mock.fn(
+  const runTask = mock(
     async (_name: string, _place: Place): Promise<TaskRunResult> => ({
       kind: "ok",
     }),
@@ -54,18 +53,18 @@ test("run は打った場所と名前で runTask を呼び、始めた旨を返�
 
   await handle(interaction);
 
-  assert.equal(runTask.mock.callCount(), 1);
-  assert.equal(runTask.mock.calls[0].arguments[0], "review");
-  assert.deepEqual(runTask.mock.calls[0].arguments[1], {
+  expect(runTask.mock.calls.length).toBe(1);
+  expect(runTask.mock.calls[0][0]).toBe("review");
+  expect(runTask.mock.calls[0][1]).toStrictEqual({
     kind: "channel",
     channelId: "channel-1",
     voice: false,
   });
-  assert.equal(content(), "task `review` をこの場所で始めた。");
+  expect(content()).toBe("task `review` をこの場所で始めた。");
 });
 
 test("run は thread で打つと thread の場所を渡す", async () => {
-  const runTask = mock.fn(
+  const runTask = mock(
     async (_name: string, _place: Place): Promise<TaskRunResult> => ({
       kind: "ok",
     }),
@@ -79,7 +78,7 @@ test("run は thread で打つと thread の場所を渡す", async () => {
 
   await handle(interaction);
 
-  assert.deepEqual(runTask.mock.calls[0].arguments[1], {
+  expect(runTask.mock.calls[0][1]).toStrictEqual({
     kind: "thread",
     threadId: "channel-1",
     parentId: "parent-1",
@@ -92,7 +91,7 @@ test("run は定義が無ければ無い旨を返す", async () => {
 
   await handle(interaction);
 
-  assert.equal(content(), "task `review` は無い。");
+  expect(content()).toBe("task `review` は無い。");
 });
 
 test("run は場所へ送れなければ原因の文を返す", async () => {
@@ -103,7 +102,7 @@ test("run は場所へ送れなければ原因の文を返す", async () => {
 
   await handle(interaction);
 
-  assert.equal(content(), "この場所には流せない。場所に投稿できない。");
+  expect(content()).toBe("この場所には流せない。場所に投稿できない。");
 });
 
 test("run は model と effort を決められなければ原因の文を返す", async () => {
@@ -114,7 +113,7 @@ test("run は model と effort を決められなければ原因の文を返す"
 
   await handle(interaction);
 
-  assert.equal(content(), "task `review` を始められない。決められない。");
+  expect(content()).toBe("task `review` を始められない。決められない。");
 });
 
 test("run は送信に失敗したら原因の文を返し、ID を含めない", async () => {
@@ -128,15 +127,14 @@ test("run は送信に失敗したら原因の文を返し、ID を含めない"
 
   await handle(interaction);
 
-  assert.equal(
-    content(),
+  expect(content()).toBe(
     "task `review` の送信に失敗した。server が 500 を返した。",
   );
 });
 
 for (const name of ["a/b", "a b", "-a", "   ", "a`b"]) {
   test(`run は不正な名前 ${JSON.stringify(name)} では呼ばずに不正な旨を返す`, async () => {
-    const runTask = mock.fn(
+    const runTask = mock(
       async (_name: string, _place: Place): Promise<TaskRunResult> => ({
         kind: "ok",
       }),
@@ -146,8 +144,8 @@ for (const name of ["a/b", "a b", "-a", "   ", "a`b"]) {
 
     await handle(interaction);
 
-    assert.equal(runTask.mock.callCount(), 0);
-    assert.equal(content(), "名前が不正である。");
+    expect(runTask.mock.calls.length).toBe(0);
+    expect(content()).toBe("名前が不正である。");
   });
 }
 
@@ -158,7 +156,7 @@ test("run の autocomplete は listTasks の名前を返し、説明があれば
       { name: "weekly" },
     ],
   });
-  const respond = mock.fn(async (_choices: unknown) => {});
+  const respond = mock(async (_choices: unknown) => {});
   const interaction: any = {
     type: InteractionType.ApplicationCommandAutocomplete,
     commandName: "todaimori",
@@ -175,7 +173,7 @@ test("run の autocomplete は listTasks の名前を返し、説明があれば
 
   await handle(interaction);
 
-  assert.deepEqual(respond.mock.calls[0].arguments[0], [
+  expect(respond.mock.calls[0][0]).toStrictEqual([
     { name: "daily — 毎日の確認", value: "daily" },
     { name: "weekly", value: "weekly" },
   ]);

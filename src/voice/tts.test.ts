@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import type { VoicevoxSettings } from "../settings/load.ts";
 import { collectingLogger } from "../testing/logs.ts";
 import { createTts } from "./tts.ts";
@@ -50,11 +49,11 @@ function setup(
   const tts = createTts({
     url,
     logger,
-    fetch: async (input, init) => {
+    fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const target = new URL(String(input));
       calls.push({ url: target, init: init ?? {} });
       return respond(target, init ?? {});
-    },
+    }) as unknown as typeof fetch,
   });
   return { tts, calls, byLevel };
 }
@@ -85,19 +84,19 @@ test("audio_query の JSON を上書きして synthesis へ送り、data チャ�
     intonationScale: 0.5,
   });
 
-  assert.deepEqual(result, pcm);
-  assert.equal(calls.length, 2);
-  assert.equal(calls[0].init.method, "POST");
-  assert.equal(calls[0].url.pathname, "/audio_query");
-  assert.equal(calls[0].url.searchParams.get("text"), "こんにちは。");
-  assert.equal(calls[0].url.searchParams.get("speaker"), "8");
-  assert.equal(calls[1].init.method, "POST");
-  assert.equal(calls[1].url.pathname, "/synthesis");
-  assert.equal(calls[1].url.searchParams.get("speaker"), "8");
-  assert.deepEqual(calls[1].init.headers, {
+  expect(result).toStrictEqual(pcm);
+  expect(calls.length).toBe(2);
+  expect(calls[0].init.method).toBe("POST");
+  expect(calls[0].url.pathname).toBe("/audio_query");
+  expect(calls[0].url.searchParams.get("text")).toBe("こんにちは。");
+  expect(calls[0].url.searchParams.get("speaker")).toBe("8");
+  expect(calls[1].init.method).toBe("POST");
+  expect(calls[1].url.pathname).toBe("/synthesis");
+  expect(calls[1].url.searchParams.get("speaker")).toBe("8");
+  expect(calls[1].init.headers).toStrictEqual({
     "Content-Type": "application/json",
   });
-  assert.deepEqual(JSON.parse(String(calls[1].init.body)), {
+  expect(JSON.parse(String(calls[1].init.body))).toStrictEqual({
     speedScale: 1.2,
     pitchScale: 0,
     intonationScale: 0.5,
@@ -120,9 +119,9 @@ test("設定が null の項目は audio_query の値のまま送る", async () =
   await tts.synthesize("a", DEFAULTS);
 
   const body = JSON.parse(String(calls[1].init.body));
-  assert.equal(body.speedScale, 1);
-  assert.equal(body.pitchScale, 0);
-  assert.equal(body.intonationScale, 1);
+  expect(body.speedScale).toBe(1);
+  expect(body.pitchScale).toBe(0);
+  expect(body.intonationScale).toBe(1);
 });
 
 test("data の長さが残りを超えていても、残りまでを返す", async () => {
@@ -133,7 +132,7 @@ test("data の長さが残りを超えていても、残りまでを返す", asy
       : new Response(wav(pcm, 0xffffffff)),
   );
 
-  assert.deepEqual(await tts.synthesize("a", DEFAULTS), pcm);
+  expect(await tts.synthesize("a", DEFAULTS)).toStrictEqual(pcm);
 });
 
 test("url が / で終わっていても path が重ならない", async () => {
@@ -147,7 +146,7 @@ test("url が / で終わっていても path が重ならない", async () => {
 
   await tts.synthesize("a", DEFAULTS);
 
-  assert.equal(calls[0].url.pathname, "/audio_query");
+  expect(calls[0].url.pathname).toBe("/audio_query");
 });
 
 test("audio_query の失敗は warn を出して空の Buffer を返す", async () => {
@@ -157,9 +156,9 @@ test("audio_query の失敗は warn を出して空の Buffer を返す", async 
 
   const result = await tts.synthesize("a", DEFAULTS);
 
-  assert.equal(result.length, 0);
-  assert.equal(calls.length, 1);
-  assert.equal(byLevel("WARN").length, 1);
+  expect(result.length).toBe(0);
+  expect(calls.length).toBe(1);
+  expect(byLevel("WARN").length).toBe(1);
 });
 
 test("synthesis の失敗と、wav でない応答は warn を出して空の Buffer を返す", async () => {
@@ -171,8 +170,8 @@ test("synthesis の失敗と、wav でない応答は warn を出して空の Bu
       url.pathname === "/audio_query" ? queryResponse() : second(),
     );
 
-    assert.equal((await tts.synthesize("a", DEFAULTS)).length, 0);
-    assert.equal(byLevel("WARN").length, 1);
+    expect((await tts.synthesize("a", DEFAULTS)).length).toBe(0);
+    expect(byLevel("WARN").length).toBe(1);
   }
 });
 
@@ -181,6 +180,6 @@ test("fetch が投げても warn を出して空の Buffer を返す", async () 
     throw new Error("接続できない");
   });
 
-  assert.equal((await tts.synthesize("a", DEFAULTS)).length, 0);
-  assert.equal(byLevel("WARN").length, 1);
+  expect((await tts.synthesize("a", DEFAULTS)).length).toBe(0);
+  expect(byLevel("WARN").length).toBe(1);
 });

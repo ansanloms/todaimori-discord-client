@@ -1,6 +1,5 @@
-import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import { Events } from "discord.js";
 import type { Client } from "discord.js";
 import { loginAndWaitReady, onceReady } from "./bot.ts";
@@ -25,11 +24,11 @@ test("loginAndWaitReady: login の解決後、ClientReady が出るまで解決�
     done = true;
   });
   await flush();
-  assert.equal(done, false);
+  expect(done).toBe(false);
 
   client.emit(Events.ClientReady);
   await promise;
-  assert.equal(done, true);
+  expect(done).toBe(true);
 });
 
 test("loginAndWaitReady: login より前に出た ClientReady も取りこぼさない", async () => {
@@ -47,11 +46,12 @@ test("loginAndWaitReady: login が reject したら同じ例外で reject し、
   client.loginImpl = async () => {
     throw failure;
   };
-  await assert.rejects(loginAndWaitReady(client, "token"), (error) => {
-    assert.equal(error, failure);
-    return true;
-  });
-  assert.equal(client.listenerCount(Events.ClientReady), 0);
+  const error = await loginAndWaitReady(client, "token").then(
+    () => expect.unreachable(),
+    (e: unknown) => e,
+  );
+  expect(error).toBe(failure);
+  expect(client.listenerCount(Events.ClientReady)).toBe(0);
 });
 
 test("loginAndWaitReady: login の最中に error が出ても reject せず、ClientReady で解決する", async () => {
@@ -70,10 +70,10 @@ test("loginAndWaitReady: login の最中に error が出ても reject せず、C
   await flush();
   finishLogin();
   await flush();
-  assert.equal(done, false);
+  expect(done).toBe(false);
   client.emit(Events.ClientReady);
   await promise;
-  assert.equal(done, true);
+  expect(done).toBe(true);
 });
 
 test("loginAndWaitReady: login の解決後、ClientReady の前に error が出ても reject しない", async () => {
@@ -86,10 +86,10 @@ test("loginAndWaitReady: login の解決後、ClientReady の前に error が出
   await flush();
   client.emit(Events.Error, new Error("boom"));
   await flush();
-  assert.equal(done, false);
+  expect(done).toBe(false);
   client.emit(Events.ClientReady);
   await promise;
-  assert.equal(done, true);
+  expect(done).toBe(true);
 });
 
 test("onceReady: ClientReady で listener を 1 回だけ呼ぶ", () => {
@@ -101,5 +101,5 @@ test("onceReady: ClientReady で listener を 1 回だけ呼ぶ", () => {
   const ready = { user: { tag: "bot#0" } };
   client.emit(Events.ClientReady, ready);
   client.emit(Events.ClientReady, ready);
-  assert.deepEqual(received, [ready]);
+  expect(received).toStrictEqual([ready]);
 });

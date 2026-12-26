@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { expect, mock, test } from "bun:test";
 import { stop } from "./stop.ts";
 import {
   fakeInteraction as fakeInteractionOf,
@@ -14,14 +13,14 @@ const fakeInteraction = (channelId?: string) =>
   fakeInteractionOf({ subcommand: "stop", channelId });
 
 test("会話 ID で stopConversation を呼ぶ", async () => {
-  const stopConversation = mock.fn(async (_id: string) => 204);
+  const stopConversation = mock(async (_id: string) => 204);
   const { handle } = setup(stopConversation);
   const { interaction } = fakeInteraction("channel-9");
 
   await handle(interaction);
 
-  assert.equal(stopConversation.mock.callCount(), 1);
-  assert.equal(stopConversation.mock.calls[0].arguments[0], "prefix:channel-9");
+  expect(stopConversation.mock.calls.length).toBe(1);
+  expect(stopConversation.mock.calls[0][0]).toBe("prefix:channel-9");
 });
 
 test("status 204 は止めた旨を返す", async () => {
@@ -30,10 +29,10 @@ test("status 204 は止めた旨を返す", async () => {
 
   await handle(interaction);
 
-  assert.deepEqual(editReply.mock.calls[0].arguments[0], {
+  expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "実行を止めた。",
   });
-  assert.equal(byLevel("ERROR").length, 0);
+  expect(byLevel("ERROR").length).toBe(0);
 });
 
 test("status 404 は会話が無い旨を返す", async () => {
@@ -42,10 +41,10 @@ test("status 404 は会話が無い旨を返す", async () => {
 
   await handle(interaction);
 
-  assert.deepEqual(editReply.mock.calls[0].arguments[0], {
+  expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "この場所の会話はまだ無い。",
   });
-  assert.equal(byLevel("ERROR").length, 0);
+  expect(byLevel("ERROR").length).toBe(0);
 });
 
 test("status 500 は失敗の旨を返し、error を 1 行出す", async () => {
@@ -54,10 +53,10 @@ test("status 500 は失敗の旨を返し、error を 1 行出す", async () => 
 
   await handle(interaction);
 
-  assert.deepEqual(editReply.mock.calls[0].arguments[0], {
+  expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "停止に失敗した (status 500)。",
   });
-  assert.equal(byLevel("ERROR").length, 1);
+  expect(byLevel("ERROR").length).toBe(1);
 });
 
 test("stopConversation が reject したら、失敗の旨を返し、error を 1 行出す", async () => {
@@ -68,8 +67,8 @@ test("stopConversation が reject したら、失敗の旨を返し、error を 
 
   await handle(interaction);
 
-  assert.deepEqual(editReply.mock.calls[0].arguments[0], {
+  expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "処理に失敗した。",
   });
-  assert.equal(byLevel("ERROR").length, 1);
+  expect(byLevel("ERROR").length).toBe(1);
 });

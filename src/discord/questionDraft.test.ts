@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import type { Question } from "../server/state.ts";
 import {
   buildAnswers,
@@ -36,7 +35,7 @@ function question(): Question {
 }
 
 test("emptyDraft: 問いの数だけ空の項目を作る", () => {
-  assert.deepEqual(emptyDraft(question()), [
+  expect(emptyDraft(question())).toStrictEqual([
     { selected: [], text: "" },
     { selected: [], text: "" },
   ]);
@@ -45,28 +44,29 @@ test("emptyDraft: 問いの数だけ空の項目を作る", () => {
 test("selectOptions: 単一選択は 1 つだけ持ち、複数選択は昇順で併せる", () => {
   const q = question();
   const draft = emptyDraft(q);
-  assert.deepEqual(selectOptions(q, draft, 0, ["2"])[0]?.selected, [2]);
-  assert.deepEqual(selectOptions(q, draft, 1, ["2", "0"])[1]?.selected, [0, 2]);
+  expect(selectOptions(q, draft, 0, ["2"])[0]?.selected).toStrictEqual([2]);
+  expect(selectOptions(q, draft, 1, ["2", "0"])[1]?.selected).toStrictEqual([
+    0, 2,
+  ]);
 });
 
 test("selectOptions: 範囲外・数値でない値は捨てる", () => {
   const q = question();
   const draft = emptyDraft(q);
-  assert.deepEqual(
+  expect(
     selectOptions(q, draft, 1, ["9", "x", "-1", "1.5", "1", "1", "3"])[1]
       ?.selected,
-    [1],
-  );
+  ).toStrictEqual([1]);
   // 問いの範囲外は何も変えない。
-  assert.deepEqual(selectOptions(q, draft, 5, ["0"]), draft);
+  expect(selectOptions(q, draft, 5, ["0"])).toStrictEqual(draft);
 });
 
 test("selectOptions: draft に無い問い、問いに無い draft の項目は同じ draft を返す", () => {
   const q = question();
   const short = [{ selected: [], text: "" }];
-  assert.equal(selectOptions(q, short, 1, ["0"]), short);
+  expect(selectOptions(q, short, 1, ["0"])).toBe(short);
   const long = [...emptyDraft(q), { selected: [], text: "" }];
-  assert.equal(selectOptions(q, long, 2, ["0"]), long);
+  expect(selectOptions(q, long, 2, ["0"])).toBe(long);
 });
 
 test("selectOptions: 単一選択で有効な選択が無ければ自由入力を残す", () => {
@@ -75,7 +75,7 @@ test("selectOptions: 単一選択で有効な選択が無ければ自由入力�
     { selected: [], text: "文" },
     { selected: [], text: "" },
   ];
-  assert.deepEqual(selectOptions(q, draft, 0, ["9"])[0], {
+  expect(selectOptions(q, draft, 0, ["9"])[0]).toStrictEqual({
     selected: [],
     text: "文",
   });
@@ -88,7 +88,7 @@ test("selectOptions: 単一選択は選んだら自由入力を消し、複数�
     { selected: [], text: "文" },
   ];
   const next = selectOptions(q, selectOptions(q, draft, 1, ["0"]), 0, ["1"]);
-  assert.deepEqual(next, [
+  expect(next).toStrictEqual([
     { selected: [1], text: "" },
     { selected: [0], text: "文" },
   ]);
@@ -98,7 +98,7 @@ test("selectOptions: 元の draft は書き換えない", () => {
   const q = question();
   const draft = emptyDraft(q);
   selectOptions(q, draft, 0, ["1"]);
-  assert.deepEqual(draft, emptyDraft(q));
+  expect(draft).toStrictEqual(emptyDraft(q));
 });
 
 test("setTexts: 空白だけは無しにし、単一選択は文が入ったら選択を消す", () => {
@@ -107,62 +107,55 @@ test("setTexts: 空白だけは無しにし、単一選択は文が入ったら�
     { selected: [1], text: "" },
     { selected: [0], text: "" },
   ];
-  assert.deepEqual(setTexts(q, draft, ["  \n", "  "]), [
+  expect(setTexts(q, draft, ["  \n", "  "])).toStrictEqual([
     { selected: [1], text: "" },
     { selected: [0], text: "" },
   ]);
-  assert.deepEqual(setTexts(q, draft, ["文", "文"]), [
+  expect(setTexts(q, draft, ["文", "文"])).toStrictEqual([
     { selected: [], text: "文" },
     { selected: [0], text: "文" },
   ]);
   // 足りない入力は無し。
-  assert.deepEqual(
-    setTexts(q, draft, []).map((e) => e.text),
-    ["", ""],
-  );
+  expect(setTexts(q, draft, []).map((e) => e.text)).toStrictEqual(["", ""]);
 });
 
 test("unanswered: 選択も文も無い問いの添字を返す", () => {
   const q = question();
-  assert.deepEqual(unanswered(q, emptyDraft(q)), [0, 1]);
-  assert.deepEqual(
+  expect(unanswered(q, emptyDraft(q))).toStrictEqual([0, 1]);
+  expect(
     unanswered(q, [
       { selected: [0], text: "" },
       { selected: [], text: "文" },
     ]),
-    [],
-  );
-  assert.deepEqual(
+  ).toStrictEqual([]);
+  expect(
     unanswered(q, [
       { selected: [0], text: "" },
       { selected: [], text: "" },
     ]),
-    [1],
-  );
+  ).toStrictEqual([1]);
 });
 
 test("buildAnswers: 添字を label に直し、重複を除き、値があるキーだけ持つ", () => {
   const q = question();
-  assert.deepEqual(
+  expect(
     buildAnswers(q, [
       { selected: [1], text: "" },
       { selected: [0, 1, 2], text: "" },
     ]),
-    [{ labels: ["b"] }, { labels: ["x", "y"] }],
-  );
+  ).toStrictEqual([{ labels: ["b"] }, { labels: ["x", "y"] }]);
 });
 
 test("buildAnswers: 単一選択は labels か text のどちらか、複数選択は併用する", () => {
   const q = question();
-  assert.deepEqual(
+  expect(
     buildAnswers(q, [
       { selected: [], text: "文" },
       { selected: [1], text: "文" },
     ]),
-    [{ text: "文" }, { labels: ["y"], text: "文" }],
-  );
+  ).toStrictEqual([{ text: "文" }, { labels: ["y"], text: "文" }]);
   // 単一選択で両方が入っていても labels だけを送る。
-  assert.deepEqual(buildAnswers(q, [{ selected: [0], text: "文" }])[0], {
+  expect(buildAnswers(q, [{ selected: [0], text: "文" }])[0]).toStrictEqual({
     labels: ["a"],
   });
 });

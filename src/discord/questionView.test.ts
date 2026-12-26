@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import type { Question } from "../server/state.ts";
 import { emptyDraft } from "./questionDraft.ts";
 import {
@@ -43,19 +42,19 @@ test("questionContent: 見出し・期限・各問いの順に並び、未回答
   const lines = questionContent(q, emptyDraft(q)).split("\n");
   const seconds =
     Temporal.Instant.from("2030-01-01T00:10:00Z").epochMilliseconds / 1000;
-  assert.equal(lines[0], "質問がある");
-  assert.equal(lines[1], `期限: <t:${seconds}:R> (<t:${seconds}:f>)`);
-  assert.ok(lines.includes("Q1. 方針"));
-  assert.ok(lines.includes("Q2. 二つ目"));
-  assert.equal(lines.filter((l) => l === "未回答").length, 2);
+  expect(lines[0]).toBe("質問がある");
+  expect(lines[1]).toBe(`期限: <t:${seconds}:R> (<t:${seconds}:f>)`);
+  expect(lines.includes("Q1. 方針")).toBe(true);
+  expect(lines.includes("Q2. 二つ目")).toBe(true);
+  expect(lines.filter((l) => l === "未回答").length).toBe(2);
 });
 
 test("questionContent: 選んだ label と入れた文を示す", () => {
   const q = question();
   const content = questionContent(q, [{ selected: [0, 1], text: "文" }]);
-  assert.ok(content.includes("選択: a、b"));
-  assert.ok(content.includes("入力: 文"));
-  assert.ok(!content.includes("未回答"));
+  expect(content.includes("選択: a、b")).toBe(true);
+  expect(content.includes("入力: 文")).toBe(true);
+  expect(!content.includes("未回答")).toBe(true);
 });
 
 test("questionContent: 4 問で長い入力でも 2000 文字に収まる", () => {
@@ -74,33 +73,32 @@ test("questionContent: 4 問で長い入力でも 2000 文字に収まる", () =
     q,
     [0, 1, 2, 3].map(() => ({ selected: [0, 1, 2, 3], text: long })),
   );
-  assert.ok(content.length <= 2000, String(content.length));
-  assert.ok(content.startsWith("質問がある"));
+  expect(content.length <= 2000, String(content.length)).toBe(true);
+  expect(content.startsWith("質問がある")).toBe(true);
 });
 
 test("questionComponents: 問いごとの select と、末尾のボタンの行", () => {
   const q = question([item(), item({ multiSelect: true })]);
   const rows = questionComponents("k1", q, emptyDraft(q)).map(json);
-  assert.equal(rows.length, 3);
-  assert.equal(rows[0].components[0].custom_id, "qs:k1:sel:0");
-  assert.equal(rows[1].components[0].custom_id, "qs:k1:sel:1");
-  assert.deepEqual(
+  expect(rows.length).toBe(3);
+  expect(rows[0].components[0].custom_id).toBe("qs:k1:sel:0");
+  expect(rows[1].components[0].custom_id).toBe("qs:k1:sel:1");
+  expect(
     rows[2].components.map((c: any) => [c.custom_id, c.label]),
-    [
-      ["qs:k1:send", "送信"],
-      ["qs:k1:text", "自由入力"],
-      ["qs:k1:decline", "断る"],
-    ],
-  );
+  ).toStrictEqual([
+    ["qs:k1:send", "送信"],
+    ["qs:k1:text", "自由入力"],
+    ["qs:k1:decline", "断る"],
+  ]);
 });
 
 test("questionComponents: 単一選択は 1 つ、複数選択は定数から件数まで", () => {
   const q = question([item(), item({ multiSelect: true })]);
   const rows = questionComponents("k1", q, emptyDraft(q)).map(json);
-  assert.equal(rows[0].components[0].min_values, 1);
-  assert.equal(rows[0].components[0].max_values, 1);
-  assert.equal(rows[1].components[0].min_values, MULTI_MIN_VALUES);
-  assert.equal(rows[1].components[0].max_values, 2);
+  expect(rows[0].components[0].min_values).toBe(1);
+  expect(rows[0].components[0].max_values).toBe(1);
+  expect(rows[1].components[0].min_values).toBe(MULTI_MIN_VALUES);
+  expect(rows[1].components[0].max_values).toBe(2);
 });
 
 test("questionComponents: 選択肢の value・default・description", () => {
@@ -109,16 +107,15 @@ test("questionComponents: 選択肢の value・default・description", () => {
     json,
   );
   const options = row.components[0].options;
-  assert.deepEqual(
+  expect(
     options.map((o: any) => [o.value, o.label, !!o.default]),
-    [
-      ["0", "a", false],
-      ["1", "b", true],
-    ],
-  );
-  assert.equal(options[0].description, "説明 a");
+  ).toStrictEqual([
+    ["0", "a", false],
+    ["1", "b", true],
+  ]);
+  expect(options[0].description).toBe("説明 a");
   // 空の description は付けない (builders は空文字で例外になる)。
-  assert.equal("description" in options[1], false);
+  expect("description" in options[1]).toBe(false);
 });
 
 test("questionComponents: placeholder・label・description を切り詰める", () => {
@@ -134,11 +131,11 @@ test("questionComponents: placeholder・label・description を切り詰める",
   ]);
   const [row] = questionComponents("k1", q, emptyDraft(q)).map(json);
   const menu = row.components[0];
-  assert.equal(menu.placeholder.length, 150);
-  assert.equal(menu.options[0].label.length, 100);
-  assert.equal(menu.options[0].description.length, 100);
+  expect(menu.placeholder.length).toBe(150);
+  expect(menu.options[0].label.length).toBe(100);
+  expect(menu.options[0].description.length).toBe(100);
   // 空の label は builders が受けないので代わりの表示にする。
-  assert.equal(menu.options[1].label, "(空)");
+  expect(menu.options[1].label).toBe("(空)");
 });
 
 test("textModal: 問いごとに text input を 1 つ持ち、入れた文を value に入れる", () => {
@@ -149,15 +146,15 @@ test("textModal: 問いごとに text input を 1 つ持ち、入れた文を va
       { selected: [], text: "" },
     ]),
   );
-  assert.equal(modal.custom_id, "qs:k1:textModal");
-  assert.equal(modal.components.length, 2);
+  expect(modal.custom_id).toBe("qs:k1:textModal");
+  expect(modal.components.length).toBe(2);
   const [first, second] = modal.components;
-  assert.equal(first.component.custom_id, "q0");
-  assert.equal(first.component.value, "既存");
-  assert.equal(first.component.required, false);
-  assert.equal(second.component.custom_id, "q1");
-  assert.equal("value" in second.component, false);
-  assert.equal(second.label.length, 45);
+  expect(first.component.custom_id).toBe("q0");
+  expect(first.component.value).toBe("既存");
+  expect(first.component.required).toBe(false);
+  expect(second.component.custom_id).toBe("q1");
+  expect("value" in second.component).toBe(false);
+  expect(second.label.length).toBe(45);
 });
 
 test("textModal: 問いの文を description に入れ、空なら description を持たない", () => {
@@ -167,16 +164,16 @@ test("textModal: 問いの文を description に入れ、空なら description �
   ]);
   const modal = json(textModal("k1", q, emptyDraft(q)));
   const [first, second] = modal.components;
-  assert.equal(first.description, "どれにする");
-  assert.equal("description" in second, false);
+  expect(first.description).toBe("どれにする");
+  expect("description" in second).toBe(false);
 });
 
 test("declineModal: 任意の理由の入力を 1 つ持つ", () => {
   const modal = json(declineModal("k1"));
-  assert.equal(modal.custom_id, "qs:k1:declineModal");
-  assert.equal(modal.components.length, 1);
-  assert.equal(modal.components[0].component.custom_id, "comment");
-  assert.equal(modal.components[0].component.required, false);
+  expect(modal.custom_id).toBe("qs:k1:declineModal");
+  expect(modal.components.length).toBe(1);
+  expect(modal.components[0].component.custom_id).toBe("comment");
+  expect(modal.components[0].component.required).toBe(false);
 });
 
 test("questionResultContent: outcome ごとの表示", () => {
@@ -185,50 +182,50 @@ test("questionResultContent: outcome ごとの表示", () => {
     kind: "resolved",
     answers: [{ labels: ["a"] }, { text: "文" }],
   });
-  assert.ok(resolved.startsWith("質問があった\n答えた。"));
-  assert.ok(resolved.includes("Q1. 方針\n選択: a"));
-  assert.ok(resolved.includes("Q2. 二つ目\n入力: 文"));
+  expect(resolved.startsWith("質問があった\n答えた。")).toBe(true);
+  expect(resolved.includes("Q1. 方針\n選択: a")).toBe(true);
+  expect(resolved.includes("Q2. 二つ目\n入力: 文")).toBe(true);
 
   const declined = questionResultContent(q, {
     kind: "rejected",
     reason: "declined",
     comment: "だめ",
   });
-  assert.ok(declined.includes("Q1. 方針"));
-  assert.ok(declined.includes("断った。\n理由: だめ"));
-  assert.ok(
+  expect(declined.includes("Q1. 方針")).toBe(true);
+  expect(declined.includes("断った。\n理由: だめ")).toBe(true);
+  expect(
     !questionResultContent(q, {
       kind: "rejected",
       reason: "declined",
       comment: "  ",
     }).includes("理由"),
-  );
-  assert.ok(
+  ).toBe(true);
+  expect(
     questionResultContent(q, { kind: "rejected", reason: "expired" }).includes(
       "期限が切れた。",
     ),
-  );
-  assert.ok(
+  ).toBe(true);
+  expect(
     questionResultContent(q, {
       kind: "rejected",
       reason: "cancelled",
     }).includes("打ち切られた。"),
-  );
-  assert.ok(
+  ).toBe(true);
+  expect(
     questionResultContent(q, { kind: "invalid" }).includes(
       "この投稿は無効になった。",
     ),
-  );
-  assert.ok(
+  ).toBe(true);
+  expect(
     questionResultContent(q, { kind: "stopped" }).includes(
       "client を止めた。待ちが残っていれば、起動し直したときに新しい投稿が出る。",
     ),
-  );
-  assert.ok(
+  ).toBe(true);
+  expect(
     questionResultContent(q, { kind: "lost" }).includes(
       "期限を過ぎた。結果は受け取れなかった。",
     ),
-  );
+  ).toBe(true);
 });
 
 test("questionResultContent: 長い答えでも 2000 文字に収まる", () => {
@@ -238,9 +235,9 @@ test("questionResultContent: 長い答えでも 2000 文字に収まる", () => 
     labels: [long, long],
     text: long,
   }));
-  assert.ok(
+  expect(
     questionResultContent(q, { kind: "resolved", answers }).length <= 2000,
-  );
+  ).toBe(true);
 });
 
 test("本文に出す header・label・comment・question・文の ``` は escape し、2000 文字に収める", () => {
@@ -258,25 +255,25 @@ test("本文に出す header・label・comment・question・文の ``` は escap
   const draft = emptyDraft(q);
   draft[0] = { selected: [0], text: `文${fence}終` };
   const content = questionContent(q, draft);
-  assert.ok(!content.includes(fence));
-  assert.ok(content.length <= 2000);
+  expect(!content.includes(fence)).toBe(true);
+  expect(content.length <= 2000).toBe(true);
 
   const resolved = questionResultContent(q, {
     kind: "resolved",
     answers: [{ labels: [`ラベル${fence}`], text: `文${fence}終` }],
   });
-  assert.ok(!resolved.includes(fence));
+  expect(!resolved.includes(fence)).toBe(true);
   const declined = questionResultContent(q, {
     kind: "rejected",
     reason: "declined",
     comment: fence.repeat(1000),
   });
-  assert.ok(!declined.includes(fence));
-  assert.ok(declined.length <= 2000);
+  expect(!declined.includes(fence)).toBe(true);
+  expect(declined.length <= 2000).toBe(true);
   const long = questionResultContent(q, {
     kind: "resolved",
     answers: [{ labels: [fence.repeat(500)], text: fence.repeat(500) }],
   });
-  assert.ok(!long.includes(fence));
-  assert.ok(long.length <= 2000);
+  expect(!long.includes(fence)).toBe(true);
+  expect(long.length <= 2000).toBe(true);
 });

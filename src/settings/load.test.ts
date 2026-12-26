@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import {
   mkdir,
   mkdtemp,
@@ -10,7 +9,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import {
   definitionSummaries,
   loadSettings,
@@ -21,42 +20,42 @@ import {
 } from "./load.ts";
 
 test("conversations の general.md は general になる", () => {
-  assert.deepEqual(parseConversationFileName("general.md"), {
+  expect(parseConversationFileName("general.md")).toStrictEqual({
     kind: "general",
   });
 });
 
 test("conversations の vc.md は vc になる", () => {
-  assert.deepEqual(parseConversationFileName("vc.md"), { kind: "vc" });
+  expect(parseConversationFileName("vc.md")).toStrictEqual({ kind: "vc" });
 });
 
 test("conversations のファイル名が ID だけなら channel になる", () => {
-  assert.deepEqual(parseConversationFileName("123.md"), {
+  expect(parseConversationFileName("123.md")).toStrictEqual({
     kind: "channel",
     channelId: "123",
   });
 });
 
 test("conversations のファイル名の label は読み捨てる", () => {
-  assert.deepEqual(parseConversationFileName("雑談.123.md"), {
+  expect(parseConversationFileName("雑談.123.md")).toStrictEqual({
     kind: "channel",
     channelId: "123",
   });
 });
 
 test("conversations の label が複数の区切りを持っても最後を ID にする", () => {
-  assert.deepEqual(parseConversationFileName("a.b.c.123.md"), {
+  expect(parseConversationFileName("a.b.c.123.md")).toStrictEqual({
     kind: "channel",
     channelId: "123",
   });
 });
 
 test("conversations の .thread.md は thread になる", () => {
-  assert.deepEqual(parseConversationFileName("123.thread.md"), {
+  expect(parseConversationFileName("123.thread.md")).toStrictEqual({
     kind: "thread",
     channelId: "123",
   });
-  assert.deepEqual(parseConversationFileName("雑談.123.thread.md"), {
+  expect(parseConversationFileName("雑談.123.thread.md")).toStrictEqual({
     kind: "thread",
     channelId: "123",
   });
@@ -73,56 +72,53 @@ test("conversations の ID が数字だけでなければ skip になる", () =>
   ]) {
     const result = parseConversationFileName(fileName);
 
-    assert.equal(result.kind, "skip", fileName);
+    expect(result.kind, fileName).toBe("skip");
     if (result.kind === "skip") {
-      assert.ok(result.reason.includes(fileName), fileName);
+      expect(result.reason.includes(fileName), fileName).toBe(true);
     }
   }
 });
 
 test("schedulers の general.md は general になる", () => {
-  assert.deepEqual(parseSchedulerFileName("general.md", "discord"), {
+  expect(parseSchedulerFileName("general.md", "discord")).toStrictEqual({
     kind: "general",
   });
 });
 
 test("schedulers のファイル名の最後の区切りを名前にする", () => {
-  assert.deepEqual(parseSchedulerFileName("朝.morning.md", "discord"), {
+  expect(parseSchedulerFileName("朝.morning.md", "discord")).toStrictEqual({
     kind: "definition",
     name: "morning",
   });
-  assert.deepEqual(parseSchedulerFileName("daily.md", "discord"), {
+  expect(parseSchedulerFileName("daily.md", "discord")).toStrictEqual({
     kind: "definition",
     name: "daily",
   });
 });
 
 test("schedulers の .thread.md は特別扱いしない", () => {
-  assert.deepEqual(parseSchedulerFileName("a.thread.md", "discord"), {
+  expect(parseSchedulerFileName("a.thread.md", "discord")).toStrictEqual({
     kind: "definition",
     name: "thread",
   });
 });
 
 test("schedulers の名前が general なら予約済みとしてエラーを投げる", () => {
-  assert.throws(
-    () => parseSchedulerFileName("foo.general.md", "discord"),
+  expect(() => parseSchedulerFileName("foo.general.md", "discord")).toThrow(
     /general/,
   );
 });
 
 test("schedulers の名前が不正ならエラーを投げる", () => {
   for (const fileName of ["foo..md", "a.-x.md", "a.b c.md", "a.日本.md"]) {
-    assert.throws(
-      () => parseSchedulerFileName(fileName, "discord"),
+    expect(() => parseSchedulerFileName(fileName, "discord"), fileName).toThrow(
       /名前/,
-      fileName,
     );
   }
 });
 
 test("schedulers の名前に : と _ と - は使える", () => {
-  assert.deepEqual(parseSchedulerFileName("a:b_c-d.md", "discord"), {
+  expect(parseSchedulerFileName("a:b_c-d.md", "discord")).toStrictEqual({
     kind: "definition",
     name: "a:b_c-d",
   });
@@ -131,11 +127,11 @@ test("schedulers の名前に : と _ と - は使える", () => {
 test("schedulers の ID がちょうど 128 文字なら通り、129 文字ならエラーを投げる", () => {
   // "discord:sched:" は 14 文字、runId は 36 文字、その後ろの ":" は channel が空でも 2 文字。
   const ok = "a".repeat(128 - 14 - 36 - 2);
-  assert.deepEqual(parseSchedulerFileName(`${ok}.md`, "discord"), {
+  expect(parseSchedulerFileName(`${ok}.md`, "discord")).toStrictEqual({
     kind: "definition",
     name: ok,
   });
-  assert.throws(() => parseSchedulerFileName(`${ok}a.md`, "discord"), /128/);
+  expect(() => parseSchedulerFileName(`${ok}a.md`, "discord")).toThrow(/128/);
 });
 
 // 一時ディレクトリに設定を置いて loadSettings を呼ぶ。
@@ -176,28 +172,28 @@ test("loadSettings は設定を読み込む", async () => {
     async (dir) => {
       const settings = await loadSettings(dir, "discord");
 
-      assert.equal(settings.conversations.general.model, "m");
-      assert.equal(settings.conversations.general.body, "共通");
-      assert.equal(settings.conversations.channels.get("111")?.trigger, "all");
-      assert.equal(settings.conversations.channels.get("111")?.body, "本文A");
-      assert.equal(settings.conversations.threads.get("111")?.model, "tm");
-      assert.equal(settings.conversations.threads.get("111")?.body, "");
-      assert.equal(settings.schedulers.general?.effort, "se");
+      expect(settings.conversations.general.model).toBe("m");
+      expect(settings.conversations.general.body).toBe("共通");
+      expect(settings.conversations.channels.get("111")?.trigger).toBe("all");
+      expect(settings.conversations.channels.get("111")?.body).toBe("本文A");
+      expect(settings.conversations.threads.get("111")?.model).toBe("tm");
+      expect(settings.conversations.threads.get("111")?.body).toBe("");
+      expect(settings.schedulers.general?.effort).toBe("se");
 
       const morning = settings.schedulers.definitions.get("morning");
-      assert.equal(morning?.schedule, "0 9 * * *");
-      assert.equal(morning?.once, true);
-      assert.equal(morning?.mode, "conversation");
-      assert.equal(morning?.channel, "222");
-      assert.equal(morning?.path, path.join(dir, "schedulers/朝.morning.md"));
+      expect(morning?.schedule).toBe("0 9 * * *");
+      expect(morning?.once).toBe(true);
+      expect(morning?.mode).toBe("conversation");
+      expect(morning?.channel).toBe("222");
+      expect(morning?.path).toBe(path.join(dir, "schedulers/朝.morning.md"));
 
       const daily = settings.schedulers.definitions.get("daily");
-      assert.equal(daily?.once, false);
-      assert.equal(daily?.mode, "ephemeral");
-      assert.equal(daily?.channel, undefined);
+      expect(daily?.once).toBe(false);
+      expect(daily?.mode).toBe("ephemeral");
+      expect(daily?.channel).toBe(undefined);
 
-      assert.equal(settings.warnings.length, 1);
-      assert.ok(settings.warnings[0]?.includes("memo.md"));
+      expect(settings.warnings.length).toBe(1);
+      expect(settings.warnings[0]?.includes("memo.md")).toBe(true);
     },
   );
 });
@@ -214,10 +210,10 @@ test("loadSettings は定期実行の model と effort を定義に載せ、書�
     async (dir) => {
       const { definitions } = (await loadSettings(dir, "discord")).schedulers;
 
-      assert.equal(definitions.get("own")?.model, "own-m");
-      assert.equal(definitions.get("own")?.effort, "own-e");
-      assert.equal("model" in (definitions.get("plain") ?? {}), false);
-      assert.equal("effort" in (definitions.get("plain") ?? {}), false);
+      expect(definitions.get("own")?.model).toBe("own-m");
+      expect(definitions.get("own")?.effort).toBe("own-e");
+      expect("model" in (definitions.get("plain") ?? {})).toBe(false);
+      expect("effort" in (definitions.get("plain") ?? {})).toBe(false);
     },
   );
 });
@@ -226,8 +222,8 @@ test("loadSettings は schedulers/ が無くても読み込める", async () => 
   await withConfigDir({ "conversations/general.md": GENERAL }, async (dir) => {
     const settings = await loadSettings(dir, "discord");
 
-    assert.equal(settings.schedulers.general, null);
-    assert.equal(settings.schedulers.definitions.size, 0);
+    expect(settings.schedulers.general).toBe(null);
+    expect(settings.schedulers.definitions.size).toBe(0);
   });
 });
 
@@ -235,15 +231,16 @@ test("loadSettings は conversations/ が無ければエラーを投げる", asy
   await withConfigDir(
     { "schedulers/general.md": SCHED_GENERAL },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), /conversations/);
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
+        /conversations/,
+      );
     },
   );
 });
 
 test("loadSettings は general.md が無ければエラーを投げる", async () => {
   await withConfigDir({ "conversations/1.md": "本文" }, async (dir) => {
-    await assert.rejects(
-      () => loadSettings(dir, "discord"),
+    await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
       /general\.md.*必須/,
     );
   });
@@ -253,7 +250,9 @@ test("loadSettings は general.md に model か effort が無ければエラー�
   await withConfigDir(
     { "conversations/general.md": "---\nmodel: m\n---\n" },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), /effort/);
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
+        /effort/,
+      );
     },
   );
 });
@@ -268,15 +267,14 @@ test("loadSettings は同じ ID を指すファイルの重複を両方のパス
       "conversations/111.thread.md": "",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          assert.ok(error.message.includes("a.111.md"));
-          assert.ok(error.message.includes("b.111.md"));
-          assert.ok(!error.message.includes("111.thread.md"));
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      expect(error.message.includes("a.111.md")).toBe(true);
+      expect(error.message.includes("b.111.md")).toBe(true);
+      expect(!error.message.includes("111.thread.md")).toBe(true);
     },
   );
 });
@@ -290,7 +288,7 @@ test("loadSettings は定期実行の名前の重複を報告する", async () =
       "schedulers/b.x.md": "---\nschedule: s\n---\n本文",
     },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), /重複/);
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(/重複/);
     },
   );
 });
@@ -304,16 +302,16 @@ test("loadSettings は vc.md を読み、無ければ null にする", async () 
     async (dir) => {
       const settings = await loadSettings(dir, "discord");
 
-      assert.equal(settings.warnings.length, 0);
-      assert.equal(settings.conversations.vc?.effort, "low");
-      assert.equal(settings.conversations.vc?.model, undefined);
-      assert.equal(settings.conversations.vc?.body, "音声");
+      expect(settings.warnings.length).toBe(0);
+      expect(settings.conversations.vc?.effort).toBe("low");
+      expect(settings.conversations.vc?.model).toBe(undefined);
+      expect(settings.conversations.vc?.body).toBe("音声");
     },
   );
   await withConfigDir({ "conversations/general.md": GENERAL }, async (dir) => {
     const settings = await loadSettings(dir, "discord");
 
-    assert.equal(settings.conversations.vc, null);
+    expect(settings.conversations.vc).toBe(null);
   });
 });
 
@@ -324,8 +322,7 @@ test("loadSettings は vc.md の未知のキーをエラーにする", async () 
       "conversations/vc.md": "---\nfoo: true\n---\n",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
         /vc\.md.*未知のキー foo/,
       );
     },
@@ -338,8 +335,7 @@ test("loadSettings は未知のキーをエラーにする", async () => {
       "conversations/general.md": "---\nmodel: m\neffort: e\nfoo: 1\n---\n",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
         /general\.md.*foo/,
       );
     },
@@ -353,7 +349,9 @@ test("loadSettings は schedulers/general.md で trigger を許さない", async
       "schedulers/general.md": "---\nmodel: m\ntrigger: all\n---\n",
     },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), /trigger/);
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
+        /trigger/,
+      );
     },
   );
 });
@@ -366,16 +364,15 @@ test("loadSettings は型違いをエラーにする", async () => {
       "schedulers/a.job.md": "---\nschedule: 5\nonce: yes-no\n---\n本文",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          assert.match(error.message, /model/);
-          assert.match(error.message, /trigger/);
-          assert.match(error.message, /schedule/);
-          assert.match(error.message, /once/);
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      expect(error.message).toMatch(/model/);
+      expect(error.message).toMatch(/trigger/);
+      expect(error.message).toMatch(/schedule/);
+      expect(error.message).toMatch(/once/);
     },
   );
 });
@@ -388,7 +385,9 @@ test("loadSettings は schedule が無ければエラーにする", async () => 
       "schedulers/a.job.md": "本文",
     },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), /schedule/);
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
+        /schedule/,
+      );
     },
   );
 });
@@ -402,8 +401,7 @@ test("loadSettings は引用符なしの 19 桁の channel をエラーにして
         "---\nschedule: s\nmode: conversation\nchannel: 1234567890123456789\n---\n本文",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
         /channel.*引用符/,
       );
     },
@@ -419,7 +417,9 @@ test("loadSettings は数字だけでない channel をエラーにする", asyn
         "---\nschedule: s\nmode: conversation\nchannel: abc\n---\n本文",
     },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), /channel/);
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
+        /channel/,
+      );
     },
   );
 });
@@ -431,14 +431,13 @@ test("loadSettings は model が決まらない定期実行をエラーにする
       "schedulers/a.job.md": "---\nschedule: s\n---\n本文",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          assert.match(error.message, /model/);
-          assert.match(error.message, /effort/);
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      expect(error.message).toMatch(/model/);
+      expect(error.message).toMatch(/effort/);
     },
   );
 });
@@ -453,7 +452,7 @@ test("loadSettings は mode: conversation の定期実行に model を要求し�
     async (dir) => {
       const settings = await loadSettings(dir, "discord");
 
-      assert.equal(settings.schedulers.definitions.size, 1);
+      expect(settings.schedulers.definitions.size).toBe(1);
     },
   );
 });
@@ -471,7 +470,7 @@ const rejectsWith = async (
       ...extra,
     },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), pattern);
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(pattern);
     },
   );
 };
@@ -491,8 +490,8 @@ test("loadSettings は mode を省くと ephemeral にする", async () => {
       const settings = await loadSettings(dir, "discord");
       const definition = settings.schedulers.definitions.get("job");
 
-      assert.equal(definition?.mode, "ephemeral");
-      assert.equal(definition?.channel, "5");
+      expect(definition?.mode).toBe("ephemeral");
+      expect(definition?.channel).toBe("5");
     },
   );
 });
@@ -505,14 +504,13 @@ test("loadSettings は旧キー conversation を置き換え先を示してエ�
       "schedulers/a.job.md": '---\nschedule: s\nconversation: "1"\n---\n本文',
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          assert.match(error.message, /mode: conversation と channel/);
-          assert.doesNotMatch(error.message, /未知のキー/);
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      expect(error.message).toMatch(/mode: conversation と channel/);
+      expect(error.message).not.toMatch(/未知のキー/);
     },
   );
 });
@@ -550,16 +548,15 @@ test("loadSettings は schedulers/ の mention にユーザ ID と false を読�
     async (dir) => {
       const { definitions } = (await loadSettings(dir, "discord")).schedulers;
 
-      assert.equal(definitions.get("e-id")?.mention, "123");
-      assert.equal(definitions.get("e-off")?.mention, false);
-      assert.equal(definitions.get("c-id")?.mention, "123");
-      assert.equal(definitions.get("c-off")?.mention, false);
-      assert.equal(definitions.get("none")?.mention, undefined);
-      assert.equal(
+      expect(definitions.get("e-id")?.mention).toBe("123");
+      expect(definitions.get("e-off")?.mention).toBe(false);
+      expect(definitions.get("c-id")?.mention).toBe("123");
+      expect(definitions.get("c-off")?.mention).toBe(false);
+      expect(definitions.get("none")?.mention).toBe(undefined);
+      expect(
         definitions.get("none") !== undefined &&
           "mention" in definitions.get("none")!,
-        false,
-      );
+      ).toBe(false);
     },
   );
 });
@@ -573,7 +570,7 @@ test("loadSettings は channel の無い ephemeral の mention: false を通す"
     },
     async (dir) => {
       const { definitions } = (await loadSettings(dir, "discord")).schedulers;
-      assert.equal(definitions.get("job")?.mention, false);
+      expect(definitions.get("job")?.mention).toBe(false);
     },
   );
 });
@@ -617,7 +614,9 @@ test("loadSettings は schedulers/general.md の mention を未知のキーと�
       "schedulers/general.md": '---\nmodel: m\nmention: "123"\n---\n',
     },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), /mention/);
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
+        /mention/,
+      );
     },
   );
 });
@@ -639,7 +638,7 @@ test("loadSettings は channel を含めた ephemeral の ID が 128 文字を�
     },
     async (dir) => {
       const { definitions } = (await loadSettings(dir, "discord")).schedulers;
-      assert.equal(definitions.get(fits)?.channel, "555");
+      expect(definitions.get(fits)?.channel).toBe("555");
     },
   );
   await withConfigDir(
@@ -649,7 +648,7 @@ test("loadSettings は channel を含めた ephemeral の ID が 128 文字を�
       [`schedulers/${over}.md`]: "---\nschedule: s\nchannel: '555'\n---\n本文",
     },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), /128/);
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(/128/);
     },
   );
   // conversation mode の ID は channel だけで決まるので、名前が長くても通る。
@@ -662,7 +661,7 @@ test("loadSettings は channel を含めた ephemeral の ID が 128 文字を�
     },
     async (dir) => {
       const { definitions } = (await loadSettings(dir, "discord")).schedulers;
-      assert.equal(definitions.get(over)?.mode, "conversation");
+      expect(definitions.get(over)?.mode).toBe("conversation");
     },
   );
 });
@@ -675,7 +674,7 @@ test("loadSettings は定期実行の本文が空ならエラーにする", asyn
       "schedulers/a.job.md": "---\nschedule: s\n---\n  \n",
     },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), /本文/);
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(/本文/);
     },
   );
 });
@@ -687,14 +686,13 @@ test("loadSettings は frontmatter の不備を報告する", async () => {
       "conversations/1.md": "---\nmodel: [a\n---\n",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          assert.match(error.message, /general\.md/);
-          assert.match(error.message, /1\.md/);
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      expect(error.message).toMatch(/general\.md/);
+      expect(error.message).toMatch(/1\.md/);
     },
   );
 });
@@ -708,17 +706,18 @@ test("loadSettings は複数のエラーを 1 つの Error にまとめる", asy
       "schedulers/a.job.md": "---\nschedule: s\n---\n",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          const lines = error.message.split("\n");
-          assert.ok(lines.some((l) => l.includes("effort")));
-          assert.ok(lines.some((l) => l.includes("1.md") && l.includes("foo")));
-          assert.ok(lines.some((l) => l.includes("foo.general.md")));
-          assert.ok(lines.some((l) => l.includes("a.job.md")));
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      const lines = error.message.split("\n");
+      expect(lines.some((l) => l.includes("effort"))).toBe(true);
+      expect(lines.some((l) => l.includes("1.md") && l.includes("foo"))).toBe(
+        true,
+      );
+      expect(lines.some((l) => l.includes("foo.general.md"))).toBe(true);
+      expect(lines.some((l) => l.includes("a.job.md"))).toBe(true);
     },
   );
 });
@@ -728,20 +727,19 @@ test("examples/config をそのまま読み込める", async () => {
 
   const settings = await loadSettings(dir, "discord");
 
-  assert.equal(settings.warnings.length, 0);
-  assert.ok(settings.conversations.channels.has("123456789012345678"));
-  assert.ok(settings.conversations.threads.has("123456789012345678"));
-  assert.equal(settings.conversations.vc?.effort, "low");
-  assert.equal(
-    settings.schedulers.definitions.get("morning")?.mode,
+  expect(settings.warnings.length).toBe(0);
+  expect(settings.conversations.channels.has("123456789012345678")).toBe(true);
+  expect(settings.conversations.threads.has("123456789012345678")).toBe(true);
+  expect(settings.conversations.vc?.effort).toBe("low");
+  expect(settings.schedulers.definitions.get("morning")?.mode).toBe(
     "conversation",
   );
   const report = settings.schedulers.definitions.get("daily-weather");
-  assert.equal(report?.mode, "ephemeral");
-  assert.equal(report?.channel, "123456789012345678");
-  assert.ok(settings.tasks.definitions.has("review-pr"));
-  assert.equal(settings.conversations.vc?.autoJoin, true);
-  assert.equal(settings.conversations.vc?.stt?.language, "ja");
+  expect(report?.mode).toBe("ephemeral");
+  expect(report?.channel).toBe("123456789012345678");
+  expect(settings.tasks.definitions.has("review-pr")).toBe(true);
+  expect(settings.conversations.vc?.autoJoin).toBe(true);
+  expect(settings.conversations.vc?.stt?.language).toBe("ja");
 });
 
 test("会話の skill の例をそのまま読み込める", async () => {
@@ -763,33 +761,33 @@ test("会話の skill の例をそのまま読み込める", async () => {
   await withConfigDir(files, async (dir) => {
     const settings = await loadSettings(dir, "discord");
 
-    assert.equal(settings.warnings.length, 0);
-    assert.equal(settings.conversations.general.model, "example-model");
+    expect(settings.warnings.length).toBe(0);
+    expect(settings.conversations.general.model).toBe("example-model");
     const channel = settings.conversations.channels.get("123456789012345678");
-    assert.equal(channel?.trigger, "all");
-    assert.equal(channel?.mention, false);
+    expect(channel?.trigger).toBe("all");
+    expect(channel?.mention).toBe(false);
     const thread = settings.conversations.threads.get("123456789012345679");
-    assert.equal(thread?.model, "example-model-large");
-    assert.equal(thread?.effort, "high");
-    assert.equal(settings.conversations.vc?.effort, "low");
-    assert.equal(settings.conversations.vc?.mention, false);
-    assert.equal(settings.conversations.vc?.autoJoin, true);
-    assert.equal(settings.conversations.vc?.stt?.language, "ja");
-    assert.equal(settings.conversations.vc?.stt?.boilerplates?.length, 9);
-    assert.equal(settings.conversations.vc?.voicevox?.speaker, 3);
-    assert.equal(settings.conversations.vc?.chat?.response, true);
+    expect(thread?.model).toBe("example-model-large");
+    expect(thread?.effort).toBe("high");
+    expect(settings.conversations.vc?.effort).toBe("low");
+    expect(settings.conversations.vc?.mention).toBe(false);
+    expect(settings.conversations.vc?.autoJoin).toBe(true);
+    expect(settings.conversations.vc?.stt?.language).toBe("ja");
+    expect(settings.conversations.vc?.stt?.boilerplates?.length).toBe(9);
+    expect(settings.conversations.vc?.voicevox?.speaker).toBe(3);
+    expect(settings.conversations.vc?.chat?.response).toBe(true);
     const room = settings.conversations.channels.get("123456789012345680");
-    assert.equal(room?.autoJoin, true);
-    assert.equal(room?.stt, undefined);
+    expect(room?.autoJoin).toBe(true);
+    expect(room?.stt).toBe(undefined);
   });
 
   const skillText = await readFile(path.join(skillDir, "SKILL.md"), "utf8");
-  assert.equal(exampleNames.length, 5);
+  expect(exampleNames.length).toBe(5);
   for (const name of exampleNames) {
-    assert.ok(
+    expect(
       skillText.includes(`](examples/${name})`),
       `SKILL.md に examples/${name} へのリンクが無い`,
-    );
+    ).toBe(true);
   }
 });
 
@@ -813,34 +811,34 @@ test("skill の例をそのまま読み込める", async () => {
     const settings = await loadSettings(dir, "discord");
     const { definitions, general } = settings.schedulers;
 
-    assert.equal(settings.warnings.length, 0);
-    assert.equal(general?.model, "example-model");
-    assert.equal(definitions.size, 3);
+    expect(settings.warnings.length).toBe(0);
+    expect(general?.model).toBe("example-model");
+    expect(definitions.size).toBe(3);
 
     const report = definitions.get("daily-weather");
-    assert.equal(report?.mode, "ephemeral");
-    assert.equal(report?.once, false);
-    assert.equal(report?.channel, "123456789012345678");
-    assert.equal(report?.model, "example-model-large");
-    assert.equal(report?.effort, "medium");
+    expect(report?.mode).toBe("ephemeral");
+    expect(report?.once).toBe(false);
+    expect(report?.channel).toBe("123456789012345678");
+    expect(report?.model).toBe("example-model-large");
+    expect(report?.effort).toBe("medium");
 
     const greeting = definitions.get("morning");
-    assert.equal(greeting?.mode, "conversation");
-    assert.equal(greeting?.once, false);
-    assert.equal(greeting?.channel, "123456789012345678");
+    expect(greeting?.mode).toBe("conversation");
+    expect(greeting?.once).toBe(false);
+    expect(greeting?.channel).toBe("123456789012345678");
 
     const reminder = definitions.get("reminder-20261205");
-    assert.equal(reminder?.mode, "ephemeral");
-    assert.equal(reminder?.once, true);
-    assert.equal(reminder?.channel, "123456789012345678");
+    expect(reminder?.mode).toBe("ephemeral");
+    expect(reminder?.once).toBe(true);
+    expect(reminder?.channel).toBe("123456789012345678");
   });
 
-  assert.equal(names.length, 4);
+  expect(names.length).toBe(4);
   for (const name of names) {
-    assert.ok(
+    expect(
       skill.includes(`](examples/${name})`),
       `SKILL.md に examples/${name} へのリンクが無い`,
-    );
+    ).toBe(true);
   }
 });
 
@@ -864,19 +862,19 @@ test("task の skill の例をそのまま読み込める", async () => {
     const settings = await loadSettings(dir, "discord");
     const { definitions, general } = settings.tasks;
 
-    assert.equal(settings.warnings.length, 0);
-    assert.equal(general?.model, "example-model");
-    assert.equal(definitions.size, 2);
-    assert.ok(definitions.has("review-pr"));
-    assert.ok(definitions.has("summary-recent"));
+    expect(settings.warnings.length).toBe(0);
+    expect(general?.model).toBe("example-model");
+    expect(definitions.size).toBe(2);
+    expect(definitions.has("review-pr")).toBe(true);
+    expect(definitions.has("summary-recent")).toBe(true);
   });
 
-  assert.equal(names.length, 3);
+  expect(names.length).toBe(3);
   for (const name of names) {
-    assert.ok(
+    expect(
       skill.includes(`](examples/${name})`),
       `SKILL.md に examples/${name} へのリンクが無い`,
-    );
+    ).toBe(true);
   }
 });
 
@@ -887,15 +885,14 @@ test("loadSettings はリンク切れの conversations/*.md をそのパスつ�
       const broken = path.join(dir, "conversations/1.md");
       await symlink(path.join(dir, "missing.md"), broken);
 
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          assert.ok(error.message.includes(broken));
-          assert.ok(error.message.includes("a.job.md"));
-          assert.ok(!error.message.includes("が読めない"));
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      expect(error.message.includes(broken)).toBe(true);
+      expect(error.message.includes("a.job.md")).toBe(true);
+      expect(!error.message.includes("が読めない")).toBe(true);
     },
   );
 });
@@ -910,14 +907,13 @@ test("loadSettings はリンク切れの schedulers/*.md をそのパスつき�
       const broken = path.join(dir, "schedulers/b.job2.md");
       await symlink(path.join(dir, "missing.md"), broken);
 
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          assert.ok(error.message.includes(broken));
-          assert.ok(error.message.includes("effort"));
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      expect(error.message.includes(broken)).toBe(true);
+      expect(error.message.includes("effort")).toBe(true);
     },
   );
 });
@@ -931,14 +927,13 @@ test("loadSettings は general.md の frontmatter が壊れていても必須の
     await withConfigDir(
       { "conversations/general.md": content },
       async (dir) => {
-        await assert.rejects(
-          () => loadSettings(dir, "discord"),
-          (error: Error) => {
-            assert.ok(error.message.includes("general.md"));
-            assert.ok(!error.message.includes("必須のファイルが無い"));
-            return true;
-          },
+        const error = await loadSettings(dir, "discord").then(
+          () => expect.unreachable(),
+          (e: Error) => e,
         );
+
+        expect(error.message.includes("general.md")).toBe(true);
+        expect(!error.message.includes("必須のファイルが無い")).toBe(true);
       },
     );
   }
@@ -948,13 +943,12 @@ test("loadSettings は general.md を読めなければ model と effort の欠�
   await withConfigDir(
     { "conversations/general.md": "---\nmodel: [\n---\n" },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          assert.ok(!error.message.includes("必須である"));
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      expect(!error.message.includes("必須である")).toBe(true);
     },
   );
 });
@@ -963,16 +957,17 @@ test("loadSettings は conversations が通常ファイルならそのパスつ�
   await withConfigDir(
     { conversations: "file", "schedulers/a.job.md": "本文" },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          assert.ok(error.message.includes(path.join(dir, "conversations")));
-          assert.ok(error.message.includes("ENOTDIR"));
-          // もう片方の不備も報告される。
-          assert.ok(error.message.includes("a.job.md"));
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      expect(error.message.includes(path.join(dir, "conversations"))).toBe(
+        true,
+      );
+      expect(error.message.includes("ENOTDIR")).toBe(true);
+      // もう片方の不備も報告される。
+      expect(error.message.includes("a.job.md")).toBe(true);
     },
   );
 });
@@ -981,15 +976,14 @@ test("loadSettings は schedulers が通常ファイルならそのパスつき�
   await withConfigDir(
     { "conversations/general.md": "---\nmodel: m\n---\n", schedulers: "x" },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          assert.ok(error.message.includes(path.join(dir, "schedulers")));
-          assert.ok(error.message.includes("ENOTDIR"));
-          assert.ok(error.message.includes("effort"));
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      expect(error.message.includes(path.join(dir, "schedulers"))).toBe(true);
+      expect(error.message.includes("ENOTDIR")).toBe(true);
+      expect(error.message.includes("effort")).toBe(true);
     },
   );
 });
@@ -1004,8 +998,8 @@ test("loadSettings は mention の真偽値を読む", async () => {
     async (dir) => {
       const settings = await loadSettings(dir, "discord");
 
-      assert.equal(settings.conversations.general.mention, false);
-      assert.equal(settings.conversations.channels.get("111")?.mention, true);
+      expect(settings.conversations.general.mention).toBe(false);
+      expect(settings.conversations.channels.get("111")?.mention).toBe(true);
     },
   );
 });
@@ -1017,8 +1011,7 @@ test("loadSettings は mention が真偽値でもユーザ ID でもなければ
         '---\nmodel: m\neffort: e\nmention: "yes"\n---\n',
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
         /mention は真偽値か、数字だけの文字列である必要がある/,
       );
     },
@@ -1034,10 +1027,7 @@ test("loadSettings は mention の引用符付きのユーザ ID を文字列と
     async (dir) => {
       const settings = await loadSettings(dir, "discord");
 
-      assert.equal(
-        settings.conversations.general.mention,
-        "123456789012345678",
-      );
+      expect(settings.conversations.general.mention).toBe("123456789012345678");
     },
   );
 });
@@ -1049,8 +1039,7 @@ test("loadSettings は mention が引用符なしの数値ならエラーにす�
         "---\nmodel: m\neffort: e\nmention: 123456789012345678\n---\n",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
         /mention が数値になっている/,
       );
     },
@@ -1066,8 +1055,8 @@ test("loadSettings は個別ファイルの general の真偽値を読む", asyn
     async (dir) => {
       const settings = await loadSettings(dir, "discord");
 
-      assert.equal(settings.conversations.general.general, undefined);
-      assert.equal(settings.conversations.channels.get("111")?.general, false);
+      expect(settings.conversations.general.general).toBe(undefined);
+      expect(settings.conversations.channels.get("111")?.general).toBe(false);
     },
   );
 });
@@ -1081,7 +1070,7 @@ test("loadSettings は vc.md の general の真偽値を読む", async () => {
     async (dir) => {
       const settings = await loadSettings(dir, "discord");
 
-      assert.equal(settings.conversations.vc?.general, false);
+      expect(settings.conversations.vc?.general).toBe(false);
     },
   );
 });
@@ -1093,8 +1082,7 @@ test("loadSettings は general が真偽値でなければエラーにする", a
       "conversations/a.111.md": '---\ngeneral: "no"\n---\n',
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
         /general は真偽値である必要がある。/,
       );
     },
@@ -1108,8 +1096,7 @@ test("loadSettings は general.md に general を書くとエラーにする", a
         "---\nmodel: m\neffort: e\ngeneral: false\n---\n",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
         /general は general\.md には書けない。/,
       );
     },
@@ -1123,14 +1110,13 @@ test("loadSettings は general.md の general が真偽値でなくても書け�
         '---\nmodel: m\neffort: e\ngeneral: "no"\n---\n',
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          assert.match(error.message, /general は general\.md には書けない。/);
-          assert.doesNotMatch(error.message, /general は真偽値である/);
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      expect(error.message).toMatch(/general は general\.md には書けない。/);
+      expect(error.message).not.toMatch(/general は真偽値である/);
     },
   );
 });
@@ -1142,14 +1128,13 @@ test("loadSettings は mode の不正な値のとき model・effort が決まら
       "schedulers/a.job.md": "---\nschedule: s\nmode: other\n---\n本文",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          assert.match(error.message, /mode は/);
-          assert.doesNotMatch(error.message, /が決まらない/);
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      expect(error.message).toMatch(/mode は/);
+      expect(error.message).not.toMatch(/が決まらない/);
     },
   );
 });
@@ -1162,17 +1147,13 @@ test("loadSettings は mode: conversation の空の model には mode のエラ�
         '---\nschedule: s\nmode: conversation\nchannel: "1"\nmodel: ""\n---\n本文',
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) => {
-          assert.match(
-            error.message,
-            /mode: conversation では model を書けない/,
-          );
-          assert.equal(error.message.match(/model/g)?.length, 1);
-          return true;
-        },
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+
+      expect(error.message).toMatch(/mode: conversation では model を書けない/);
+      expect(error.message.match(/model/g)?.length).toBe(1);
     },
   );
 });
@@ -1195,14 +1176,14 @@ test("loadSettings は permissionMode を会話と定期実行に載せ、書か
       const settings = await loadSettings(dir, "discord");
       const { general, channels, threads } = settings.conversations;
 
-      assert.equal(general.permissionMode, "acceptEdits");
-      assert.equal(channels.get("111")?.permissionMode, "plan");
-      assert.equal("permissionMode" in (channels.get("222") ?? {}), false);
-      assert.equal(threads.get("111")?.permissionMode, "dontAsk");
-      assert.equal(settings.schedulers.general?.permissionMode, "auto");
+      expect(general.permissionMode).toBe("acceptEdits");
+      expect(channels.get("111")?.permissionMode).toBe("plan");
+      expect("permissionMode" in (channels.get("222") ?? {})).toBe(false);
+      expect(threads.get("111")?.permissionMode).toBe("dontAsk");
+      expect(settings.schedulers.general?.permissionMode).toBe("auto");
       const { definitions } = settings.schedulers;
-      assert.equal(definitions.get("own")?.permissionMode, "default");
-      assert.equal("permissionMode" in (definitions.get("plain") ?? {}), false);
+      expect(definitions.get("own")?.permissionMode).toBe("default");
+      expect("permissionMode" in (definitions.get("plain") ?? {})).toBe(false);
     },
   );
 });
@@ -1217,9 +1198,8 @@ test("loadSettings は permissionMode をどこにも書かなくても読み込
     async (dir) => {
       const settings = await loadSettings(dir, "discord");
 
-      assert.equal("permissionMode" in settings.conversations.general, false);
-      assert.equal(
-        "permissionMode" in (settings.schedulers.general ?? {}),
+      expect("permissionMode" in settings.conversations.general).toBe(false);
+      expect("permissionMode" in (settings.schedulers.general ?? {})).toBe(
         false,
       );
     },
@@ -1236,10 +1216,9 @@ test("loadSettings は permissionMode の 6 値をすべて受け付ける", asy
       },
       async (dir) => {
         const settings = await loadSettings(dir, "discord");
-        assert.equal(settings.conversations.general.permissionMode, value);
-        assert.equal(settings.schedulers.general?.permissionMode, value);
-        assert.equal(
-          settings.schedulers.definitions.get("own")?.permissionMode,
+        expect(settings.conversations.general.permissionMode).toBe(value);
+        expect(settings.schedulers.general?.permissionMode).toBe(value);
+        expect(settings.schedulers.definitions.get("own")?.permissionMode).toBe(
           value,
         );
       },
@@ -1254,7 +1233,9 @@ test("loadSettings は一覧に無い permissionMode をエラーにする", asy
       "conversations/general.md": `---\nmodel: m\neffort: e\npermissionMode: ${value}\n---\n`,
     },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), MODE_ERROR);
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
+        MODE_ERROR,
+      );
     },
   );
   await withConfigDir(
@@ -1263,7 +1244,9 @@ test("loadSettings は一覧に無い permissionMode をエラーにする", asy
       "schedulers/general.md": `---\nmodel: m\neffort: e\npermissionMode: ${value}\n---\n`,
     },
     async (dir) => {
-      await assert.rejects(() => loadSettings(dir, "discord"), MODE_ERROR);
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
+        MODE_ERROR,
+      );
     },
   );
   await rejectsWith(`schedule: s\npermissionMode: ${value}`, MODE_ERROR);
@@ -1279,7 +1262,9 @@ test("loadSettings は空文字と文字列でない permissionMode をエラー
         "conversations/general.md": `---\nmodel: m\neffort: e\npermissionMode: ${value}\n---\n`,
       },
       async (dir) => {
-        await assert.rejects(() => loadSettings(dir, "discord"), MODE_ERROR);
+        await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
+          MODE_ERROR,
+        );
       },
     );
     await withConfigDir(
@@ -1288,7 +1273,9 @@ test("loadSettings は空文字と文字列でない permissionMode をエラー
         "schedulers/general.md": `---\nmodel: m\neffort: e\npermissionMode: ${value}\n---\n`,
       },
       async (dir) => {
-        await assert.rejects(() => loadSettings(dir, "discord"), MODE_ERROR);
+        await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
+          MODE_ERROR,
+        );
       },
     );
     await rejectsWith(`schedule: s\npermissionMode: ${value}`, MODE_ERROR);
@@ -1303,42 +1290,41 @@ test("loadSettings は mode: conversation の permissionMode をエラーにす�
 });
 
 test("tasks の general.md は general になる", () => {
-  assert.deepEqual(parseTaskFileName("general.md", "discord"), {
+  expect(parseTaskFileName("general.md", "discord")).toStrictEqual({
     kind: "general",
   });
 });
 
 test("tasks のファイル名の最後の区切りを名前にする", () => {
-  assert.deepEqual(parseTaskFileName("レビュー.review.md", "discord"), {
+  expect(parseTaskFileName("レビュー.review.md", "discord")).toStrictEqual({
     kind: "definition",
     name: "review",
   });
-  assert.deepEqual(parseTaskFileName("a:b_c-d.md", "discord"), {
+  expect(parseTaskFileName("a:b_c-d.md", "discord")).toStrictEqual({
     kind: "definition",
     name: "a:b_c-d",
   });
 });
 
 test("tasks の名前が general なら予約済みとしてエラーを投げる", () => {
-  assert.throws(
-    () => parseTaskFileName("x.general.md", "discord"),
+  expect(() => parseTaskFileName("x.general.md", "discord")).toThrow(
     /general.*予約済み/,
   );
 });
 
 test("tasks の名前が不正ならエラーを投げる", () => {
-  assert.throws(() => parseTaskFileName("x.-a.md", "discord"), /英数字/);
-  assert.throws(() => parseTaskFileName("x.a b.md", "discord"), /英数字/);
+  expect(() => parseTaskFileName("x.-a.md", "discord")).toThrow(/英数字/);
+  expect(() => parseTaskFileName("x.a b.md", "discord")).toThrow(/英数字/);
 });
 
 test("tasks の ID は場所の ID を 20 桁と見て、ちょうど 128 文字なら通り、129 文字ならエラーを投げる", () => {
   // "discord:task:" は 13 文字、runId は 36 文字、場所の ID は 20 文字、その間と後ろの ":" は 2 文字。
   const ok = "a".repeat(128 - 13 - 36 - 20 - 2);
-  assert.deepEqual(parseTaskFileName(`${ok}.md`, "discord"), {
+  expect(parseTaskFileName(`${ok}.md`, "discord")).toStrictEqual({
     kind: "definition",
     name: ok,
   });
-  assert.throws(() => parseTaskFileName(`${ok}a.md`, "discord"), /128/);
+  expect(() => parseTaskFileName(`${ok}a.md`, "discord")).toThrow(/128/);
 });
 
 const TASK_GENERAL = "---\nmodel: tm\neffort: te\n---\nタスクの指示";
@@ -1355,19 +1341,19 @@ test("loadSettings は tasks/ を読み込む", async () => {
     async (dir) => {
       const { tasks, schedulers } = await loadSettings(dir, "discord");
 
-      assert.equal(tasks.general?.model, "tm");
-      assert.equal(tasks.general?.effort, "te");
-      assert.equal(tasks.general?.body, "タスクの指示");
+      expect(tasks.general?.model).toBe("tm");
+      expect(tasks.general?.effort).toBe("te");
+      expect(tasks.general?.body).toBe("タスクの指示");
       const review = tasks.definitions.get("review");
-      assert.equal(review?.model, "own-m");
-      assert.equal(review?.permissionMode, "plan");
-      assert.equal(review?.body, "{{discord.channel.name}} を見ろ");
-      assert.equal(review?.path, path.join(dir, "tasks/レビュー.review.md"));
+      expect(review?.model).toBe("own-m");
+      expect(review?.permissionMode).toBe("plan");
+      expect(review?.body).toBe("{{discord.channel.name}} を見ろ");
+      expect(review?.path).toBe(path.join(dir, "tasks/レビュー.review.md"));
       const plain = tasks.definitions.get("plain");
-      assert.equal("model" in (plain ?? {}), false);
-      assert.equal("effort" in (plain ?? {}), false);
+      expect("model" in (plain ?? {})).toBe(false);
+      expect("effort" in (plain ?? {})).toBe(false);
       // schedulers/ とは混ざらない。
-      assert.equal(schedulers.definitions.size, 0);
+      expect(schedulers.definitions.size).toBe(0);
     },
   );
 });
@@ -1383,8 +1369,8 @@ test("loadSettings は label の無いファイル名の task を名前そのま
       const { tasks } = await loadSettings(dir, "discord");
 
       const review = tasks.definitions.get("review-pr");
-      assert.equal(review?.body, "本文");
-      assert.equal(review?.path, path.join(dir, "tasks/review-pr.md"));
+      expect(review?.body).toBe("本文");
+      expect(review?.path).toBe(path.join(dir, "tasks/review-pr.md"));
     },
   );
 });
@@ -1393,8 +1379,8 @@ test("loadSettings は tasks/ が無くても読み込める", async () => {
   await withConfigDir({ "conversations/general.md": GENERAL }, async (dir) => {
     const { tasks } = await loadSettings(dir, "discord");
 
-    assert.equal(tasks.general, null);
-    assert.equal(tasks.definitions.size, 0);
+    expect(tasks.general).toBe(null);
+    expect(tasks.definitions.size).toBe(0);
   });
 });
 
@@ -1407,12 +1393,12 @@ test("loadSettings は task の未知のキーを許さない", async () => {
       "tasks/b.md": '---\nchannel: "1"\n---\n本文',
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) =>
-          /tasks\/a\.md.*未知のキー schedule/.test(error.message) &&
-          /tasks\/b\.md.*未知のキー channel/.test(error.message),
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+      expect(error.message).toMatch(/tasks\/a\.md.*未知のキー schedule/);
+      expect(error.message).toMatch(/tasks\/b\.md.*未知のキー channel/);
     },
   );
 });
@@ -1425,8 +1411,7 @@ test("loadSettings は task の本文が空ならエラーを投げる", async (
       "tasks/a.md": "---\nmodel: m\n---\n",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
         /tasks\/a\.md.*本文が空/,
       );
     },
@@ -1442,7 +1427,7 @@ test("loadSettings は tasks/general.md の本文が空でも通す", async () =
     },
     async (dir) => {
       const { tasks } = await loadSettings(dir, "discord");
-      assert.equal(tasks.general?.body, "");
+      expect(tasks.general?.body).toBe("");
     },
   );
 });
@@ -1458,13 +1443,13 @@ test("loadSettings は task の名前の誤りと重複をエラーにする", a
       "tasks/b.same.md": "本文",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) =>
-          /x\.general\.md.*予約済み/.test(error.message) &&
-          /x\.-bad\.md.*英数字/.test(error.message) &&
-          /task same を指すファイルが重複している/.test(error.message),
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+      expect(error.message).toMatch(/x\.general\.md.*予約済み/);
+      expect(error.message).toMatch(/x\.-bad\.md.*英数字/);
+      expect(error.message).toMatch(/task same を指すファイルが重複している/);
     },
   );
 });
@@ -1477,12 +1462,12 @@ test("loadSettings は task の model と effort が決まらなければエラ�
       "tasks/b.md": "---\neffort: e\n---\n本文",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) =>
-          /tasks\/a\.md.*effort が決まらない/.test(error.message) &&
-          /tasks\/b\.md.*model が決まらない/.test(error.message),
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+      expect(error.message).toMatch(/tasks\/a\.md.*effort が決まらない/);
+      expect(error.message).toMatch(/tasks\/b\.md.*model が決まらない/);
     },
   );
 });
@@ -1496,7 +1481,7 @@ test("loadSettings は general.md が model と effort を持てば task は何�
     },
     async (dir) => {
       const { tasks } = await loadSettings(dir, "discord");
-      assert.equal(tasks.definitions.size, 1);
+      expect(tasks.definitions.size).toBe(1);
     },
   );
 });
@@ -1509,8 +1494,7 @@ test("loadSettings は task の permissionMode の不正な値をエラーにす
       "tasks/a.md": "---\npermissionMode: nope\n---\n本文",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
         /tasks\/a\.md.*permissionMode/,
       );
     },
@@ -1528,8 +1512,8 @@ test("loadSettings は task の description を読み込み、書かなければ
     async (dir) => {
       const { tasks } = await loadSettings(dir, "discord");
 
-      assert.equal(tasks.definitions.get("a")?.description, "変更を読み直す");
-      assert.equal("description" in (tasks.definitions.get("b") ?? {}), false);
+      expect(tasks.definitions.get("a")?.description).toBe("変更を読み直す");
+      expect("description" in (tasks.definitions.get("b") ?? {})).toBe(false);
     },
   );
 });
@@ -1547,13 +1531,9 @@ test("loadSettings は定期実行の description を ephemeral と conversation
     async (dir) => {
       const { schedulers } = await loadSettings(dir, "discord");
 
-      assert.equal(schedulers.definitions.get("a")?.description, "朝の通知");
-      assert.equal(
-        schedulers.definitions.get("b")?.description,
-        "会話への通知",
-      );
-      assert.equal(
-        "description" in (schedulers.definitions.get("c") ?? {}),
+      expect(schedulers.definitions.get("a")?.description).toBe("朝の通知");
+      expect(schedulers.definitions.get("b")?.description).toBe("会話への通知");
+      expect("description" in (schedulers.definitions.get("c") ?? {})).toBe(
         false,
       );
     },
@@ -1573,17 +1553,21 @@ test("loadSettings は文字列でない・空・複数行の description をエ
         "---\nschedule: s\ndescription: |\n  あ\n  い\n---\n本文",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) =>
-          /tasks\/a\.md.*description は空でない文字列/.test(error.message) &&
-          /tasks\/b\.md.*description は空でない文字列/.test(error.message) &&
-          /tasks\/c\.md.*description は 1 行である必要がある。/.test(
-            error.message,
-          ) &&
-          /schedulers\/d\.md.*description は 1 行である必要がある。/.test(
-            error.message,
-          ),
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
+      );
+      expect(error.message).toMatch(
+        /tasks\/a\.md.*description は空でない文字列/,
+      );
+      expect(error.message).toMatch(
+        /tasks\/b\.md.*description は空でない文字列/,
+      );
+      expect(error.message).toMatch(
+        /tasks\/c\.md.*description は 1 行である必要がある。/,
+      );
+      expect(error.message).toMatch(
+        /schedulers\/d\.md.*description は 1 行である必要がある。/,
       );
     },
   );
@@ -1602,21 +1586,21 @@ test("loadSettings は行区切りの文字を含む description をエラーに
         '---\nschedule: s\ndescription: "a\\u2028b"\n---\n本文',
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) =>
-          /tasks\/a\.md.*description は 1 行である必要がある。/.test(
-            error.message,
-          ) &&
-          /tasks\/b\.md.*description は 1 行である必要がある。/.test(
-            error.message,
-          ) &&
-          /schedulers\/c\.md.*description は 1 行である必要がある。/.test(
-            error.message,
-          ) &&
-          /schedulers\/d\.md.*description は 1 行である必要がある。/.test(
-            error.message,
-          ),
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
+      );
+      expect(error.message).toMatch(
+        /tasks\/a\.md.*description は 1 行である必要がある。/,
+      );
+      expect(error.message).toMatch(
+        /tasks\/b\.md.*description は 1 行である必要がある。/,
+      );
+      expect(error.message).toMatch(
+        /schedulers\/c\.md.*description は 1 行である必要がある。/,
+      );
+      expect(error.message).toMatch(
+        /schedulers\/d\.md.*description は 1 行である必要がある。/,
       );
     },
   );
@@ -1631,7 +1615,7 @@ test("loadSettings は行区切りの文字を含む description をエラーに
     async (dir) => {
       const { tasks } = await loadSettings(dir, "discord");
 
-      assert.equal(tasks.definitions.get("a")?.description, "a\tb");
+      expect(tasks.definitions.get("a")?.description).toBe("a\tb");
     },
   );
 });
@@ -1644,12 +1628,14 @@ test("loadSettings は tasks/general.md の複数行の description を未知の
       "tasks/general.md": "---\ndescription: |\n  あ\n  い\n---\n共通",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) =>
-          /tasks\/general\.md.*未知のキー description/.test(error.message) &&
-          !error.message.includes("1 行である必要がある"),
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
       );
+      expect(error.message).toMatch(
+        /tasks\/general\.md.*未知のキー description/,
+      );
+      expect(error.message).not.toContain("1 行である必要がある");
     },
   );
 });
@@ -1662,12 +1648,15 @@ test("loadSettings は general.md の description を未知のキーとしてエ
       "tasks/general.md": "---\ndescription: x\n---\n共通",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
-        (error: Error) =>
-          /schedulers\/general\.md.*未知のキー description/.test(
-            error.message,
-          ) && /tasks\/general\.md.*未知のキー description/.test(error.message),
+      const error = await loadSettings(dir, "discord").then(
+        () => expect.unreachable(),
+        (e: Error) => e,
+      );
+      expect(error.message).toMatch(
+        /schedulers\/general\.md.*未知のキー description/,
+      );
+      expect(error.message).toMatch(
+        /tasks\/general\.md.*未知のキー description/,
       );
     },
   );
@@ -1682,12 +1671,12 @@ test("definitionSummaries は名前の辞書順で返し、description が無い
     ]),
   );
 
-  assert.deepEqual(summaries, [
+  expect(summaries).toStrictEqual([
     { name: "a" },
     { name: "a1" },
     { name: "b", description: "説明" },
   ]);
-  assert.equal("description" in summaries[0], false);
+  expect("description" in summaries[0]).toBe(false);
 });
 
 test("loadSettings は vc.md と個別ファイルで音声のキーを書いた分だけ持つ", async () => {
@@ -1702,24 +1691,24 @@ test("loadSettings は vc.md と個別ファイルで音声のキーを書いた
     },
     async (dir) => {
       const { conversations } = await loadSettings(dir, "discord");
-      assert.deepEqual(conversations.vc?.autoJoin, true);
-      assert.deepEqual(conversations.vc?.stt, {
+      expect(conversations.vc?.autoJoin).toStrictEqual(true);
+      expect(conversations.vc?.stt).toStrictEqual({
         language: "en",
         boilerplates: ["次回もお楽しみに"],
       });
-      assert.deepEqual(conversations.vc?.voicevox, {
+      expect(conversations.vc?.voicevox).toStrictEqual({
         speaker: 8,
         speedScale: 1.2,
       });
-      assert.deepEqual(conversations.vc?.chat, { response: false });
+      expect(conversations.vc?.chat).toStrictEqual({ response: false });
       const own = conversations.channels.get("123456789012345678");
-      assert.equal(own?.autoJoin, false);
-      assert.deepEqual(own?.stt, { segmentOverrunSec: 0.5 });
-      assert.equal(own?.voicevox, undefined);
-      assert.equal(own?.chat, undefined);
+      expect(own?.autoJoin).toBe(false);
+      expect(own?.stt).toStrictEqual({ segmentOverrunSec: 0.5 });
+      expect(own?.voicevox).toBe(undefined);
+      expect(own?.chat).toBe(undefined);
       const plain = conversations.channels.get("123456789012345679");
       for (const key of ["autoJoin", "stt", "voicevox", "chat"] as const) {
-        assert.equal(key in (plain ?? {}), false);
+        expect(key in (plain ?? {})).toBe(false);
       }
     },
   );
@@ -1730,8 +1719,7 @@ test("loadSettings は general.md の音声のキーを未知のキーとして�
     await withConfigDir(
       { "conversations/general.md": `---\nmodel: m\neffort: e\n${key}\n---\n` },
       async (dir) => {
-        await assert.rejects(
-          () => loadSettings(dir, "discord"),
+        await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
           /general\.md.*未知のキー/,
         );
       },
@@ -1747,8 +1735,7 @@ test("loadSettings は thread のファイルの音声のキーを未知のキ�
         "conversations/room.123456789012345678.thread.md": `---\n${key}: true\n---\n`,
       },
       async (dir) => {
-        await assert.rejects(
-          () => loadSettings(dir, "discord"),
+        await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
           new RegExp(`thread\\.md.*未知のキー ${key}`),
         );
       },
@@ -1763,8 +1750,7 @@ test("loadSettings は個別ファイルの音声のキーの誤りも、その�
       "conversations/room.123456789012345678.md": "---\nautoJoin: 1\n---\n",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
         /room\.123456789012345678\.md.*autoJoin は真偽値/,
       );
     },
@@ -1778,8 +1764,7 @@ test("loadSettings は autoJoin が真偽値でなければエラーを投げる
       "conversations/vc.md": "---\nautoJoin: yes please\n---\n",
     },
     async (dir) => {
-      await assert.rejects(
-        () => loadSettings(dir, "discord"),
+      await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
         /vc\.md.*autoJoin は真偽値/,
       );
     },
@@ -1794,7 +1779,7 @@ test("loadSettings は stt の項目を省けば、その項目を持たない",
     },
     async (dir) => {
       const { conversations } = await loadSettings(dir, "discord");
-      assert.deepEqual(conversations.vc?.stt, { language: "en" });
+      expect(conversations.vc?.stt).toStrictEqual({ language: "en" });
     },
   );
 });
@@ -1807,7 +1792,7 @@ test("loadSettings は voicevox の項目を省けば、その項目を持たな
     },
     async (dir) => {
       const { conversations } = await loadSettings(dir, "discord");
-      assert.deepEqual(conversations.vc?.voicevox, { speedScale: 1.5 });
+      expect(conversations.vc?.voicevox).toStrictEqual({ speedScale: 1.5 });
     },
   );
 });
@@ -1821,7 +1806,7 @@ test("loadSettings は voicevox の 4 項目をすべて読む", async () => {
     },
     async (dir) => {
       const { conversations } = await loadSettings(dir, "discord");
-      assert.deepEqual(conversations.vc?.voicevox, {
+      expect(conversations.vc?.voicevox).toStrictEqual({
         speaker: 8,
         speedScale: 1.2,
         pitchScale: -0.05,
@@ -1839,7 +1824,7 @@ test("loadSettings は chat の項目を省けば、その項目を持たない"
     },
     async (dir) => {
       const { conversations } = await loadSettings(dir, "discord");
-      assert.deepEqual(conversations.vc?.chat, { response: false });
+      expect(conversations.vc?.chat).toStrictEqual({ response: false });
     },
   );
 });
@@ -1853,7 +1838,7 @@ test("loadSettings は chat の transcript と response を読む", async () => 
     },
     async (dir) => {
       const { conversations } = await loadSettings(dir, "discord");
-      assert.deepEqual(conversations.vc?.chat, {
+      expect(conversations.vc?.chat).toStrictEqual({
         transcript: false,
         response: true,
       });
@@ -1870,14 +1855,14 @@ test("loadSettings は voices/ が残っていたら、読まない旨の警告�
     },
     async (dir) => {
       const { warnings, conversations } = await loadSettings(dir, "discord");
-      assert.equal(warnings.length, 1);
-      assert.match(warnings[0], /voices.*読まない/);
-      assert.equal(conversations.vc, null);
+      expect(warnings.length).toBe(1);
+      expect(warnings[0]).toMatch(/voices.*読まない/);
+      expect(conversations.vc).toBe(null);
     },
   );
   await withConfigDir({ "conversations/general.md": GENERAL }, async (dir) => {
     const { warnings } = await loadSettings(dir, "discord");
-    assert.equal(warnings.length, 0);
+    expect(warnings.length).toBe(0);
   });
 });
 
@@ -1916,8 +1901,7 @@ for (const [name, frontmatter, pattern] of [
         "conversations/vc.md": `---\n${frontmatter}\n---\n`,
       },
       async (dir) => {
-        await assert.rejects(
-          () => loadSettings(dir, "discord"),
+        await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
           new RegExp(`vc\\.md.*${pattern.source}`),
         );
       },
@@ -1956,8 +1940,7 @@ for (const [name, frontmatter, pattern] of [
         "conversations/vc.md": `---\n${frontmatter}\n---\n`,
       },
       async (dir) => {
-        await assert.rejects(
-          () => loadSettings(dir, "discord"),
+        await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
           new RegExp(`vc\\.md.*${pattern.source}`),
         );
       },
@@ -1986,8 +1969,7 @@ for (const [name, frontmatter, pattern] of [
         "conversations/vc.md": `---\n${frontmatter}\n---\n`,
       },
       async (dir) => {
-        await assert.rejects(
-          () => loadSettings(dir, "discord"),
+        await expect(() => loadSettings(dir, "discord")).rejects.toThrow(
           new RegExp(`vc\\.md.*${pattern.source}`),
         );
       },

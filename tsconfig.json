@@ -5,7 +5,7 @@
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "moduleDetection": "force",
-    "types": ["node"],
+    "types": ["bun"],
 
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,

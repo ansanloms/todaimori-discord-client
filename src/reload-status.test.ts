@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import {
   mkdir,
   mkdtemp,
@@ -9,7 +8,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import type { Logger } from "./logger.ts";
 import type { ReloadOutcome } from "./reload.ts";
 import { writeReloadStatus } from "./reload-status.ts";
@@ -40,8 +39,8 @@ async function write(outcome: ReloadOutcome) {
 
 test("load-failed は message を載せ、warnings・notices・errors は空にする", async () => {
   const { files, body } = await write({ kind: "load-failed", message: "不備" });
-  assert.deepEqual(files, [".reload-status.json"]);
-  assert.deepEqual(body, {
+  expect(files).toStrictEqual([".reload-status.json"]);
+  expect(body).toStrictEqual({
     kind: "load-failed",
     message: "不備",
     warnings: [],
@@ -58,8 +57,8 @@ test("sync-failed は message・warnings・notices を載せる", async () => {
     notices: ["注意"],
     message: "接続できない",
   });
-  assert.deepEqual(files, [".reload-status.json"]);
-  assert.deepEqual(body, {
+  expect(files).toStrictEqual([".reload-status.json"]);
+  expect(body).toStrictEqual({
     kind: "sync-failed",
     message: "接続できない",
     warnings: ["警告"],
@@ -76,8 +75,8 @@ test("done は message が null で、sync.errors を errors に載せる", asyn
     notices: [],
     sync: { registered: 1, removed: 0, errors: ["a"] },
   });
-  assert.deepEqual(files, [".reload-status.json"]);
-  assert.deepEqual(body, {
+  expect(files).toStrictEqual([".reload-status.json"]);
+  expect(body).toStrictEqual({
     kind: "done",
     message: null,
     warnings: ["警告"],
@@ -95,7 +94,7 @@ test("書き込みに失敗しても reject せず warn を出す", async () => 
     now,
     { ...logger, warn: (body) => warned.push(body) },
   );
-  assert.equal(warned.length, 1);
+  expect(warned.length).toBe(1);
 });
 
 test("同時に書いても両方成功し、warn も一時ファイルも残らない", async () => {
@@ -111,8 +110,8 @@ test("同時に書いても両方成功し、warn も一時ファイルも残ら
       writeReloadStatus(dir, outcome, now, spy),
       writeReloadStatus(dir, outcome, now, spy),
     ]);
-    assert.deepEqual(warns, []);
-    assert.deepEqual(await readdir(dir), [".reload-status.json"]);
+    expect(warns).toStrictEqual([]);
+    expect(await readdir(dir)).toStrictEqual([".reload-status.json"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -129,8 +128,8 @@ test("rename に失敗したら warn を出し、一時ファイルを残さな�
       ...logger,
       warn: (message) => void warns.push(message),
     });
-    assert.equal(warns.length, 1);
-    assert.deepEqual(await readdir(dir), [".reload-status.json"]);
+    expect(warns.length).toBe(1);
+    expect(await readdir(dir)).toStrictEqual([".reload-status.json"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

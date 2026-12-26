@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import {
   createSchedulerApi,
   listAllSchedulers,
@@ -62,14 +61,14 @@ test("ファイルの定義を、ID と input・schedule・once だけで put �
     definitions: defs("a"),
   });
 
-  assert.deepEqual(puts, [
+  expect(puts).toStrictEqual([
     {
       id: "d:a",
       body: { input: "body-a", schedule: "0 9 * * *", once: false },
     },
   ]);
-  assert.equal(result.registered, 1);
-  assert.deepEqual(result.errors, []);
+  expect(result.registered).toBe(1);
+  expect(result.errors).toStrictEqual([]);
 });
 
 test("description を持つ定義を同期しても、put の body に description を載せない", async () => {
@@ -81,8 +80,8 @@ test("description を持つ定義を同期しても、put の body に descripti
     definitions: new Map([["a", { ...def("a"), description: "朝の通知" }]]),
   });
 
-  assert.equal(puts.length, 1);
-  assert.equal("description" in (puts[0].body as object), false);
+  expect(puts.length).toBe(1);
+  expect("description" in (puts[0].body as object)).toBe(false);
 });
 
 test("接頭辞を持ちファイルに無い定義だけを remove する", async () => {
@@ -100,8 +99,8 @@ test("接頭辞を持ちファイルに無い定義だけを remove する", asy
     definitions: defs("keep"),
   });
 
-  assert.deepEqual(removes, ["d:gone"]);
-  assert.equal(result.removed, 1);
+  expect(removes).toStrictEqual(["d:gone"]);
+  expect(result.removed).toBe(1);
 });
 
 test("一覧が複数ページにまたがっても、全件を辿って突き合わせる", async () => {
@@ -111,9 +110,9 @@ test("一覧が複数ページにまたがっても、全件を辿って突き�
 
   await syncSchedulers({ api, idPrefix: "d", definitions: defs("n0") });
 
-  assert.equal(removes.length, 100);
-  assert.ok(removes.includes("d:last"));
-  assert.ok(!removes.includes("d:n0"));
+  expect(removes.length).toBe(100);
+  expect(removes.includes("d:last")).toBe(true);
+  expect(!removes.includes("d:n0")).toBe(true);
 });
 
 test("put が 400 を返した定義は errors に載せ、残りの登録と削除は続ける", async () => {
@@ -128,11 +127,11 @@ test("put が 400 を返した定義は errors に載せ、残りの登録と削
     definitions: defs("bad", "good"),
   });
 
-  assert.equal(result.registered, 1);
-  assert.equal(result.errors.length, 1);
-  assert.ok(result.errors[0]?.includes("/cfg/schedulers/bad.md"));
-  assert.ok(result.errors[0]?.includes("cron が不正"));
-  assert.deepEqual(removes, ["d:gone"]);
+  expect(result.registered).toBe(1);
+  expect(result.errors.length).toBe(1);
+  expect(result.errors[0]?.includes("/cfg/schedulers/bad.md")).toBe(true);
+  expect(result.errors[0]?.includes("cron が不正")).toBe(true);
+  expect(removes).toStrictEqual(["d:gone"]);
 });
 
 test("put が detail 無しで 400 を返したら errors の文は句点で終わる", async () => {
@@ -146,7 +145,7 @@ test("put が detail 無しで 400 を返したら errors の文は句点で終�
     definitions: defs("bad"),
   });
 
-  assert.deepEqual(result.errors, [
+  expect(result.errors).toStrictEqual([
     "/cfg/schedulers/bad.md: server が定義を受け付けなかった (status 400)。",
   ]);
 });
@@ -162,8 +161,8 @@ test("list が 200 以外なら remove を 1 度も呼ばない", async () => {
     definitions: defs("a"),
   });
 
-  assert.deepEqual(removes, []);
-  assert.equal(result.errors.length, 1);
+  expect(removes).toStrictEqual([]);
+  expect(result.errors.length).toBe(1);
 });
 
 test("put が reject したら remove を 1 度も呼ばずに reject する", async () => {
@@ -173,11 +172,10 @@ test("put が reject したら remove を 1 度も呼ばずに reject する", a
     },
   });
 
-  await assert.rejects(
+  await expect(
     syncSchedulers({ api, idPrefix: "d", definitions: defs("a") }),
-    /接続できない/,
-  );
-  assert.deepEqual(removes, []);
+  ).rejects.toThrow(/接続できない/);
+  expect(removes).toStrictEqual([]);
 });
 
 test("list が reject したら remove を 1 度も呼ばずに reject する", async () => {
@@ -187,11 +185,10 @@ test("list が reject したら remove を 1 度も呼ばずに reject する", 
     },
   });
 
-  await assert.rejects(
+  await expect(
     syncSchedulers({ api, idPrefix: "d", definitions: defs("a") }),
-    /打ち切り/,
-  );
-  assert.deepEqual(removes, []);
+  ).rejects.toThrow(/打ち切り/);
+  expect(removes).toStrictEqual([]);
 });
 
 test("remove の 404 は errors に載せず、ほかの失敗は載せる", async () => {
@@ -205,9 +202,9 @@ test("remove の 404 は errors に載せず、ほかの失敗は載せる", asy
     definitions: defs(),
   });
 
-  assert.equal(result.removed, 0);
-  assert.equal(result.errors.length, 1);
-  assert.ok(result.errors[0]?.includes("d:b"));
+  expect(result.removed).toBe(0);
+  expect(result.errors.length).toBe(1);
+  expect(result.errors[0]?.includes("d:b")).toBe(true);
 });
 
 test("listAllSchedulers は複数ページを辿って集める", async () => {
@@ -216,11 +213,8 @@ test("listAllSchedulers は複数ページを辿って集める", async () => {
 
   const result = await listAllSchedulers(api);
 
-  assert.equal(result.status, 200);
-  assert.deepEqual(
-    result.items.map((item) => item.id),
-    ids,
-  );
+  expect(result.status).toBe(200);
+  expect(result.items.map((item) => item.id)).toStrictEqual(ids);
 });
 
 test("listAllSchedulers は 2 ページ目が 500 ならその status で打ち切る", async () => {
@@ -240,7 +234,7 @@ test("listAllSchedulers は 2 ページ目が 500 ならその status で打ち�
 
   const result = await listAllSchedulers(api);
 
-  assert.deepEqual(result, { status: 500, items: [] });
+  expect(result).toStrictEqual({ status: 500, items: [] });
 });
 
 // 偽の fetch を通す createSchedulerApi。呼び出しは calls に残す。
@@ -250,7 +244,7 @@ function fakeServer(respond: (method: string, url: URL) => Response) {
     input: string | URL | Request,
     init?: RequestInit,
   ) => {
-    const request = new Request(input, init);
+    const request = new Request(input as Request, init);
     const url = new URL(request.url);
     calls.push({ method: request.method, url });
     return respond(request.method, url);
@@ -277,11 +271,11 @@ test("createSchedulerApi.list は limit と offset を query に載せ、input �
 
   const result = await api.list({ limit: 100, offset: 200 });
 
-  assert.equal(calls[0]?.method, "GET");
-  assert.equal(calls[0]?.url.pathname, "/schedulers");
-  assert.equal(calls[0]?.url.searchParams.get("limit"), "100");
-  assert.equal(calls[0]?.url.searchParams.get("offset"), "200");
-  assert.deepEqual(result, {
+  expect(calls[0]?.method).toBe("GET");
+  expect(calls[0]?.url.pathname).toBe("/schedulers");
+  expect(calls[0]?.url.searchParams.get("limit")).toBe("100");
+  expect(calls[0]?.url.searchParams.get("offset")).toBe("200");
+  expect(result).toStrictEqual({
     status: 200,
     items: [{ id: "d:a", schedule: "0 9 * * *", once: true }],
   });
@@ -290,7 +284,7 @@ test("createSchedulerApi.list は limit と offset を query に載せ、input �
 test("createSchedulerApi.list は 200 以外なら items を空にする", async () => {
   const { api } = fakeServer(() => new Response(null, { status: 500 }));
 
-  assert.deepEqual(await api.list({ limit: 100, offset: 0 }), {
+  expect(await api.list({ limit: 100, offset: 0 })).toStrictEqual({
     status: 500,
     items: [],
   });
@@ -301,19 +295,20 @@ test("createSchedulerApi.list は 200 の本文が JSON でなければ、本文
     () => new Response("SECRET-SCHEDULER-INPUT", { status: 200 }),
   );
 
-  await assert.rejects(
-    api.list({ limit: 100, offset: 0 }),
-    (error: unknown) => {
-      assert.ok(error instanceof Error);
-      assert.equal(
-        error.message,
-        "定期実行の一覧の応答を JSON として読めなかった。",
-      );
-      assert.ok(!(error.stack ?? "").includes("SECRET"));
-      assert.equal(error.cause, undefined);
-      return true;
-    },
+  const error = await api.list({ limit: 100, offset: 0 }).then(
+    () => expect.unreachable(),
+    (e: unknown) => e,
   );
+
+  expect(error instanceof Error).toBe(true);
+  if (!(error instanceof Error)) {
+    expect.unreachable();
+  }
+  expect(error.message).toBe(
+    "定期実行の一覧の応答を JSON として読めなかった。",
+  );
+  expect(!(error.stack ?? "").includes("SECRET")).toBe(true);
+  expect(error.cause).toBe(undefined);
 });
 
 test("createSchedulerApi.list は JSON を読めなかった理由を DEBUG の行にだけ載せる", async () => {
@@ -321,12 +316,12 @@ test("createSchedulerApi.list は JSON を読めなかった理由を DEBUG の�
     () => new Response("SECRET-SCHEDULER-INPUT", { status: 200 }),
   );
 
-  await assert.rejects(api.list({ limit: 100, offset: 0 }));
+  await expect(api.list({ limit: 100, offset: 0 })).rejects.toThrow();
 
   const debugLogs = byLevel("DEBUG");
-  assert.equal(debugLogs.length, 1);
-  assert.ok(debugLogs[0]?.attributes["exception.message"]);
-  assert.ok(logs().every((log) => log.severityText === "DEBUG"));
+  expect(debugLogs.length).toBe(1);
+  expect(debugLogs[0]?.attributes["exception.message"]).toBeTruthy();
+  expect(logs().every((log) => log.severityText === "DEBUG")).toBe(true);
 });
 
 test("createSchedulerApi.list は本文の読み取り中の失敗を元の例外のまま reject する", async () => {
@@ -343,14 +338,14 @@ test("createSchedulerApi.list は本文の読み取り中の失敗を元の例�
       ),
   );
 
-  await assert.rejects(
-    api.list({ limit: 100, offset: 0 }),
-    (error: unknown) => {
-      assert.equal(error, failure);
-      return true;
-    },
+  const error = await api.list({ limit: 100, offset: 0 }).then(
+    () => expect.unreachable(),
+    (e: unknown) => e,
   );
-  assert.equal(logs().length, 0);
+
+  expect(error).toBe(failure);
+
+  expect(logs().length).toBe(0);
 });
 
 const putBody = { input: "本文", schedule: "0 9 * * *", once: false };
@@ -363,10 +358,9 @@ test("createSchedulerApi.put は 200 と 201 を、detail を付けずに status
 
     const result = await api.put("d:a", putBody);
 
-    assert.deepEqual(result, { status });
-    assert.equal(calls[0]?.method, "PUT");
-    assert.equal(
-      decodeURIComponent(calls[0]?.url.pathname ?? ""),
+    expect(result).toStrictEqual({ status });
+    expect(calls[0]?.method).toBe("PUT");
+    expect(decodeURIComponent(calls[0]?.url.pathname ?? "")).toBe(
       "/schedulers/d:a",
     );
   }
@@ -376,7 +370,7 @@ test("createSchedulerApi.put は失敗の応答の detail を返し、無けれ�
   const withDetail = fakeServer(() =>
     Response.json({ title: "bad", detail: "why" }, { status: 400 }),
   );
-  assert.deepEqual(await withDetail.api.put("d:a", putBody), {
+  expect(await withDetail.api.put("d:a", putBody)).toStrictEqual({
     status: 400,
     detail: "why",
   });
@@ -384,7 +378,7 @@ test("createSchedulerApi.put は失敗の応答の detail を返し、無けれ�
   const withTitle = fakeServer(() =>
     Response.json({ title: "gone" }, { status: 404 }),
   );
-  assert.deepEqual(await withTitle.api.put("d:a", putBody), {
+  expect(await withTitle.api.put("d:a", putBody)).toStrictEqual({
     status: 404,
     detail: "gone",
   });
@@ -392,12 +386,14 @@ test("createSchedulerApi.put は失敗の応答の detail を返し、無けれ�
 
 test("createSchedulerApi.put は本文が JSON でなくても、detail や title が文字列でなくても status だけを返す", async () => {
   const notJson = fakeServer(() => new Response("oops", { status: 500 }));
-  assert.deepEqual(await notJson.api.put("d:a", putBody), { status: 500 });
+  expect(await notJson.api.put("d:a", putBody)).toStrictEqual({ status: 500 });
 
   const notStrings = fakeServer(() =>
     Response.json({ detail: 1, title: 2 }, { status: 400 }),
   );
-  assert.deepEqual(await notStrings.api.put("d:a", putBody), { status: 400 });
+  expect(await notStrings.api.put("d:a", putBody)).toStrictEqual({
+    status: 400,
+  });
 });
 
 test("createSchedulerApi.trigger は POST /schedulers/<id>/trigger を呼び、status を返す", async () => {
@@ -405,10 +401,9 @@ test("createSchedulerApi.trigger は POST /schedulers/<id>/trigger を呼び、s
 
   const result = await api.trigger("d:a");
 
-  assert.equal(calls[0]?.method, "POST");
-  assert.equal(
-    decodeURIComponent(calls[0]?.url.pathname ?? ""),
+  expect(calls[0]?.method).toBe("POST");
+  expect(decodeURIComponent(calls[0]?.url.pathname ?? "")).toBe(
     "/schedulers/d:a/trigger",
   );
-  assert.deepEqual(result, { status: 204 });
+  expect(result).toStrictEqual({ status: 204 });
 });

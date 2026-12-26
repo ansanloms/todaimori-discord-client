@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { expect, mock, test } from "bun:test";
 import { MessageFlags } from "discord.js";
 import type { ServerEvent } from "../server/events.ts";
 import { collectingLogger } from "../testing/logs.ts";
@@ -106,7 +105,7 @@ function buttonInteraction(
 ) {
   const calls: string[] = [];
   const record = <T>(name: string) =>
-    mock.fn(async (_options?: unknown) => {
+    mock(async (_options?: unknown) => {
       calls.push(name);
       return undefined as T;
     });
@@ -132,7 +131,7 @@ function modalInteraction(
 ) {
   const calls: string[] = [];
   const record = (name: string) =>
-    mock.fn(async (_options?: unknown) => {
+    mock(async (_options?: unknown) => {
       calls.push(name);
     });
   const interaction: any = {
@@ -171,12 +170,14 @@ async function posted(options: Setup = {}) {
 
 test("approval.requested: 部品付きで投稿し、メッセージ ID を対応表に入れる", async () => {
   const { table, posts } = await posted();
-  assert.equal(posts.length, 1);
-  assert.equal(posts[0]?.channelId, "100");
-  assert.ok(posts[0]?.message.content.includes("承認を求めている: `Bash`"));
-  assert.equal(posts[0]?.message.components.length, 1);
-  assert.equal(table.get("k1")?.messageId, "msg-1");
-  assert.equal(table.findByServerId("approval", "srv-1")?.key, "k1");
+  expect(posts.length).toBe(1);
+  expect(posts[0]?.channelId).toBe("100");
+  expect(posts[0]?.message.content.includes("承認を求めている: `Bash`")).toBe(
+    true,
+  );
+  expect(posts[0]?.message.components.length).toBe(1);
+  expect(table.get("k1")?.messageId).toBe("msg-1");
+  expect(table.findByServerId("approval", "srv-1")?.key).toBe("k1");
 });
 
 test("approval.requested: 重複・対象外・定期実行は投稿しない", async () => {
@@ -194,8 +195,8 @@ test("approval.requested: 重複・対象外・定期実行は投稿しない", 
     },
   );
   await flush();
-  assert.deepEqual(s.posts, []);
-  assert.equal(s.table.get("k1"), undefined);
+  expect(s.posts).toStrictEqual([]);
+  expect(s.table.get("k1")).toBe(undefined);
 });
 
 test("approval.requested: 投稿先を決められない会話は warn を出して捨てる", async () => {
@@ -207,8 +208,8 @@ test("approval.requested: 投稿先を決められない会話は warn を出し
     { duplicate: false },
   );
   await flush();
-  assert.deepEqual(s.posts, []);
-  assert.ok(s.logs().some((l) => l.severityText === "WARN"));
+  expect(s.posts).toStrictEqual([]);
+  expect(s.logs().some((l) => l.severityText === "WARN")).toBe(true);
 });
 
 test("approval.requested: 投稿に失敗したら項目を消す", async () => {
@@ -219,27 +220,27 @@ test("approval.requested: 投稿に失敗したら項目を消す", async () => 
   });
   s.approvals.onEvent(requested(approval()), { duplicate: false });
   await flush();
-  assert.equal(s.table.get("k1"), undefined);
-  assert.equal(s.table.findByServerId("approval", "srv-1"), undefined);
-  assert.ok(s.logs().some((l) => l.severityText === "ERROR"));
+  expect(s.table.get("k1")).toBe(undefined);
+  expect(s.table.findByServerId("approval", "srv-1")).toBe(undefined);
+  expect(s.logs().some((l) => l.severityText === "ERROR")).toBe(true);
 });
 
 test("approval.requested: 別ギルドの channel なら項目を消す", async () => {
   const s = setup({ guildId: "other" });
   s.approvals.onEvent(requested(approval()), { duplicate: false });
   await flush();
-  assert.equal(s.table.get("k1"), undefined);
+  expect(s.table.get("k1")).toBe(undefined);
 });
 
 test("approval.resolved: 結果に書き換え、部品を外して項目を消す", async () => {
   const s = await posted();
   s.approvals.onEvent(resolved(approval()), { duplicate: false });
   await flush();
-  assert.equal(s.edits.length, 1);
-  assert.equal(s.edits[0]?.messageId, "msg-1");
-  assert.deepEqual(s.edits[0]?.message.components, []);
-  assert.ok(s.edits[0]?.message.content.includes("許可された。"));
-  assert.equal(s.table.get("k1"), undefined);
+  expect(s.edits.length).toBe(1);
+  expect(s.edits[0]?.messageId).toBe("msg-1");
+  expect(s.edits[0]?.message.components).toStrictEqual([]);
+  expect(s.edits[0]?.message.content.includes("許可された。")).toBe(true);
+  expect(s.table.get("k1")).toBe(undefined);
 });
 
 test("approval.rejected: 理由ごとの表示で書き換える", async () => {
@@ -253,8 +254,8 @@ test("approval.rejected: 理由ごとの表示で書き換える", async () => {
       duplicate: false,
     });
     await flush();
-    assert.ok(s.edits[0]?.message.content.includes(expected), reason);
-    assert.equal(s.table.get("k1"), undefined);
+    expect(s.edits[0]?.message.content.includes(expected), reason).toBe(true);
+    expect(s.table.get("k1")).toBe(undefined);
   }
 });
 
@@ -262,7 +263,7 @@ test("approval.resolved: 投稿していない承認は何もしない", async (
   const s = setup();
   s.approvals.onEvent(resolved(approval()), { duplicate: false });
   await flush();
-  assert.deepEqual(s.edits, []);
+  expect(s.edits).toStrictEqual([]);
 });
 
 test("approval.resolved: 投稿の完了より先に届いても投稿の後に書き換える", async () => {
@@ -281,13 +282,13 @@ test("approval.resolved: 投稿の完了より先に届いても投稿の後に�
   s.approvals.onEvent(requested(approval()), { duplicate: false });
   s.approvals.onEvent(resolved(approval()), { duplicate: false });
   await flush();
-  assert.equal(s.edits.length, 0);
+  expect(s.edits.length).toBe(0);
   release();
   await flush();
-  assert.deepEqual(order, ["post"]);
-  assert.equal(s.edits.length, 1);
-  assert.equal(s.edits[0]?.messageId, "msg-late");
-  assert.equal(s.table.get("k1"), undefined);
+  expect(order).toStrictEqual(["post"]);
+  expect(s.edits.length).toBe(1);
+  expect(s.edits[0]?.messageId).toBe("msg-late");
+  expect(s.table.get("k1")).toBe(undefined);
 });
 
 test("approval.resolved: 投稿に失敗していれば編集しない", async () => {
@@ -299,8 +300,8 @@ test("approval.resolved: 投稿に失敗していれば編集しない", async (
   s.approvals.onEvent(requested(approval()), { duplicate: false });
   s.approvals.onEvent(resolved(approval()), { duplicate: false });
   await flush();
-  assert.deepEqual(s.edits, []);
-  assert.equal(s.table.get("k1"), undefined);
+  expect(s.edits).toStrictEqual([]);
+  expect(s.table.get("k1")).toBe(undefined);
 });
 
 test("ボタン: 許可・常に許可・拒否は deferUpdate の後に答えを送る", async () => {
@@ -312,11 +313,11 @@ test("ボタン: 許可・常に許可・拒否は deferUpdate の後に答え�
     const s = await posted();
     const { interaction, calls } = buttonInteraction(`ap:k1:${action}`);
     await s.approvals.handle(interaction);
-    assert.deepEqual(s.answered, [{ id: "srv-1", json }], action);
+    expect(s.answered, action).toStrictEqual([{ id: "srv-1", json }]);
     // 204 では利用者へ何も出さず、書き換えは解決のイベントに任せる。
-    assert.deepEqual(calls, ["deferUpdate"], action);
-    assert.deepEqual(s.edits, []);
-    assert.ok(s.table.get("k1") !== undefined);
+    expect(calls, action).toStrictEqual(["deferUpdate"]);
+    expect(s.edits).toStrictEqual([]);
+    expect(s.table.get("k1") !== undefined).toBe(true);
   }
 });
 
@@ -324,24 +325,20 @@ test("ボタン: 理由を付けて拒否は最初の応答で modal を出す",
   const s = await posted();
   const { interaction, calls } = buttonInteraction("ap:k1:reason");
   await s.approvals.handle(interaction);
-  assert.deepEqual(calls, ["showModal"]);
-  assert.equal(
-    interaction.showModal.mock.calls[0].arguments[0].toJSON().custom_id,
+  expect(calls).toStrictEqual(["showModal"]);
+  expect(interaction.showModal.mock.calls[0][0].toJSON().custom_id).toBe(
     "ap:k1:reasonModal",
   );
-  assert.deepEqual(s.answered, []);
+  expect(s.answered).toStrictEqual([]);
 });
 
 test("modal: 理由が空白だけなら ephemeral で断り、送らない", async () => {
   const s = await posted();
   const { interaction, calls } = modalInteraction("ap:k1:reasonModal", " \n ");
   await s.approvals.handle(interaction);
-  assert.deepEqual(calls, ["reply"]);
-  assert.equal(
-    interaction.reply.mock.calls[0].arguments[0].flags,
-    MessageFlags.Ephemeral,
-  );
-  assert.deepEqual(s.answered, []);
+  expect(calls).toStrictEqual(["reply"]);
+  expect(interaction.reply.mock.calls[0][0].flags).toBe(MessageFlags.Ephemeral);
+  expect(s.answered).toStrictEqual([]);
 });
 
 test("modal: 投稿から開かれていなければ ephemeral で再試行を促し、送らない", async () => {
@@ -352,12 +349,11 @@ test("modal: 投稿から開かれていなければ ephemeral で再試行を�
     false,
   );
   await s.approvals.handle(interaction);
-  assert.deepEqual(calls, ["reply"]);
-  assert.deepEqual(
-    interaction.reply.mock.calls[0].arguments[0],
+  expect(calls).toStrictEqual(["reply"]);
+  expect(interaction.reply.mock.calls[0][0]).toStrictEqual(
     ephemeral("送れなかった。もう一度押す。"),
   );
-  assert.deepEqual(s.answered, []);
+  expect(s.answered).toStrictEqual([]);
 });
 
 test("modal: 理由があれば deferUpdate の後に comment 付きの deny を送る", async () => {
@@ -367,8 +363,8 @@ test("modal: 理由があれば deferUpdate の後に comment 付きの deny を
     "別の方法で",
   );
   await s.approvals.handle(interaction);
-  assert.deepEqual(calls, ["deferUpdate"]);
-  assert.deepEqual(s.answered, [
+  expect(calls).toStrictEqual(["deferUpdate"]);
+  expect(s.answered).toStrictEqual([
     { id: "srv-1", json: { answer: "deny", comment: "別の方法で" } },
   ]);
 });
@@ -378,16 +374,17 @@ test("送信が 404: 知らせ、無効に書き換えて部品を外すが、�
   const { interaction, calls } = buttonInteraction("ap:k1:allow");
   await s.approvals.handle(interaction);
   await flush();
-  assert.deepEqual(calls, ["deferUpdate", "followUp"]);
-  assert.equal(
-    interaction.followUp.mock.calls[0].arguments[0].flags,
+  expect(calls).toStrictEqual(["deferUpdate", "followUp"]);
+  expect(interaction.followUp.mock.calls[0][0].flags).toBe(
     MessageFlags.Ephemeral,
   );
-  assert.equal(s.edits.length, 1);
-  assert.ok(s.edits[0]?.message.content.includes("この投稿は無効になった。"));
-  assert.deepEqual(s.edits[0]?.message.components, []);
-  assert.ok(s.table.get("k1") !== undefined);
-  assert.ok(!s.logs().some((l) => l.severityText === "ERROR"));
+  expect(s.edits.length).toBe(1);
+  expect(s.edits[0]?.message.content.includes("この投稿は無効になった。")).toBe(
+    true,
+  );
+  expect(s.edits[0]?.message.components).toStrictEqual([]);
+  expect(s.table.get("k1") !== undefined).toBe(true);
+  expect(!s.logs().some((l) => l.severityText === "ERROR")).toBe(true);
 });
 
 test("送信が 404 の後に解決が届くと、結果の表示で上書きして項目を消す", async () => {
@@ -397,9 +394,9 @@ test("送信が 404 の後に解決が届くと、結果の表示で上書きし
   await flush();
   s.approvals.onEvent(resolved(approval()), { duplicate: false });
   await flush();
-  assert.equal(s.edits.length, 2);
-  assert.ok(s.edits[1]?.message.content.includes("許可された。"));
-  assert.equal(s.table.get("k1"), undefined);
+  expect(s.edits.length).toBe(2);
+  expect(s.edits[1]?.message.content.includes("許可された。")).toBe(true);
+  expect(s.table.get("k1")).toBe(undefined);
 });
 
 test("解決を受けた後に 404 の書き換えが積まれても、結果の表示を無効で潰さない", async () => {
@@ -409,10 +406,10 @@ test("解決を受けた後に 404 の書き換えが積まれても、結果の
   const { interaction } = buttonInteraction("ap:k1:allow");
   await s.approvals.handle(interaction);
   await flush();
-  assert.equal(s.edits.length, 1);
-  assert.ok(s.edits[0]?.message.content.includes("許可された。"));
-  assert.ok(!s.edits[0]?.message.content.includes("無効"));
-  assert.equal(s.table.get("k1"), undefined);
+  expect(s.edits.length).toBe(1);
+  expect(s.edits[0]?.message.content.includes("許可された。")).toBe(true);
+  expect(!s.edits[0]?.message.content.includes("無効")).toBe(true);
+  expect(s.table.get("k1")).toBe(undefined);
 });
 
 test("解決の書き換えが失敗しても項目を消す", async () => {
@@ -423,9 +420,9 @@ test("解決の書き換えが失敗しても項目を消す", async () => {
   });
   s.approvals.onEvent(resolved(approval()), { duplicate: false });
   await flush();
-  assert.deepEqual(s.edits, []);
-  assert.equal(s.table.get("k1"), undefined);
-  assert.equal(s.table.findByServerId("approval", "srv-1"), undefined);
+  expect(s.edits).toStrictEqual([]);
+  expect(s.table.get("k1")).toBe(undefined);
+  expect(s.table.findByServerId("approval", "srv-1")).toBe(undefined);
 });
 
 test("送信が 400: 送れなかったと知らせ、部品を残して error を出す", async () => {
@@ -435,16 +432,15 @@ test("送信が 400: 送れなかったと知らせ、部品を残して error �
   const { interaction } = buttonInteraction("ap:k1:always");
   await s.approvals.handle(interaction);
   await flush();
-  assert.deepEqual(
-    interaction.followUp.mock.calls[0].arguments[0],
+  expect(interaction.followUp.mock.calls[0][0]).toStrictEqual(
     ephemeral("送れなかった。"),
   );
-  assert.deepEqual(s.edits, []);
-  assert.ok(s.table.get("k1") !== undefined);
+  expect(s.edits).toStrictEqual([]);
+  expect(s.table.get("k1") !== undefined).toBe(true);
   const error = s.logs().find((l) => l.severityText === "ERROR");
-  assert.equal(error?.attributes["http.response.status_code"], 400);
-  assert.equal(error?.attributes["todaimori.failure.detail"], "bad");
-  assert.equal(error?.attributes["todaimori.approval.answer"], "allowAlways");
+  expect(error?.attributes["http.response.status_code"]).toBe(400);
+  expect(error?.attributes["todaimori.failure.detail"]).toBe("bad");
+  expect(error?.attributes["todaimori.approval.answer"]).toBe("allowAlways");
 });
 
 test("送信が 5xx・通信の失敗: もう一度押すよう知らせ、部品を残す", async () => {
@@ -458,13 +454,12 @@ test("送信が 5xx・通信の失敗: もう一度押すよう知らせ、部�
     const { interaction } = buttonInteraction("ap:k1:allow");
     await s.approvals.handle(interaction);
     await flush();
-    assert.deepEqual(
-      interaction.followUp.mock.calls[0].arguments[0],
+    expect(interaction.followUp.mock.calls[0][0]).toStrictEqual(
       ephemeral("送れなかった。もう一度押す。"),
     );
-    assert.deepEqual(s.edits, []);
-    assert.ok(s.table.get("k1") !== undefined);
-    assert.ok(s.logs().some((l) => l.severityText === "ERROR"));
+    expect(s.edits).toStrictEqual([]);
+    expect(s.table.get("k1") !== undefined).toBe(true);
+    expect(s.logs().some((l) => l.severityText === "ERROR")).toBe(true);
   }
 });
 
@@ -492,12 +487,12 @@ test("閉じた投稿の操作は reply だけで、送らず、modal も開か�
     ];
     for (const { interaction, calls } of made) {
       await s.approvals.handle(interaction);
-      assert.deepEqual(calls, ["reply"], close);
-      assert.deepEqual(interaction.reply.mock.calls[0].arguments[0], NOT_FOUND);
+      expect(calls, close).toStrictEqual(["reply"]);
+      expect(interaction.reply.mock.calls[0][0]).toStrictEqual(NOT_FOUND);
     }
     await flush();
-    assert.equal(s.answered.length, answeredBefore, close);
-    assert.equal(s.edits.length, editsBefore, close);
+    expect(s.answered.length, close).toBe(answeredBefore);
+    expect(s.edits.length, close).toBe(editsBefore);
   }
 });
 
@@ -505,32 +500,30 @@ test("古い投稿のボタン: 部品を外して無効にし、ephemeral で�
   const s = setup();
   const { interaction, calls } = buttonInteraction("ap:zzzz:allow", "元の本文");
   await s.approvals.handle(interaction);
-  assert.deepEqual(calls, ["update", "followUp"]);
-  assert.deepEqual(interaction.update.mock.calls[0].arguments[0], {
+  expect(calls).toStrictEqual(["update", "followUp"]);
+  expect(interaction.update.mock.calls[0][0]).toStrictEqual({
     content: "元の本文\n\nこの投稿は無効になった。",
     components: [],
   });
-  assert.equal(
-    interaction.followUp.mock.calls[0].arguments[0].flags,
+  expect(interaction.followUp.mock.calls[0][0].flags).toBe(
     MessageFlags.Ephemeral,
   );
-  assert.deepEqual(s.answered, []);
+  expect(s.answered).toStrictEqual([]);
 });
 
 test("古い投稿の modal: 投稿から開かれていれば update、そうでなければ reply だけ", async () => {
   const s = setup();
   const fromMessage = modalInteraction("ap:zzzz:reasonModal", "x", true);
   await s.approvals.handle(fromMessage.interaction);
-  assert.deepEqual(fromMessage.calls, ["update", "followUp"]);
+  expect(fromMessage.calls).toStrictEqual(["update", "followUp"]);
 
   const standalone = modalInteraction("ap:zzzz:reasonModal", "x", false);
   await s.approvals.handle(standalone.interaction);
-  assert.deepEqual(standalone.calls, ["reply"]);
-  assert.equal(
-    standalone.interaction.reply.mock.calls[0].arguments[0].flags,
+  expect(standalone.calls).toStrictEqual(["reply"]);
+  expect(standalone.interaction.reply.mock.calls[0][0].flags).toBe(
     MessageFlags.Ephemeral,
   );
-  assert.deepEqual(s.answered, []);
+  expect(s.answered).toStrictEqual([]);
 });
 
 test("古い投稿の modal: 部品の無いメッセージなら書き換えず、ephemeral で伝える", async () => {
@@ -542,12 +535,11 @@ test("古い投稿の modal: 部品の無いメッセージなら書き換えず
     { components: [] },
   );
   await s.approvals.handle(interaction);
-  assert.deepEqual(calls, ["reply"]);
-  assert.deepEqual(
-    interaction.reply.mock.calls[0].arguments[0],
+  expect(calls).toStrictEqual(["reply"]);
+  expect(interaction.reply.mock.calls[0][0]).toStrictEqual(
     ephemeral("既に答えが出たか、期限が切れたか、打ち切られた。"),
   );
-  assert.deepEqual(s.answered, []);
+  expect(s.answered).toStrictEqual([]);
 });
 
 test("古い投稿のボタン: 部品の無いメッセージなら書き換えない", async () => {
@@ -556,7 +548,7 @@ test("古い投稿のボタン: 部品の無いメッセージなら書き換え
     components: [],
   });
   await s.approvals.handle(interaction);
-  assert.deepEqual(calls, ["reply"]);
+  expect(calls).toStrictEqual(["reply"]);
 });
 
 test("ボタン: メッセージ ID が項目と違えば答えを送らず、古い投稿として扱う", async () => {
@@ -565,9 +557,9 @@ test("ボタン: メッセージ ID が項目と違えば答えを送らず、�
     id: "msg-old",
   });
   await s.approvals.handle(interaction);
-  assert.deepEqual(calls, ["update", "followUp"]);
-  assert.deepEqual(s.answered, []);
-  assert.ok(s.table.get("k1") !== undefined);
+  expect(calls).toStrictEqual(["update", "followUp"]);
+  expect(s.answered).toStrictEqual([]);
+  expect(s.table.get("k1") !== undefined).toBe(true);
 });
 
 test("modal: メッセージ ID が項目と違えば答えを送らず、古い投稿として扱う", async () => {
@@ -579,18 +571,18 @@ test("modal: メッセージ ID が項目と違えば答えを送らず、古い
     { id: "msg-old" },
   );
   await s.approvals.handle(interaction);
-  assert.deepEqual(calls, ["update", "followUp"]);
-  assert.deepEqual(s.answered, []);
+  expect(calls).toStrictEqual(["update", "followUp"]);
+  expect(s.answered).toStrictEqual([]);
 });
 
 test("対応する処理が無い custom_id は warn を出して何も応答しない", async () => {
   const s = setup();
   const { interaction, calls } = buttonInteraction("unknown");
   await s.approvals.handle(interaction);
-  assert.deepEqual(calls, []);
+  expect(calls).toStrictEqual([]);
   const warn = s.logs().find((l) => l.severityText === "WARN");
-  assert.ok(warn);
-  assert.ok(!JSON.stringify(warn).includes("unknown"));
+  expect(warn).toBeTruthy();
+  expect(!JSON.stringify(warn).includes("unknown")).toBe(true);
 });
 
 test("input と comment は debug にだけ載せる", async () => {
@@ -605,12 +597,16 @@ test("input と comment は debug にだけ載せる", async () => {
   await flush();
   for (const log of s.logs().filter((l) => l.severityText !== "DEBUG")) {
     const text = JSON.stringify(log);
-    assert.ok(!text.includes("SECRET-INPUT"), text);
-    assert.ok(!text.includes("SECRET-COMMENT"), text);
-    assert.ok(!text.includes("k1"), text);
+    expect(!text.includes("SECRET-INPUT"), text).toBe(true);
+    expect(!text.includes("SECRET-COMMENT"), text).toBe(true);
+    expect(!text.includes("k1"), text).toBe(true);
   }
-  assert.ok(s.logs().some((l) => JSON.stringify(l).includes("SECRET-INPUT")));
-  assert.ok(s.logs().some((l) => JSON.stringify(l).includes("SECRET-COMMENT")));
+  expect(s.logs().some((l) => JSON.stringify(l).includes("SECRET-INPUT"))).toBe(
+    true,
+  );
+  expect(
+    s.logs().some((l) => JSON.stringify(l).includes("SECRET-COMMENT")),
+  ).toBe(true);
 });
 
 // 鍵を k1, k2, ... と順に発行する。
@@ -628,23 +624,25 @@ test("expire: 期限 + 60 秒を過ぎた項目を「結果を受け取れなか
   const s = await posted();
   s.approvals.expire(ORPHAN_AT.add({ milliseconds: 1 }));
   await flush();
-  assert.equal(s.edits.length, 1);
-  assert.equal(s.edits[0]?.messageId, "msg-1");
-  assert.deepEqual(s.edits[0]?.message.components, []);
-  assert.ok(
+  expect(s.edits.length).toBe(1);
+  expect(s.edits[0]?.messageId).toBe("msg-1");
+  expect(s.edits[0]?.message.components).toStrictEqual([]);
+  expect(
     s.edits[0]?.message.content.includes(
       "期限を過ぎた。結果は受け取れなかった。",
     ),
-  );
-  assert.ok(!s.edits[0]?.message.content.includes("期限が切れた。"));
+  ).toBe(true);
+  expect(!s.edits[0]?.message.content.includes("期限が切れた。")).toBe(true);
   const warn = s.logs().find((l) => l.severityText === "WARN");
-  assert.ok(warn);
-  assert.equal(warn.attributes["todaimori.approval.id"], "srv-1");
-  assert.equal(
-    warn.attributes["todaimori.approval.expires_at"],
+  expect(warn).toBeTruthy();
+  if (!warn) {
+    expect.unreachable();
+  }
+  expect(warn.attributes["todaimori.approval.id"]).toBe("srv-1");
+  expect(warn.attributes["todaimori.approval.expires_at"]).toBe(
     "2030-01-01T00:10:00Z",
   );
-  assert.equal(s.table.get("k1"), undefined);
+  expect(s.table.get("k1")).toBe(undefined);
 });
 
 test("expire: 期限 + 60 秒に達していない項目と、期限が読めない項目は触らない", async () => {
@@ -661,10 +659,10 @@ test("expire: 期限 + 60 秒に達していない項目と、期限が読めな
   s.approvals.expire(ORPHAN_AT);
   s.approvals.expire(Temporal.Instant.from("9999-12-31T00:00:00Z"));
   await flush();
-  assert.equal(s.edits.length, 1);
-  assert.equal(s.edits[0]?.messageId, "msg-1");
-  assert.equal(s.table.get("k1"), undefined);
-  assert.notEqual(s.table.get("k2"), undefined);
+  expect(s.edits.length).toBe(1);
+  expect(s.edits[0]?.messageId).toBe("msg-1");
+  expect(s.table.get("k1")).toBe(undefined);
+  expect(s.table.get("k2")).not.toBe(undefined);
 });
 
 test("expire: Temporal の上限に近い期限でも投げず、項目を閉じない", async () => {
@@ -674,12 +672,12 @@ test("expire: Temporal の上限に近い期限でも投げず、項目を閉じ
     { duplicate: false },
   );
   await flush();
-  assert.doesNotThrow(() =>
+  expect(() =>
     s.approvals.expire(Temporal.Instant.from("+275760-09-13T00:00:00Z")),
-  );
+  ).not.toThrow();
   await flush();
-  assert.equal(s.edits.length, 0);
-  assert.notEqual(s.table.get("k1"), undefined);
+  expect(s.edits.length).toBe(0);
+  expect(s.table.get("k1")).not.toBe(undefined);
 });
 
 test("expire: 質問の項目は触らない", async () => {
@@ -696,11 +694,8 @@ test("expire: 質問の項目は触らない", async () => {
   s.table.setMessageId(key, "msg-q");
   s.approvals.expire(ORPHAN_AT.add({ milliseconds: 1 }));
   await flush();
-  assert.deepEqual(
-    s.edits.map((edit) => edit.messageId),
-    ["msg-1"],
-  );
-  assert.notEqual(s.table.get(key), undefined);
+  expect(s.edits.map((edit) => edit.messageId)).toStrictEqual(["msg-1"]);
+  expect(s.table.get(key)).not.toBe(undefined);
 });
 
 test("expire: 書き換えが終わらない間は、見回りを重ねても書き換えを 1 回しか積まない", async () => {
@@ -718,11 +713,11 @@ test("expire: 書き換えが終わらない間は、見回りを重ねても書
   s.approvals.expire(ORPHAN_AT.add({ milliseconds: 1 }));
   s.approvals.expire(ORPHAN_AT.add({ milliseconds: 30_001 }));
   await flush();
-  assert.equal(editCalls, 1);
-  assert.equal(s.logs().filter((l) => l.severityText === "WARN").length, 1);
+  expect(editCalls).toBe(1);
+  expect(s.logs().filter((l) => l.severityText === "WARN").length).toBe(1);
   release();
   await flush();
-  assert.equal(s.table.get("k1"), undefined);
+  expect(s.table.get("k1")).toBe(undefined);
 });
 
 test("expire: 対応表から消えた鍵が再び登録されたら、見回りの対象に戻る", async () => {
@@ -734,8 +729,8 @@ test("expire: 対応表から消えた鍵が再び登録されたら、見回り
   });
   s.approvals.expire(ORPHAN_AT.add({ milliseconds: 1 }));
   await flush();
-  assert.equal(editCalls, 1);
-  assert.equal(s.table.get("k1"), undefined);
+  expect(editCalls).toBe(1);
+  expect(s.table.get("k1")).toBe(undefined);
   // 鍵が消えたことを見回りで覚え直させる。
   s.approvals.expire(ORPHAN_AT.add({ milliseconds: 30_001 }));
   s.approvals.onEvent(requested(approval({ id: "srv-2" })), {
@@ -744,7 +739,7 @@ test("expire: 対応表から消えた鍵が再び登録されたら、見回り
   await flush();
   s.approvals.expire(ORPHAN_AT.add({ milliseconds: 60_001 }));
   await flush();
-  assert.equal(editCalls, 2);
+  expect(editCalls).toBe(2);
 });
 
 test("expire の後に同じ ID の rejected が届いても、何も起きない", async () => {
@@ -753,7 +748,7 @@ test("expire の後に同じ ID の rejected が届いても、何も起きな�
   await flush();
   s.approvals.onEvent(rejected(approval(), "expired"), { duplicate: false });
   await flush();
-  assert.equal(s.edits.length, 1);
+  expect(s.edits.length).toBe(1);
 });
 
 test("stop: 全項目を停止の表示に書き換え、部品を外して項目を消す", async () => {
@@ -767,13 +762,13 @@ test("stop: 全項目を停止の表示に書き換え、部品を外して項�
   await flush();
   s.approvals.stop();
   await flush();
-  assert.equal(s.edits.length, 2);
+  expect(s.edits.length).toBe(2);
   for (const edit of s.edits) {
-    assert.deepEqual(edit.message.components, []);
-    assert.ok(edit.message.content.includes(STOPPED_NOTICE));
+    expect(edit.message.components).toStrictEqual([]);
+    expect(edit.message.content.includes(STOPPED_NOTICE)).toBe(true);
   }
-  assert.equal(s.table.get("k1"), undefined);
-  assert.equal(s.table.get("k2"), undefined);
+  expect(s.table.get("k1")).toBe(undefined);
+  expect(s.table.get("k2")).toBe(undefined);
 });
 
 test("stop: messageId が未設定の項目では編集を呼ばない", async () => {
@@ -790,7 +785,7 @@ test("stop: messageId が未設定の項目では編集を呼ばない", async (
   });
   s.approvals.stop();
   await flush();
-  assert.deepEqual(s.edits, []);
+  expect(s.edits).toStrictEqual([]);
 });
 
 test("approval.requested: 投稿先の無い定期実行の承認は待たせずに自動で拒否する", async () => {
@@ -806,8 +801,8 @@ test("approval.requested: 投稿先の無い定期実行の承認は待たせず
     },
   );
   await flush();
-  assert.deepEqual(s.posts, []);
-  assert.deepEqual(s.answered, [
+  expect(s.posts).toStrictEqual([]);
+  expect(s.answered).toStrictEqual([
     {
       id: "srv-1",
       json: {
@@ -832,7 +827,7 @@ test("approval.requested: 再現の承認でも投稿先の無い定期実行な
     { duplicate: true },
   );
   await flush();
-  assert.equal(s.answered.length, 1);
+  expect(s.answered.length).toBe(1);
 });
 
 test("approval.requested: 自動で拒否するの送信に失敗しても投げずにログへ残す", async () => {
@@ -853,7 +848,7 @@ test("approval.requested: 自動で拒否するの送信に失敗しても投げ
     { duplicate: false },
   );
   await flush();
-  assert.ok(s.logs().some((l) => l.severityText === "ERROR"));
+  expect(s.logs().some((l) => l.severityText === "ERROR")).toBe(true);
 });
 
 test("approval.requested: ID に channel を持つ定期実行の承認はその channel へ投稿する", async () => {
@@ -870,6 +865,6 @@ test("approval.requested: ID に channel を持つ定期実行の承認はその
     { duplicate: false },
   );
   await flush();
-  assert.equal(s.posts[0]?.channelId, "555");
-  assert.deepEqual(s.answered, []);
+  expect(s.posts[0]?.channelId).toBe("555");
+  expect(s.answered).toStrictEqual([]);
 });

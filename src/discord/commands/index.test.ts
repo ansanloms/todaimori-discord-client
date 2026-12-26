@@ -1,33 +1,39 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import { todaimori } from "./index.ts";
 
 test("定義は todaimori で、サブコマンドは stop・restart・reset・status・scheduler・task・voice の 7 つだけである", () => {
-  assert.equal(todaimori.definition.name, "todaimori");
-  assert.deepEqual(
+  expect(todaimori.definition.name).toBe("todaimori");
+  expect(
     todaimori.definition.options?.map((option) => option.name),
-    ["stop", "restart", "reset", "status", "scheduler", "task", "voice"],
-  );
+  ).toStrictEqual([
+    "stop",
+    "restart",
+    "reset",
+    "status",
+    "scheduler",
+    "task",
+    "voice",
+  ]);
 });
 
 test("scheduler グループの配下は list と trigger である", () => {
   const group = todaimori.definition.options?.find(
     (option) => option.name === "scheduler",
   ) as { options: { name: string }[] };
-  assert.deepEqual(
-    group.options.map((option) => option.name),
-    ["list", "trigger"],
-  );
+  expect(group.options.map((option) => option.name)).toStrictEqual([
+    "list",
+    "trigger",
+  ]);
 });
 
 test("task グループの配下は list と run である", () => {
   const group = todaimori.definition.options?.find(
     (option) => option.name === "task",
   ) as { options: { name: string }[] };
-  assert.deepEqual(
-    group.options.map((option) => option.name),
-    ["list", "run"],
-  );
+  expect(group.options.map((option) => option.name)).toStrictEqual([
+    "list",
+    "run",
+  ]);
 });
 
 test("task run と scheduler trigger の name は autocomplete である", () => {
@@ -46,6 +52,6 @@ test("task run と scheduler trigger の name は autocomplete である", () =>
     ["scheduler", "trigger"],
   ]) {
     const option = subOf(group, sub)?.options.find((o) => o.name === "name");
-    assert.equal(option?.autocomplete, true, `${group} ${sub}`);
+    expect(option?.autocomplete, `${group} ${sub}`).toBe(true);
   }
 });

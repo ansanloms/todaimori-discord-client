@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import { createReloader } from "./reload.ts";
 import type { SyncResult } from "./server/schedulers.ts";
 import type { Settings } from "./settings/load.ts";
@@ -55,8 +54,8 @@ test("load が reject したら apply も sync も呼ばず、エラーの文を
 
   const outcome = await reloader.reload();
 
-  assert.deepEqual(outcome, { kind: "load-failed", message: "不備がある" });
-  assert.deepEqual(calls, ["load"]);
+  expect(outcome).toStrictEqual({ kind: "load-failed", message: "不備がある" });
+  expect(calls).toStrictEqual(["load"]);
 });
 
 test("成功したら apply、sync の順に呼び、結果と注意の文を返す", async () => {
@@ -64,8 +63,8 @@ test("成功したら apply、sync の順に呼び、結果と注意の文を返
 
   const outcome = await reloader.reload();
 
-  assert.deepEqual(calls, ["load", "apply", "sync"]);
-  assert.deepEqual(outcome, {
+  expect(calls).toStrictEqual(["load", "apply", "sync"]);
+  expect(outcome).toStrictEqual({
     kind: "done",
     settings,
     notices: ["注意"],
@@ -82,8 +81,8 @@ test("sync が reject しても apply は済んでおり、失敗の種別を返
 
   const outcome = await reloader.reload();
 
-  assert.deepEqual(calls, ["load", "apply", "sync"]);
-  assert.deepEqual(outcome, {
+  expect(calls).toStrictEqual(["load", "apply", "sync"]);
+  expect(outcome).toStrictEqual({
     kind: "sync-failed",
     settings,
     notices: ["注意"],
@@ -101,12 +100,12 @@ test("実行中の 2 回目の reload は、終わった後に 1 回だけ走る
   const first = reloader.reload();
   await new Promise((resolve) => setImmediate(resolve));
   const second = reloader.reload();
-  assert.equal(calls.filter((c) => c === "load").length, 1);
+  expect(calls.filter((c) => c === "load").length).toBe(1);
 
   gate.resolve(syncResult);
-  assert.equal((await first).kind, "done");
-  assert.equal((await second).kind, "done");
-  assert.equal(calls.filter((c) => c === "load").length, 2);
+  expect((await first).kind).toBe("done");
+  expect((await second).kind).toBe("done");
+  expect(calls.filter((c) => c === "load").length).toBe(2);
 });
 
 test("実行中の複数の reload は 1 回の追い実行にまとまり、全員が同じ結果を受け取る", async () => {
@@ -125,9 +124,9 @@ test("実行中の複数の reload は 1 回の追い実行にまとまり、全
   gate.resolve(syncResult);
   await first;
   const [ra, rb, rc] = await Promise.all([a, b, c]);
-  assert.equal(ra, rb);
-  assert.equal(rb, rc);
-  assert.equal(calls.filter((x) => x === "load").length, 2);
+  expect(ra).toBe(rb);
+  expect(rb).toBe(rc);
+  expect(calls.filter((x) => x === "load").length).toBe(2);
 });
 
 test("reload 中の sync は、終わった後に current() の最新値で走る", async () => {
@@ -151,13 +150,13 @@ test("reload 中の sync は、終わった後に current() の最新値で走�
   const running = reloader.reload();
   await new Promise((resolve) => setImmediate(resolve));
   const queued = reloader.sync();
-  assert.equal(synced.length, 1);
+  expect(synced.length).toBe(1);
 
   gate.resolve(syncResult);
   await running;
-  assert.deepEqual(await queued, syncResult);
-  assert.equal(synced.length, 2);
-  assert.equal(synced[1], latest);
+  expect(await queued).toStrictEqual(syncResult);
+  expect(synced.length).toBe(2);
+  expect(synced[1]).toBe(latest);
 });
 
 test("実行中の reload と sync が 1 つずつ溜まったら、reload、sync の順に走る", async () => {
@@ -174,7 +173,7 @@ test("実行中の reload と sync が 1 つずつ溜まったら、reload、syn
 
   gate.resolve(syncResult);
   await Promise.all([first, s, r]);
-  assert.deepEqual(calls, [
+  expect(calls).toStrictEqual([
     "load",
     "apply",
     "sync",
@@ -197,10 +196,10 @@ test("sync が reject したら呼び出し元に伝わり、キューは止ま�
     },
   });
 
-  await assert.rejects(reloader.sync(), /x/);
+  await expect(reloader.sync()).rejects.toThrow(/x/);
   fail = false;
-  assert.equal((await reloader.reload()).kind, "done");
-  assert.deepEqual(await reloader.sync(), syncResult);
+  expect((await reloader.reload()).kind).toBe("done");
+  expect(await reloader.sync()).toStrictEqual(syncResult);
 });
 
 test("失敗で終わった後も、次の reload は実行される", async () => {
@@ -214,7 +213,7 @@ test("失敗で終わった後も、次の reload は実行される", async () 
     },
   });
 
-  assert.equal((await reloader.reload()).kind, "sync-failed");
+  expect((await reloader.reload()).kind).toBe("sync-failed");
   fail = false;
-  assert.equal((await reloader.reload()).kind, "done");
+  expect((await reloader.reload()).kind).toBe("done");
 });

@@ -1,6 +1,5 @@
-import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { test } from "node:test";
+import { expect, onTestFinished, spyOn, test } from "bun:test";
 import { LoggerProvider } from "@opentelemetry/sdk-logs";
 import { createLogger, LOG_LEVELS, type LogLevel } from "./logger.ts";
 import { parseLogLine } from "./testing/logs.ts";
@@ -40,13 +39,16 @@ function setup(level: LogLevel = "DEBUG") {
 
 // 1 行 1 LogsData で、LogRecord が 1 件であることも確かめる。
 function raw(line: string | undefined) {
-  assert.ok(line !== undefined);
-  assert.ok(!line.includes("\n"));
+  expect(line !== undefined).toBe(true);
+  if (line === undefined) {
+    expect.unreachable();
+  }
+  expect(!line.includes("\n")).toBe(true);
   const data = JSON.parse(line) as RawLine;
-  assert.equal(data.resourceLogs.length, 1);
-  assert.equal(data.resourceLogs[0]?.scopeLogs.length, 1);
+  expect(data.resourceLogs.length).toBe(1);
+  expect(data.resourceLogs[0]?.scopeLogs.length).toBe(1);
   const records = data.resourceLogs[0]?.scopeLogs[0]?.logRecords ?? [];
-  assert.equal(records.length, 1);
+  expect(records.length).toBe(1);
   return { data, record: records[0] };
 }
 
@@ -75,9 +77,9 @@ test("1 行に LogsData を 1 つ、その中に LogRecord を 1 件出す", () 
   logger.info("始めた。");
   logger.info("続けた。");
 
-  assert.equal(lines.length, 2);
-  assert.equal(parseLogLine(lines[0] ?? "").body, "始めた。");
-  assert.equal(parseLogLine(lines[1] ?? "").body, "続けた。");
+  expect(lines.length).toBe(2);
+  expect(parseLogLine(lines[0] ?? "").body).toBe("始めた。");
+  expect(parseLogLine(lines[1] ?? "").body).toBe("続けた。");
   for (const line of lines) {
     raw(line);
   }
@@ -91,7 +93,7 @@ test("Issue #162 の形で出る (resource・scope・時刻・severity・body・
   });
 
   const { data, record } = raw(lines[0]);
-  assert.deepEqual(data.resourceLogs[0]?.resource, {
+  expect(data.resourceLogs[0]?.resource).toStrictEqual({
     attributes: [
       {
         key: "service.name",
@@ -99,23 +101,23 @@ test("Issue #162 の形で出る (resource・scope・時刻・severity・body・
       },
     ],
   });
-  assert.deepEqual(data.resourceLogs[0]?.scopeLogs[0]?.scope, {
+  expect(data.resourceLogs[0]?.scopeLogs[0]?.scope).toStrictEqual({
     name: "todaimori-discord-client",
   });
   const expected = FIXED.epochNanoseconds.toString();
-  assert.equal(record?.timeUnixNano, expected);
-  assert.equal(record?.observedTimeUnixNano, expected);
-  assert.equal(record?.severityNumber, 9);
-  assert.equal(record?.severityText, "INFO");
-  assert.deepEqual(record?.body, { stringValue: "要求を処理した。" });
-  assert.deepEqual(record?.attributes, [
+  expect(record?.timeUnixNano).toBe(expected);
+  expect(record?.observedTimeUnixNano).toBe(expected);
+  expect(record?.severityNumber).toBe(9);
+  expect(record?.severityText).toBe("INFO");
+  expect(record?.body).toStrictEqual({ stringValue: "要求を処理した。" });
+  expect(record?.attributes).toStrictEqual([
     {
       key: "todaimori.conversation.id",
       value: { stringValue: "discord:1" },
     },
     { key: "http.response.status_code", value: { intValue: 200 } },
   ]);
-  assert.deepEqual(Object.keys(record ?? {}).sort(), [
+  expect(Object.keys(record ?? {}).sort()).toStrictEqual([
     "attributes",
     "body",
     "observedTimeUnixNano",
@@ -132,18 +134,17 @@ test("水準ごとの severityNumber と severityText", () => {
   logger.info("m");
   logger.debug("m");
 
-  assert.deepEqual(
+  expect(
     lines.map((line) => {
       const log = parseLogLine(line);
       return [log.severityNumber, log.severityText];
     }),
-    [
-      [17, "ERROR"],
-      [13, "WARN"],
-      [9, "INFO"],
-      [5, "DEBUG"],
-    ],
-  );
+  ).toStrictEqual([
+    [17, "ERROR"],
+    [13, "WARN"],
+    [9, "INFO"],
+    [5, "DEBUG"],
+  ]);
 });
 
 test("下限より低い水準は出さず、下限以上は出す", () => {
@@ -160,11 +161,10 @@ test("下限より低い水準は出さず、下限以上は出す", () => {
     logger.info("m");
     logger.debug("m");
 
-    assert.deepEqual(
+    expect(
       lines.map((line) => parseLogLine(line).severityText),
-      expected[level],
       level,
-    );
+    ).toStrictEqual(expected[level]);
   }
 });
 
@@ -181,7 +181,7 @@ test("now を渡さなければ現在時刻を出す", () => {
   const after = Temporal.Now.instant().epochNanoseconds;
 
   const time = BigInt(raw(lines[0]).record?.timeUnixNano ?? "0");
-  assert.ok(time >= before && time <= after);
+  expect(time >= before && time <= after).toBe(true);
 });
 
 test("環境変数 OTEL_SERVICE_NAME が在れば service.name はそちらになり、scope の名前は変わらない", () => {
@@ -190,11 +190,10 @@ test("環境変数 OTEL_SERVICE_NAME が在れば service.name はそちらに�
     logger.info("m");
 
     const { data } = raw(lines[0]);
-    assert.deepEqual(data.resourceLogs[0]?.resource.attributes, [
+    expect(data.resourceLogs[0]?.resource.attributes).toStrictEqual([
       { key: "service.name", value: { stringValue: "x" } },
     ]);
-    assert.equal(
-      data.resourceLogs[0]?.scopeLogs[0]?.scope.name,
+    expect(data.resourceLogs[0]?.scopeLogs[0]?.scope.name).toBe(
       "todaimori-discord-client",
     );
   });
@@ -205,11 +204,10 @@ test("OTEL_SERVICE_NAME が空文字なら既定の service.name になる", () 
     const { lines, logger } = setup();
     logger.info("m");
 
-    assert.equal(
+    expect(
       raw(lines[0]).data.resourceLogs[0]?.resource.attributes[0]?.value
         .stringValue,
-      "todaimori-discord-client",
-    );
+    ).toBe("todaimori-discord-client");
   });
 });
 
@@ -220,7 +218,7 @@ test("整数は intValue、小数は doubleValue で出る", () => {
     "todaimori.discord.post.piece_count": 1.5,
   });
 
-  assert.deepEqual(raw(lines[0]).record?.attributes, [
+  expect(raw(lines[0]).record?.attributes).toStrictEqual([
     { key: "todaimori.discord.shard.id", value: { intValue: 3 } },
     { key: "todaimori.discord.post.piece_count", value: { doubleValue: 1.5 } },
   ]);
@@ -235,7 +233,7 @@ test("NaN・Infinity と安全な整数の範囲を超える整数は、文字�
     "todaimori.discord.post.skipped_count": 2 ** 53 - 1,
   });
 
-  assert.deepEqual(raw(lines[0]).record?.attributes, [
+  expect(raw(lines[0]).record?.attributes).toStrictEqual([
     { key: "todaimori.discord.shard.id", value: { stringValue: "NaN" } },
     {
       key: "todaimori.discord.gateway.close_code",
@@ -260,7 +258,7 @@ test("undefined と null は属性にしない", () => {
     "todaimori.discord.channel.id": "c1",
   });
 
-  assert.deepEqual(attributesOf(lines[0]), {
+  expect(attributesOf(lines[0])).toStrictEqual({
     "todaimori.discord.channel.id": "c1",
   });
 });
@@ -274,9 +272,8 @@ test("上限を超える文字列は切って印を付け、上限内の文字�
   });
 
   const attributes = attributesOf(lines[0]);
-  assert.equal(attributes["todaimori.message.text"], exact);
-  assert.match(
-    String(attributes["todaimori.failure.detail"]),
+  expect(attributes["todaimori.message.text"]).toBe(exact);
+  expect(String(attributes["todaimori.failure.detail"])).toMatch(
     /^d{10000}\.\.\. 10000 more characters$/,
   );
 });
@@ -287,14 +284,14 @@ test("Error は exception.type・message・stacktrace に開き、err という�
   logger.error("m", { err: failure, "todaimori.conversation.id": "c1" });
 
   const attributes = attributesOf(lines[0]);
-  assert.equal(attributes["exception.type"], "TypeError");
-  assert.equal(attributes["exception.message"], "上");
-  assert.equal(attributes["exception.stacktrace"], failure.stack);
-  assert.equal(attributes["todaimori.conversation.id"], "c1");
-  assert.equal("err" in attributes, false);
-  assert.equal("todaimori.exception.properties" in attributes, false);
-  assert.equal("todaimori.exception.cause" in attributes, false);
-  assert.equal("todaimori.exception.errors" in attributes, false);
+  expect(attributes["exception.type"]).toBe("TypeError");
+  expect(attributes["exception.message"]).toBe("上");
+  expect(attributes["exception.stacktrace"]).toBe(failure.stack);
+  expect(attributes["todaimori.conversation.id"]).toBe("c1");
+  expect("err" in attributes).toBe(false);
+  expect("todaimori.exception.properties" in attributes).toBe(false);
+  expect("todaimori.exception.cause" in attributes).toBe(false);
+  expect("todaimori.exception.errors" in attributes).toBe(false);
 });
 
 test("許可した 5 つの property は、string か有限の number のときだけ todaimori.exception.properties に載る", () => {
@@ -308,7 +305,9 @@ test("許可した 5 つの property は、string か有限の number のとき�
   });
   logger.error("m", { err: failure });
 
-  assert.deepEqual(attributesOf(lines[0])["todaimori.exception.properties"], {
+  expect(
+    attributesOf(lines[0])["todaimori.exception.properties"],
+  ).toStrictEqual({
     code: "E_X",
     status: 500,
     errno: -2,
@@ -329,10 +328,12 @@ test("許可した名前でも、object・boolean・null・非有限の number �
     }),
   });
 
-  assert.deepEqual(attributesOf(lines[0])["todaimori.exception.properties"], {
+  expect(
+    attributesOf(lines[0])["todaimori.exception.properties"],
+  ).toStrictEqual({
     method: "GET",
   });
-  assert.ok(!lines[0]?.includes("OBJECT-SECRET"));
+  expect(!lines[0]?.includes("OBJECT-SECRET")).toBe(true);
 });
 
 test("載せる property が無ければ todaimori.exception.properties を出さない", () => {
@@ -343,7 +344,7 @@ test("載せる property が無ければ todaimori.exception.properties を出�
   });
 
   for (const line of lines) {
-    assert.equal("todaimori.exception.properties" in attributesOf(line), false);
+    expect("todaimori.exception.properties" in attributesOf(line)).toBe(false);
   }
 });
 
@@ -372,9 +373,9 @@ test("許可していない名前の property は、名前も値も行のどこ�
     "requestBody",
     "rawError",
   ]) {
-    assert.ok(!line.includes(word), word);
+    expect(!line.includes(word), word).toBe(true);
   }
-  assert.deepEqual(attributesOf(line)["todaimori.exception.properties"], {
+  expect(attributesOf(line)["todaimori.exception.properties"]).toStrictEqual({
     code: 50035,
   });
 });
@@ -401,9 +402,9 @@ test("cause と errors の中の Error にも、property の絞り込みが掛�
     string,
     unknown
   >[];
-  assert.deepEqual(cause.properties, { code: "E_IN" });
-  assert.deepEqual(errors[0]?.properties, { code: "E_IN" });
-  assert.ok(!(lines[0] ?? "").includes("SECRET"));
+  expect(cause.properties).toStrictEqual({ code: "E_IN" });
+  expect(errors[0]?.properties).toStrictEqual({ code: "E_IN" });
+  expect(!(lines[0] ?? "").includes("SECRET")).toBe(true);
 });
 
 test("cause の Error は type・message・stacktrace・properties・cause を持つ map になる", () => {
@@ -415,11 +416,11 @@ test("cause の Error は type・message・stacktrace・properties・cause を�
     string,
     unknown
   >;
-  assert.equal(value.type, "Error");
-  assert.equal(value.message, "内");
-  assert.equal(typeof value.stacktrace, "string");
-  assert.deepEqual(value.properties, { code: "ENOTFOUND" });
-  assert.equal("cause" in value, false);
+  expect(value.type).toBe("Error");
+  expect(value.message).toBe("内");
+  expect(typeof value.stacktrace).toBe("string");
+  expect(value.properties).toStrictEqual({ code: "ENOTFOUND" });
+  expect("cause" in value).toBe(false);
 });
 
 test("cause は 5 段まで開き、それより先の Error は文字列にする", () => {
@@ -438,9 +439,9 @@ test("cause は 5 段まで開き、それより先の Error は文字列にす�
     node = map.cause;
   }
   // d0 は err 自身。cause として開くのは d1〜d5 の 5 段で、d6 は文字列になる。
-  assert.deepEqual(messages, ["d1", "d2", "d3", "d4", "d5"]);
-  assert.equal(typeof node, "string");
-  assert.match(String(node), /d6/);
+  expect(messages).toStrictEqual(["d1", "d2", "d3", "d4", "d5"]);
+  expect(typeof node).toBe("string");
+  expect(String(node)).toMatch(/d6/);
 });
 
 test("Error でない cause は中身を開かず String(value) にし、undefined の cause は属性を出さない", () => {
@@ -466,14 +467,14 @@ test("Error でない cause は中身を開かず String(value) にし、undefin
   });
 
   const [a, b, c, d, e, f, g] = lines.map((line) => attributesOf(line));
-  assert.equal(a?.["todaimori.exception.cause"], "元");
-  assert.equal(b?.["todaimori.exception.cause"], "null");
-  assert.equal("todaimori.exception.cause" in (c ?? {}), false);
-  assert.equal("todaimori.exception.cause" in (d ?? {}), false);
-  assert.equal(e?.["todaimori.exception.cause"], "[object Object]");
-  assert.ok(!(lines[4] ?? "").includes("secret"));
-  assert.equal(f?.["todaimori.exception.cause"], "Symbol(sym)");
-  assert.equal(g?.["todaimori.exception.cause"], "[文字列にできない値]");
+  expect(a?.["todaimori.exception.cause"]).toBe("元");
+  expect(b?.["todaimori.exception.cause"]).toBe("null");
+  expect("todaimori.exception.cause" in (c ?? {})).toBe(false);
+  expect("todaimori.exception.cause" in (d ?? {})).toBe(false);
+  expect(e?.["todaimori.exception.cause"]).toBe("[object Object]");
+  expect(!(lines[4] ?? "").includes("secret")).toBe(true);
+  expect(f?.["todaimori.exception.cause"]).toBe("Symbol(sym)");
+  expect(g?.["todaimori.exception.cause"]).toBe("[文字列にできない値]");
 });
 
 test("AggregateError の errors は 10 個まで開き、超えた分は個数を文字列で残す", () => {
@@ -484,10 +485,10 @@ test("AggregateError の errors は 10 個まで開き、超えた分は個数�
   const value = attributesOf(lines[0])[
     "todaimori.exception.errors"
   ] as unknown[];
-  assert.equal(value.length, 11);
-  assert.equal((value[0] as Record<string, unknown>).message, "e0");
-  assert.equal((value[9] as Record<string, unknown>).message, "e9");
-  assert.equal(value[10], "... 2 more errors");
+  expect(value.length).toBe(11);
+  expect((value[0] as Record<string, unknown>).message).toBe("e0");
+  expect((value[9] as Record<string, unknown>).message).toBe("e9");
+  expect(value[10]).toBe("... 2 more errors");
 });
 
 test("AggregateError の errors がちょうど 10 個なら、個数の行を足さない", () => {
@@ -498,8 +499,8 @@ test("AggregateError の errors がちょうど 10 個なら、個数の行を�
   const value = attributesOf(lines[0])[
     "todaimori.exception.errors"
   ] as unknown[];
-  assert.equal(value.length, 10);
-  assert.equal((value[9] as Record<string, unknown>).message, "e9");
+  expect(value.length).toBe(10);
+  expect((value[9] as Record<string, unknown>).message).toBe("e9");
 });
 
 test("循環する cause でも投げず、1 行が出る", () => {
@@ -508,8 +509,8 @@ test("循環する cause でも投げず、1 行が出る", () => {
   const b = new Error("b", { cause: a });
   a.cause = b;
 
-  assert.doesNotThrow(() => logger.error("m", { err: a }));
-  assert.equal(lines.length, 1);
+  expect(() => logger.error("m", { err: a })).not.toThrow();
+  expect(lines.length).toBe(1);
 });
 
 test("err が Error でなければ、中身を開かず exception.message に常に文字列で入る", () => {
@@ -534,26 +535,22 @@ test("err が Error でなければ、中身を開かず exception.message に�
     },
   });
 
-  assert.deepEqual(
-    lines.map((line) => attributesOf(line)),
-    [
-      { "exception.message": "undefined" },
-      { "exception.message": "null" },
-      { "exception.message": "42" },
-      { "exception.message": "true" },
-      { "exception.message": "oops" },
-      { "exception.message": "[object Object]" },
-      { "exception.message": "Symbol(sym)" },
-      { "exception.message": "[文字列にできない値]" },
-    ],
-  );
-  assert.ok(!lines.join("").includes("secret"));
+  expect(lines.map((line) => attributesOf(line))).toStrictEqual([
+    { "exception.message": "undefined" },
+    { "exception.message": "null" },
+    { "exception.message": "42" },
+    { "exception.message": "true" },
+    { "exception.message": "oops" },
+    { "exception.message": "[object Object]" },
+    { "exception.message": "Symbol(sym)" },
+    { "exception.message": "[文字列にできない値]" },
+  ]);
+  expect(!lines.join("").includes("secret")).toBe(true);
   for (const line of lines) {
     const record = raw(line).record;
-    assert.deepEqual(
-      record?.attributes.map((a) => Object.keys(a.value)),
-      [["stringValue"]],
-    );
+    expect(record?.attributes.map((a) => Object.keys(a.value))).toStrictEqual([
+      ["stringValue"],
+    ]);
   }
 });
 
@@ -561,7 +558,7 @@ test("err という key が無ければ、exception の属性は出ない", () =
   const { lines, logger } = setup();
   logger.error("m", { "todaimori.conversation.id": "c1" });
 
-  assert.deepEqual(attributesOf(lines[0]), {
+  expect(attributesOf(lines[0])).toStrictEqual({
     "todaimori.conversation.id": "c1",
   });
 });
@@ -575,24 +572,24 @@ test("err 以外の key に在る Error は、exception.* に開かず文字列�
   logger.error("m", attributes);
 
   const out = attributesOf(lines[0]);
-  assert.equal(out["exception.message"], "a");
-  assert.match(String(out.other), /RangeError: b/);
+  expect(out["exception.message"]).toBe("a");
+  expect(String(out.other)).toMatch(/RangeError: b/);
 });
 
 test("err の getter が投げても、投げずに置き換えの文字列を exception.message に入れる", () => {
   const { lines, logger } = setup();
-  assert.doesNotThrow(() =>
+  expect(() =>
     logger.error("m", {
       get err(): string {
         throw new Error("boom");
       },
       "todaimori.conversation.id": "c1",
     }),
-  );
+  ).not.toThrow();
 
   const attributes = attributesOf(lines[0]);
-  assert.match(String(attributes["exception.message"]), /読めない値.*boom/);
-  assert.equal(attributes["todaimori.conversation.id"], "c1");
+  expect(String(attributes["exception.message"])).toMatch(/読めない値.*boom/);
+  expect(attributes["todaimori.conversation.id"]).toBe("c1");
 });
 
 test("write と now が投げても、ロガーは投げず、続く呼び出しは出る", () => {
@@ -611,11 +608,11 @@ test("write と now が投げても、ロガーは投げず、続く呼び出し
     },
   });
 
-  assert.doesNotThrow(() => logger.info("a"));
+  expect(() => logger.info("a")).not.toThrow();
   fail = false;
-  assert.doesNotThrow(() => logger.info("b"));
-  assert.equal(lines.length, 1);
-  assert.equal(parseLogLine(lines[0] ?? "").body, "b");
+  expect(() => logger.info("b")).not.toThrow();
+  expect(lines.length).toBe(1);
+  expect(parseLogLine(lines[0] ?? "").body).toBe("b");
 });
 
 test("直列化に失敗したら、ERROR の代わりの行を 1 行出す", () => {
@@ -623,39 +620,35 @@ test("直列化に失敗したら、ERROR の代わりの行を 1 行出す", ()
   // body が循環する object だと、直列化が投げる。型の上では渡せない値を、失敗を起こす手段として使う。
   const circular: Record<string, unknown> = { secret: "SECRET-VALUE" };
   circular.self = circular;
-  assert.doesNotThrow(() =>
+  expect(() =>
     logger.info(circular as unknown as string, {
       "todaimori.conversation.id": "ORIGINAL-ATTRIBUTE",
     }),
-  );
+  ).not.toThrow();
   logger.info("次の行。");
 
-  assert.equal(lines.length, 2);
+  expect(lines.length).toBe(2);
   const { data, record } = raw(lines[0]);
   const log = parseLogLine(lines[0] ?? "");
-  assert.equal(log.severityText, "ERROR");
-  assert.equal(log.severityNumber, 17);
-  assert.equal(log.body, "[object Object]");
-  assert.equal(
-    typeof log.attributes["todaimori.log.failure_message"],
-    "string",
-  );
-  assert.deepEqual(Object.keys(log.attributes), [
+  expect(log.severityText).toBe("ERROR");
+  expect(log.severityNumber).toBe(17);
+  expect(log.body).toBe("[object Object]");
+  expect(typeof log.attributes["todaimori.log.failure_message"]).toBe("string");
+  expect(Object.keys(log.attributes)).toStrictEqual([
     "todaimori.log.failure_message",
   ]);
-  assert.ok(!(lines[0] ?? "").includes("ORIGINAL-ATTRIBUTE"));
-  assert.ok(!(lines[0] ?? "").includes("SECRET-VALUE"));
-  assert.deepEqual(data.resourceLogs[0]?.resource.attributes, [
+  expect(!(lines[0] ?? "").includes("ORIGINAL-ATTRIBUTE")).toBe(true);
+  expect(!(lines[0] ?? "").includes("SECRET-VALUE")).toBe(true);
+  expect(data.resourceLogs[0]?.resource.attributes).toStrictEqual([
     { key: "service.name", value: { stringValue: "todaimori-discord-client" } },
   ]);
-  assert.equal(
-    data.resourceLogs[0]?.scopeLogs[0]?.scope.name,
+  expect(data.resourceLogs[0]?.scopeLogs[0]?.scope.name).toBe(
     "todaimori-discord-client",
   );
   const expected = FIXED.epochNanoseconds.toString();
-  assert.equal(record?.timeUnixNano, expected);
-  assert.equal(record?.observedTimeUnixNano, expected);
-  assert.equal(parseLogLine(lines[1] ?? "").body, "次の行。");
+  expect(record?.timeUnixNano).toBe(expected);
+  expect(record?.observedTimeUnixNano).toBe(expected);
+  expect(parseLogLine(lines[1] ?? "").body).toBe("次の行。");
 });
 
 test("emit が失敗する経路でも、文字列でない body は文字列にして代わりの行を 1 行出す", () => {
@@ -687,46 +680,46 @@ test("emit が失敗する経路でも、文字列でない body は文字列に
   const circular: Record<string, unknown> = { secret: "SECRET-VALUE" };
   circular.self = circular;
 
-  assert.doesNotThrow(() => logger.info(circular as unknown as string));
-  assert.doesNotThrow(() =>
+  expect(() => logger.info(circular as unknown as string)).not.toThrow();
+  expect(() =>
     logger.info({ nested: "SECRET-VALUE" } as unknown as string),
-  );
-  assert.doesNotThrow(() => logger.info("x".repeat(20_000)));
+  ).not.toThrow();
+  expect(() => logger.info("x".repeat(20_000))).not.toThrow();
 
-  assert.equal(lines.length, 3);
+  expect(lines.length).toBe(3);
   const [a, b, c] = lines.map((line) => parseLogLine(line));
-  assert.equal(a?.severityText, "ERROR");
-  assert.equal(a?.body, "[object Object]");
-  assert.equal(b?.body, "[object Object]");
-  assert.match(String(c?.body), /^x{10000}\.\.\. 10000 more characters$/);
+  expect(a?.severityText).toBe("ERROR");
+  expect(a?.body).toBe("[object Object]");
+  expect(b?.body).toBe("[object Object]");
+  expect(String(c?.body)).toMatch(/^x{10000}\.\.\. 10000 more characters$/);
   for (const line of lines) {
-    assert.equal(raw(line).record?.attributes.length, 1);
-    assert.ok(!line.includes("SECRET-VALUE"));
+    expect(raw(line).record?.attributes.length).toBe(1);
+    expect(!line.includes("SECRET-VALUE")).toBe(true);
   }
   // 代わりの行の時刻は、渡された時刻から取る。
-  assert.equal(
-    raw(lines[0]).record?.timeUnixNano,
+  expect(raw(lines[0]).record?.timeUnixNano).toBe(
     FIXED.epochNanoseconds.toString(),
   );
-  assert.match(
-    String(a?.attributes["todaimori.log.failure_message"]),
+  expect(String(a?.attributes["todaimori.log.failure_message"])).toMatch(
     /epochNanoseconds failed/,
   );
 });
 
-test("初期化に失敗したロガーは、呼び出しごとに ERROR の代わりの行を 1 行だけ出す", (t) => {
-  t.mock.method(LoggerProvider.prototype, "getLogger", () => {
-    throw new Error("setup");
-  });
+test("初期化に失敗したロガーは、呼び出しごとに ERROR の代わりの行を 1 行だけ出す", () => {
+  const spy = spyOn(LoggerProvider.prototype, "getLogger").mockImplementation(
+    () => {
+      throw new Error("setup");
+    },
+  );
+  onTestFinished(() => spy.mockRestore());
   const { lines, logger } = setup();
 
-  assert.doesNotThrow(() => logger.info("x"));
+  expect(() => logger.info("x")).not.toThrow();
 
-  assert.equal(lines.length, 1);
+  expect(lines.length).toBe(1);
   const log = parseLogLine(lines[0] ?? "");
-  assert.equal(log.severityText, "ERROR");
-  assert.match(
-    String(log.attributes["todaimori.log.failure_message"]),
+  expect(log.severityText).toBe("ERROR");
+  expect(String(log.attributes["todaimori.log.failure_message"])).toMatch(
     /setup/,
   );
 });
@@ -738,7 +731,7 @@ test("既定の出力先でロガーを作ると stdout の error を受け、�
   createLogger({ level: "ERROR" });
 
   const after = process.stdout.listenerCount("error");
-  assert.ok(after - before <= 1);
+  expect(after - before <= 1).toBe(true);
 });
 
 test("標準出力の読み手が閉じても、プロセスは落ちない", async () => {
@@ -770,10 +763,10 @@ test("標準出力の読み手が閉じても、プロセスは落ちない", as
     },
   );
 
-  assert.ok(!stderr.includes("Unhandled 'error' event"), stderr);
-  assert.equal(signal, null);
-  assert.equal(code, 0, stderr);
-});
+  expect(!stderr.includes("Unhandled 'error' event"), stderr).toBe(true);
+  expect(signal).toBe(null);
+  expect(code, stderr).toBe(0);
+}, 35_000);
 
 test("epochNanoseconds が常に投げる時刻でも、代わりの行を 1 行出して投げない", () => {
   const brokenInstant = (): Temporal.Instant => {
@@ -796,7 +789,7 @@ test("epochNanoseconds が常に投げる時刻でも、代わりの行を 1 行
     now: brokenInstant,
   });
 
-  assert.doesNotThrow(() => logger.info("x"));
-  assert.equal(lines.length, 1);
-  assert.equal(parseLogLine(lines[0] ?? "")?.body, "x");
+  expect(() => logger.info("x")).not.toThrow();
+  expect(lines.length).toBe(1);
+  expect(parseLogLine(lines[0] ?? "")?.body).toBe("x");
 });

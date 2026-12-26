@@ -1,13 +1,12 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import { messageOf } from "./error-message.ts";
 
 test("Error は message を返す", () => {
-  assert.equal(messageOf(new Error("失敗")), "失敗");
+  expect(messageOf(new Error("失敗"))).toBe("失敗");
 });
 
 test("Error 以外は文字列にする", () => {
-  assert.equal(messageOf("文字列"), "文字列");
-  assert.equal(messageOf(42), "42");
-  assert.equal(messageOf(undefined), "undefined");
+  expect(messageOf("文字列")).toBe("文字列");
+  expect(messageOf(42)).toBe("42");
+  expect(messageOf(undefined)).toBe("undefined");
 });

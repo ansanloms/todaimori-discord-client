@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { expect, mock, test } from "bun:test";
 import { restart } from "./restart.ts";
 import { fakeInteraction, setupCommand } from "./fixture.ts";
 
@@ -8,19 +7,19 @@ test("再起動する旨を返し、応答を送り終えた後に restart を 1
   const { interaction, editReply } = fakeInteraction({
     subcommand: "restart",
   });
-  editReply.mock.mockImplementation(async () => {
+  editReply.mockImplementation(async () => {
     order.push("editReply");
   });
-  const restartEnv = mock.fn(() => {
+  const restartEnv = mock(() => {
     order.push("restart");
   });
   const { handle } = setupCommand(restart, { restart: restartEnv });
 
   await handle(interaction);
 
-  assert.deepEqual(editReply.mock.calls[0].arguments[0], {
+  expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "再起動する。",
   });
-  assert.equal(restartEnv.mock.callCount(), 1);
-  assert.deepEqual(order, ["editReply", "restart"]);
+  expect(restartEnv.mock.calls.length).toBe(1);
+  expect(order).toStrictEqual(["editReply", "restart"]);
 });

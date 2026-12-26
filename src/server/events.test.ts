@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { expect, jest, test } from "bun:test";
 import type { ServerEvent } from "@ansanloms/todaimori-server";
 import { parseServerEvent, subscribeEvents } from "./events.ts";
 import { createLogger } from "../logger.ts";
@@ -8,8 +7,8 @@ import type { ParsedLog } from "../testing/logs.ts";
 
 const encoder = new TextEncoder();
 
-// 時間は mock.timers で進める。実時間の sleep には頼らない。
-// setImmediate は mock の対象外なので、stream の連鎖が進み切るまでの待ちに使う。
+// 時間は fake timer で進める。実時間の sleep には頼らない。
+// setImmediate は fake timer の対象外なので、stream の連鎖が進み切るまでの待ちに使う。
 const flush = async () => {
   for (let i = 0; i < 10; i++) {
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -17,7 +16,7 @@ const flush = async () => {
 };
 
 const tick = async (ms: number) => {
-  mock.timers.tick(ms);
+  jest.advanceTimersByTime(ms);
   await flush();
 };
 
@@ -83,11 +82,11 @@ const retryReasons = (logs: ParsedLog[]) =>
 
 // タイマーを差し替えて body を走らせ、必ず元に戻す。
 async function withEnv(body: () => Promise<void>) {
-  mock.timers.enable({ apis: ["setTimeout"] });
+  jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     await body();
   } finally {
-    mock.timers.reset();
+    jest.useRealTimers();
   }
 }
 
@@ -107,60 +106,58 @@ test("parseServerEvent: 有効なイベントを返す", () => {
     silent,
   );
 
-  assert.equal(event?.type, "conversation.idle");
+  expect(event?.type).toBe("conversation.idle");
 });
 
 test("parseServerEvent: 読めない値は undefined を返し、warn を出す", () => {
   const { logger, logs } = collectingLogger("WARN");
   const inputs = ["{", '{"id":"x"}', "null", "1", "[]", '"text"', '{"type":1}'];
   for (const data of inputs) {
-    assert.equal(parseServerEvent(data, logger), undefined, data);
+    expect(parseServerEvent(data, logger), data).toBe(undefined);
   }
 
-  assert.equal(logs().length, inputs.length);
-  assert.ok(logs().every((log) => log.severityText === "WARN"));
+  expect(logs().length).toBe(inputs.length);
+  expect(logs().every((log) => log.severityText === "WARN")).toBe(true);
 });
 
 test("parseServerEvent: WARN の行に入力の断片を出さず、長さだけを載せる", () => {
   const { logger, lines, logs } = collectingLogger("WARN");
 
-  assert.equal(parseServerEvent("SECRET-REPLY-BODY", logger), undefined);
+  expect(parseServerEvent("SECRET-REPLY-BODY", logger)).toBe(undefined);
 
-  assert.equal(logs().length, 1);
+  expect(logs().length).toBe(1);
   const [log] = logs();
-  assert.equal(log?.severityText, "WARN");
-  assert.equal(log?.attributes["todaimori.event.data_length"], 17);
-  assert.ok(
+  expect(log?.severityText).toBe("WARN");
+  expect(log?.attributes["todaimori.event.data_length"]).toBe(17);
+  expect(
     Object.keys(log?.attributes ?? {}).every(
       (key) => !key.startsWith("exception."),
     ),
-  );
-  assert.ok(lines.every((line) => !line.includes("SECRET")));
+  ).toBe(true);
+  expect(lines.every((line) => !line.includes("SECRET"))).toBe(true);
 });
 
 test("parseServerEvent: 例外は DEBUG の行にだけ載る", () => {
   const { logger, byLevel } = collectingLogger("DEBUG");
 
-  assert.equal(parseServerEvent("SECRET-REPLY-BODY", logger), undefined);
+  expect(parseServerEvent("SECRET-REPLY-BODY", logger)).toBe(undefined);
 
   const debugLogs = byLevel("DEBUG");
-  assert.equal(debugLogs.length, 1);
-  assert.ok(debugLogs[0]?.attributes["exception.message"]);
+  expect(debugLogs.length).toBe(1);
+  expect(debugLogs[0]?.attributes["exception.message"]).toBeTruthy();
   const warnLogs = byLevel("WARN");
-  assert.equal(warnLogs.length, 1);
-  assert.ok(
+  expect(warnLogs.length).toBe(1);
+  expect(
     Object.keys(warnLogs[0]?.attributes ?? {}).every(
       (key) => !key.startsWith("exception."),
     ),
-  );
+  ).toBe(true);
 });
 
 test("parseServerEvent: 未知の種別とプロトタイプ上のキーは undefined を返す", () => {
   for (const type of ["unknown.type", "toString", "constructor", "__proto__"]) {
-    assert.equal(
-      parseServerEvent(JSON.stringify({ type }), silent),
+    expect(parseServerEvent(JSON.stringify({ type }), silent), type).toBe(
       undefined,
-      type,
     );
   }
 });
@@ -174,11 +171,11 @@ test("subscribeEvents: 有効なイベントを onEvent に渡し、Accept を�
     s.push(eventData("conversation.idle") + eventData("failure"));
     await flush();
 
-    assert.deepEqual(
-      h.events.map((e) => e.type),
-      ["conversation.idle", "failure"],
-    );
-    assert.equal(h.calls[0]?.url, "http://server.test/events");
+    expect(h.events.map((e) => e.type)).toStrictEqual([
+      "conversation.idle",
+      "failure",
+    ]);
+    expect(h.calls[0]?.url).toBe("http://server.test/events");
     await sub.close();
   });
 });
@@ -192,7 +189,7 @@ test("subscribeEvents: コメント行だけでは onEvent が呼ばれない", 
     s.push(": keep-alive\n\n");
     await flush();
 
-    assert.equal(h.events.length, 0);
+    expect(h.events.length).toBe(0);
     await sub.close();
   });
 });
@@ -208,11 +205,8 @@ test("subscribeEvents: 未知の種別は無視し、不正な JSON は読み飛
     s.push(eventData("failure"));
     await flush();
 
-    assert.deepEqual(
-      h.events.map((e) => e.type),
-      ["failure"],
-    );
-    assert.equal(h.calls.length, 1);
+    expect(h.events.map((e) => e.type)).toStrictEqual(["failure"]);
+    expect(h.calls.length).toBe(1);
     await sub.close();
   });
 });
@@ -228,11 +222,11 @@ test("subscribeEvents: 割れて届いたイベントは 1 回だけ渡す", asy
     await flush();
     s.push(text.slice(7, 20));
     await flush();
-    assert.equal(h.events.length, 0);
+    expect(h.events.length).toBe(0);
     s.push(text.slice(20));
     await flush();
 
-    assert.equal(h.events.length, 1);
+    expect(h.events.length).toBe(1);
     await sub.close();
   });
 });
@@ -246,13 +240,13 @@ test("subscribeEvents: stream が終わったら繋ぎ直す", async () => {
     await flush();
     first.end();
     await flush();
-    assert.equal(h.calls.length, 1);
+    expect(h.calls.length).toBe(1);
     await tick(100);
 
-    assert.equal(h.calls.length, 2);
+    expect(h.calls.length).toBe(2);
     second.push(eventData("failure"));
     await flush();
-    assert.equal(h.events.length, 1);
+    expect(h.events.length).toBe(1);
     await sub.close();
   });
 });
@@ -267,8 +261,8 @@ test("subscribeEvents: 読み取りの失敗で繋ぎ直す", async () => {
     await flush();
     await tick(100);
 
-    assert.equal(h.calls.length, 2);
-    assert.deepEqual(retryReasons(h.logs()), ["reset"]);
+    expect(h.calls.length).toBe(2);
+    expect(retryReasons(h.logs())).toStrictEqual(["reset"]);
     await sub.close();
   });
 });
@@ -278,12 +272,12 @@ test("subscribeEvents: fetch が reject したら繋ぎ直し、onOpen は呼ば
     const h = createHarness([rejects, open(sse())]);
     const sub = subscribeEvents(h.options);
     await flush();
-    assert.equal(h.calls.length, 1);
-    assert.deepEqual(h.opened, []);
+    expect(h.calls.length).toBe(1);
+    expect(h.opened).toStrictEqual([]);
     await tick(100);
 
-    assert.equal(h.calls.length, 2);
-    assert.deepEqual(h.opened, [2]);
+    expect(h.calls.length).toBe(2);
+    expect(h.opened).toStrictEqual([2]);
     await sub.close();
   });
 });
@@ -300,11 +294,11 @@ test("subscribeEvents: status が 200 以外なら繋ぎ直し、onOpen は呼�
     ]);
     const sub = subscribeEvents(h.options);
     await flush();
-    assert.deepEqual(h.opened, []);
+    expect(h.opened).toStrictEqual([]);
     await tick(100);
 
-    assert.equal(h.calls.length, 2);
-    assert.deepEqual(h.opened, [2]);
+    expect(h.calls.length).toBe(2);
+    expect(h.opened).toStrictEqual([2]);
     await sub.close();
   });
 });
@@ -318,10 +312,10 @@ test("subscribeEvents: Content-Type が違えば繋ぎ直し、onOpen は呼ば�
     ]);
     const sub = subscribeEvents(h.options);
     await flush();
-    assert.deepEqual(h.opened, []);
+    expect(h.opened).toStrictEqual([]);
     await tick(100);
 
-    assert.equal(h.calls.length, 2);
+    expect(h.calls.length).toBe(2);
     await sub.close();
   });
 });
@@ -332,14 +326,14 @@ test("subscribeEvents: 無通信が idleTimeoutMs を超えたら繋ぎ直す", 
     const sub = subscribeEvents(h.options);
     await flush();
     await tick(999);
-    assert.equal(h.calls.length, 1);
+    expect(h.calls.length).toBe(1);
     await tick(1);
-    assert.equal(h.calls[0]?.signal?.aborted, true);
-    assert.equal(h.calls.length, 1);
+    expect(h.calls[0]?.signal?.aborted).toBe(true);
+    expect(h.calls.length).toBe(1);
     await tick(100);
 
-    assert.equal(h.calls.length, 2);
-    assert.deepEqual(retryReasons(h.logs()), ["1000ms 無通信だった"]);
+    expect(h.calls.length).toBe(2);
+    expect(retryReasons(h.logs())).toStrictEqual(["1000ms 無通信だった"]);
     await sub.close();
   });
 });
@@ -356,8 +350,8 @@ test("subscribeEvents: keep-alive が届いている間は無通信とみなさ�
       await flush();
     }
 
-    assert.equal(h.calls.length, 1);
-    assert.equal(h.calls[0]?.signal?.aborted, false);
+    expect(h.calls.length).toBe(1);
+    expect(h.calls[0]?.signal?.aborted).toBe(false);
     await sub.close();
   });
 });
@@ -376,7 +370,7 @@ test("subscribeEvents: 間隔は倍になり、上限で止まり、バイト列
     ]);
     const sub = subscribeEvents(h.options);
     await flush();
-    assert.equal(h.calls.length, 1);
+    expect(h.calls.length).toBe(1);
 
     // 待ちは 100, 200, 300 (上限), 300。
     for (const [wait, expected] of [
@@ -386,17 +380,17 @@ test("subscribeEvents: 間隔は倍になり、上限で止まり、バイト列
       [300, 5],
     ] as const) {
       await tick(wait - 1);
-      assert.equal(h.calls.length, expected - 1, `${wait} の手前`);
+      expect(h.calls.length, `${wait} の手前`).toBe(expected - 1);
       await tick(1);
-      assert.equal(h.calls.length, expected, `${wait} の後`);
+      expect(h.calls.length, `${wait} の後`).toBe(expected);
     }
 
     // 5 回目の次の待ちは上限の 300。そこで接続が成立する。
     await tick(299);
-    assert.equal(h.calls.length, 5);
+    expect(h.calls.length).toBe(5);
     await tick(1);
-    assert.equal(h.calls.length, 6);
-    assert.deepEqual(h.opened, [6]);
+    expect(h.calls.length).toBe(6);
+    expect(h.opened).toStrictEqual([6]);
 
     // バイト列を受け取った後に切れたら、待ちは initialRetryMs に戻る。
     established.push(": keep-alive\n\n");
@@ -404,9 +398,9 @@ test("subscribeEvents: 間隔は倍になり、上限で止まり、バイト列
     established.end();
     await flush();
     await tick(99);
-    assert.equal(h.calls.length, 6);
+    expect(h.calls.length).toBe(6);
     await tick(1);
-    assert.equal(h.calls.length, 7);
+    expect(h.calls.length).toBe(7);
     await sub.close();
   });
 });
@@ -418,7 +412,7 @@ test("subscribeEvents: 受信中の close() でループが止まり、以降は
     const sub = subscribeEvents(h.options);
     await flush();
     await sub.close();
-    assert.equal(h.calls[0]?.signal?.aborted, true);
+    expect(h.calls[0]?.signal?.aborted).toBe(true);
     try {
       s.push(eventData("failure"));
     } catch {
@@ -426,8 +420,8 @@ test("subscribeEvents: 受信中の close() でループが止まり、以降は
     }
     await tick(10_000);
 
-    assert.equal(h.calls.length, 1);
-    assert.equal(h.events.length, 0);
+    expect(h.calls.length).toBe(1);
+    expect(h.events.length).toBe(0);
   });
 });
 
@@ -439,8 +433,8 @@ test("subscribeEvents: 再接続の待機中の close() でも止まる", async 
     await sub.close();
     await tick(10_000);
 
-    assert.equal(h.calls.length, 1);
-    assert.deepEqual(h.opened, []);
+    expect(h.calls.length).toBe(1);
+    expect(h.opened).toStrictEqual([]);
   });
 });
 
@@ -457,9 +451,9 @@ test("subscribeEvents: fetch の応答待ち中の close() でも止まる", asy
     respond(sse().response());
     await tick(10_000);
 
-    assert.equal(h.calls.length, 1);
-    assert.deepEqual(h.opened, []);
-    assert.equal(h.events.length, 0);
+    expect(h.calls.length).toBe(1);
+    expect(h.opened).toStrictEqual([]);
+    expect(h.events.length).toBe(0);
   });
 });
 
@@ -495,11 +489,8 @@ test("subscribeEvents: onEvent が例外を投げても次のイベントが渡�
     s.push(eventData("failure") + eventData("conversation.idle"));
     await flush();
 
-    assert.deepEqual(
-      h.events.map((e) => e.type),
-      ["conversation.idle"],
-    );
-    assert.equal(h.calls.length, 1);
+    expect(h.events.map((e) => e.type)).toStrictEqual(["conversation.idle"]);
+    expect(h.calls.length).toBe(1);
     await sub.close();
   });
 });
@@ -523,8 +514,8 @@ test("subscribeEvents: onOpen が例外を投げてもイベントが渡る", as
     s.push(eventData("failure"));
     await flush();
 
-    assert.equal(h.events.length, 1);
-    assert.equal(h.calls.length, 1);
+    expect(h.events.length).toBe(1);
+    expect(h.calls.length).toBe(1);
     await sub.close();
   });
 });
@@ -545,7 +536,7 @@ test("subscribeEvents: 成立してすぐ終わる接続が続くと、間隔が
     ]);
     const sub = subscribeEvents(h.options);
     await flush();
-    assert.equal(h.calls.length, 1);
+    expect(h.calls.length).toBe(1);
 
     // 待ちは 100, 200, 300 (上限), 300。onOpen は成立のたびに呼ばれる。
     for (const [wait, expected] of [
@@ -555,11 +546,11 @@ test("subscribeEvents: 成立してすぐ終わる接続が続くと、間隔が
       [300, 5],
     ] as const) {
       await tick(wait - 1);
-      assert.equal(h.calls.length, expected - 1, `${wait} の手前`);
+      expect(h.calls.length, `${wait} の手前`).toBe(expected - 1);
       await tick(1);
-      assert.equal(h.calls.length, expected, `${wait} の後`);
+      expect(h.calls.length, `${wait} の後`).toBe(expected);
     }
-    assert.deepEqual(h.opened, [1, 2, 3, 4, 5]);
+    expect(h.opened).toStrictEqual([1, 2, 3, 4, 5]);
     await sub.close();
   });
 });
@@ -579,24 +570,24 @@ test("subscribeEvents: バイト列を 1 つでも受け取った接続の後は
     await flush();
     await tick(100);
     await tick(200);
-    assert.equal(h.calls.length, 3);
+    expect(h.calls.length).toBe(3);
     // 3 回目の接続でバイト列を受け取ってから切れる。待ちは 400 ではなく initialRetryMs に戻る。
     first.push(": keep-alive\n\n");
     await flush();
     first.end();
     await flush();
     await tick(99);
-    assert.equal(h.calls.length, 3);
+    expect(h.calls.length).toBe(3);
     await tick(1);
-    assert.equal(h.calls.length, 4);
+    expect(h.calls.length).toBe(4);
 
     // 何も届かずに切れた次の待ちは 2 倍の 200 になる。
     second.end();
     await flush();
     await tick(199);
-    assert.equal(h.calls.length, 4);
+    expect(h.calls.length).toBe(4);
     await tick(1);
-    assert.equal(h.calls.length, 5);
+    expect(h.calls.length).toBe(5);
     await sub.close();
   });
 });
@@ -611,7 +602,7 @@ test("subscribeEvents: 成立した接続が 2 回あれば onOpen が 2 回呼�
     await flush();
     await tick(100);
 
-    assert.deepEqual(h.opened, [1, 2]);
+    expect(h.opened).toStrictEqual([1, 2]);
     await sub.close();
   });
 });
@@ -625,14 +616,14 @@ test("subscribeEvents: fetch が idleTimeoutMs の間解決しなければ abort
     const sub = subscribeEvents(h.options);
     await flush();
     await tick(999);
-    assert.equal(h.calls[0]?.signal?.aborted, false);
+    expect(h.calls[0]?.signal?.aborted).toBe(false);
     await tick(1);
-    assert.equal(h.calls[0]?.signal?.aborted, true);
-    assert.deepEqual(h.opened, []);
+    expect(h.calls[0]?.signal?.aborted).toBe(true);
+    expect(h.opened).toStrictEqual([]);
     await tick(100);
 
-    assert.equal(h.calls.length, 2);
-    assert.deepEqual(h.opened, [2]);
+    expect(h.calls.length).toBe(2);
+    expect(h.opened).toStrictEqual([2]);
     await sub.close();
   });
 });
@@ -648,7 +639,7 @@ test("subscribeEvents: 大文字を含む Content-Type でも接続が成立す�
     const sub = subscribeEvents(h.options);
     await flush();
 
-    assert.deepEqual(h.opened, [1]);
+    expect(h.opened).toStrictEqual([1]);
     await sub.close();
   });
 });
@@ -668,13 +659,13 @@ test("subscribeEvents: 切断のたびに onClose が呼ばれ、onOpen に至�
       },
     });
     await flush();
-    assert.deepEqual(closed, []);
+    expect(closed).toStrictEqual([]);
     first.end();
     await flush();
-    assert.deepEqual(closed, [1]);
+    expect(closed).toStrictEqual([1]);
     await tick(100);
-    assert.deepEqual(h.opened, [1]);
-    assert.deepEqual(closed, [1, 2]);
+    expect(h.opened).toStrictEqual([1]);
+    expect(closed).toStrictEqual([1, 2]);
     await sub.close();
   });
 });
@@ -695,6 +686,6 @@ test("subscribeEvents: close() で止めたときは onClose を呼ばない", a
     await flush();
     await sub.close();
     await tick(10_000);
-    assert.equal(closed, 0);
+    expect(closed).toBe(0);
   });
 });

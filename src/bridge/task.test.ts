@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import type { ServerEvent } from "../server/events.ts";
 import { createTaskBridge } from "./task.ts";
 import type { TaskRunResult } from "./task.ts";
@@ -98,7 +97,7 @@ function setup(
   ) => {
     inflight += 1;
     try {
-      const request = new Request(input, init);
+      const request = new Request(input as Request, init);
       const method = request.method as Method;
       const text = await request.text();
       calls.push({
@@ -117,7 +116,7 @@ function setup(
     } finally {
       inflight -= 1;
     }
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   const api = createApi("http://server.test", { fetch: fetchFn });
   const sender = createSender({ api, logger });
   const bridge = createTaskBridge({
@@ -162,19 +161,19 @@ test("channel で打つと、その channel を届け先にした会話へ PUT�
 
   const result = await bridge.run("review", channelPlace);
 
-  assert.deepEqual(result, { kind: "ok" });
-  assert.deepEqual(summary(calls), [
+  expect(result).toStrictEqual({ kind: "ok" });
+  expect(summary(calls)).toStrictEqual([
     `PUT /conversations/d:task:${runId(1)}:555:review`,
     `POST /conversations/d:task:${runId(1)}:555:review/inputs`,
   ]);
-  assert.deepEqual(calls[0]?.body, {
+  expect(calls[0]?.body).toStrictEqual({
     config: {
       model: "own-model",
       effort: "task-effort",
       systemPrompt: "task の指示",
     },
   });
-  assert.deepEqual(calls[1]?.body, { text: "入力" });
+  expect(calls[1]?.body).toStrictEqual({ text: "入力" });
 });
 
 test("thread で打つと、thread の ID を届け先にした会話へ送る", async () => {
@@ -189,9 +188,9 @@ test("thread で打つと、thread の ID を届け先にした会話へ送る",
 
   const result = await bridge.run("review", threadPlace);
 
-  assert.deepEqual(result, { kind: "ok" });
-  assert.deepEqual(lookedUp, ["777"]);
-  assert.equal(calls[0]?.path, `/conversations/d:task:${runId(1)}:777:review`);
+  expect(result).toStrictEqual({ kind: "ok" });
+  expect(lookedUp).toStrictEqual(["777"]);
+  expect(calls[0]?.path).toBe(`/conversations/d:task:${runId(1)}:777:review`);
 });
 
 test("定義の本文と general の本文の変数を、打った場所の変数で展開する", async () => {
@@ -223,16 +222,16 @@ test("定義の本文と general の本文の変数を、打った場所の変�
 
   await bridge.run("review", threadPlace);
 
-  assert.deepEqual(seen, [threadPlace]);
-  assert.deepEqual(calls[0]?.body, {
+  expect(seen).toStrictEqual([threadPlace]);
+  expect(calls[0]?.body).toStrictEqual({
     config: { model: "m", effort: "e", systemPrompt: "ここは 777。" },
   });
-  assert.deepEqual(calls[1]?.body, { text: "dev を見ろ" });
+  expect(calls[1]?.body).toStrictEqual({ text: "dev を見ろ" });
 });
 
 test("cache に無い thread で打っても、引いた場所の変数で展開する", async () => {
   // slash の interaction は thread を channel として渡す。lookupPlace は thread と返す。
-  assert.equal(threadPlace.kind, "thread");
+  expect(threadPlace.kind).toBe("thread");
   const interactionPlace: Place = {
     kind: "channel",
     channelId: threadPlace.threadId,
@@ -267,15 +266,14 @@ test("cache に無い thread で打っても、引いた場所の変数で展開
 
   const result = await bridge.run("review", interactionPlace);
 
-  assert.deepEqual(result, { kind: "ok" });
-  assert.equal(
-    calls[0]?.path,
+  expect(result).toStrictEqual({ kind: "ok" });
+  expect(calls[0]?.path).toBe(
     `/conversations/d:task:${runId(1)}:${threadPlace.threadId}:review`,
   );
-  assert.deepEqual(calls[0]?.body, {
+  expect(calls[0]?.body).toStrictEqual({
     config: { model: "m", effort: "e", systemPrompt: "thread 555" },
   });
-  assert.deepEqual(calls[1]?.body, { text: "thread 555 dev" });
+  expect(calls[1]?.body).toStrictEqual({ text: "thread 555 dev" });
 });
 
 test("定義の model・effort・permissionMode は general を上書きし、無ければ general を使う", async () => {
@@ -301,10 +299,10 @@ test("定義の model・effort・permissionMode は general を上書きし、�
   await bridge.run("own", channelPlace);
   await bridge.run("plain", channelPlace);
 
-  assert.deepEqual(calls[0]?.body, {
+  expect(calls[0]?.body).toStrictEqual({
     config: { model: "own-m", effort: "own-e", permissionMode: "plan" },
   });
-  assert.deepEqual(calls[2]?.body, {
+  expect(calls[2]?.body).toStrictEqual({
     config: { model: "gm", effort: "ge", permissionMode: "acceptEdits" },
   });
 });
@@ -312,10 +310,10 @@ test("定義の model・effort・permissionMode は general を上書きし、�
 test("定義が無ければ unknown を返し、何も送らない", async () => {
   const { calls, bridge } = setup();
 
-  assert.deepEqual(await bridge.run("missing", channelPlace), {
+  expect(await bridge.run("missing", channelPlace)).toStrictEqual({
     kind: "unknown",
   });
-  assert.equal(calls.length, 0);
+  expect(calls.length).toBe(0);
 });
 
 test("打った場所が見つからない・送れない・別のギルドなら place を返し、何も送らない", async () => {
@@ -341,13 +339,10 @@ test("打った場所が見つからない・送れない・別のギルドな�
 
     const result = await bridge.run("review", channelPlace);
 
-    assert.equal(result.kind, "place");
-    assert.match((result as { reason: string }).reason, reason);
-    assert.equal(calls.length, 0);
-    assert.equal(
-      logs().filter((log) => log.severityText === "ERROR").length,
-      1,
-    );
+    expect(result.kind).toBe("place");
+    expect((result as { reason: string }).reason).toMatch(reason);
+    expect(calls.length).toBe(0);
+    expect(logs().filter((log) => log.severityText === "ERROR").length).toBe(1);
   }
 });
 
@@ -359,8 +354,8 @@ test("model と effort を決められなければ config を返し、何も送�
 
   const result = await bridge.run("review", channelPlace);
 
-  assert.equal(result.kind, "config");
-  assert.equal(calls.length, 0);
+  expect(result.kind).toBe("config");
+  expect(calls.length).toBe(0);
 });
 
 test("PUT が 500 なら send を返し、その ID を DELETE する", async () => {
@@ -371,9 +366,9 @@ test("PUT が 500 なら send を返し、その ID を DELETE する", async ()
 
   const result = await bridge.run("review", channelPlace);
 
-  assert.equal(result.kind, "send");
-  assert.match((result as { reason: string }).reason, /500/);
-  assert.deepEqual(summary(calls), [
+  expect(result.kind).toBe("send");
+  expect((result as { reason: string }).reason).toMatch(/500/);
+  expect(summary(calls)).toStrictEqual([
     `PUT /conversations/d:task:${runId(1)}:555:review`,
     `DELETE /conversations/d:task:${runId(1)}:555:review`,
   ]);
@@ -387,8 +382,8 @@ test("POST が 500 なら send を返し、その ID を DELETE する", async (
 
   const result = await bridge.run("review", channelPlace);
 
-  assert.equal(result.kind, "send");
-  assert.deepEqual(summary(calls), [
+  expect(result.kind).toBe("send");
+  expect(summary(calls)).toStrictEqual([
     `PUT /conversations/d:task:${runId(1)}:555:review`,
     `POST /conversations/d:task:${runId(1)}:555:review/inputs`,
     `DELETE /conversations/d:task:${runId(1)}:555:review`,
@@ -403,7 +398,7 @@ test("送信の失敗の応答に会話の ID を含めない", async () => {
 
   const result = await bridge.run("review", channelPlace);
 
-  assert.ok(!JSON.stringify(result).includes("d:task:"));
+  expect(!JSON.stringify(result).includes("d:task:")).toBe(true);
 });
 
 test("変数の展開で例外が出たら send を返し、その ID を DELETE する", async () => {
@@ -419,8 +414,8 @@ test("変数の展開で例外が出たら send を返し、その ID を DELETE
 
   const result: TaskRunResult = await bridge.run("review", channelPlace);
 
-  assert.deepEqual(result, { kind: "send", reason: "展開に失敗" });
-  assert.deepEqual(summary(calls), [
+  expect(result).toStrictEqual({ kind: "send", reason: "展開に失敗" });
+  expect(summary(calls)).toStrictEqual([
     `DELETE /conversations/d:task:${runId(1)}:555:review`,
   ]);
 });
@@ -432,7 +427,7 @@ test("conversation.idle を受けた task の会話を DELETE する", async () 
   bridge.onEvent(idle(id));
   await settled();
 
-  assert.deepEqual(summary(calls), [`DELETE /conversations/${id}`]);
+  expect(summary(calls)).toStrictEqual([`DELETE /conversations/${id}`]);
 });
 
 test("送信が終わる前に idle が届いても、DELETE は送信の完了より後に行う", async () => {
@@ -454,18 +449,18 @@ test("送信が終わる前に idle が届いても、DELETE は送信の完了�
   ) {
     await new Promise((resolve) => setImmediate(resolve));
   }
-  assert.ok(calls.some((call) => call.method === "POST"));
+  expect(calls.some((call) => call.method === "POST")).toBe(true);
   bridge.onEvent(idle(id));
   for (let i = 0; i < 5; i += 1) {
     await new Promise((resolve) => setImmediate(resolve));
   }
-  assert.equal(calls.filter((call) => call.method === "DELETE").length, 0);
+  expect(calls.filter((call) => call.method === "DELETE").length).toBe(0);
 
   release();
-  assert.deepEqual(await running, { kind: "ok" });
+  expect(await running).toStrictEqual({ kind: "ok" });
   await settled();
 
-  assert.deepEqual(summary(calls), [
+  expect(summary(calls)).toStrictEqual([
     `PUT /conversations/${id}`,
     `POST /conversations/${id}/inputs`,
     `DELETE /conversations/${id}`,
@@ -485,7 +480,7 @@ test("task 以外の会話の idle では DELETE しない", async () => {
   }
   await settled();
 
-  assert.equal(calls.length, 0);
+  expect(calls.length).toBe(0);
 });
 
 test("idle 以外のイベントでは DELETE しない", async () => {
@@ -497,7 +492,7 @@ test("idle 以外のイベントでは DELETE しない", async () => {
   } as unknown as ServerEvent);
   await settled();
 
-  assert.equal(calls.length, 0);
+  expect(calls.length).toBe(0);
 });
 
 test("同じ名前を重ねても、別の ID の会話で並行して走る", async () => {
@@ -510,13 +505,13 @@ test("同じ名前を重ねても、別の ID の会話で並行して走る", a
     bridge.run("review", channelPlace),
   ]);
 
-  assert.deepEqual(results, [{ kind: "ok" }, { kind: "ok" }]);
+  expect(results).toStrictEqual([{ kind: "ok" }, { kind: "ok" }]);
   const puts = calls.filter((c) => c.method === "PUT").map((c) => c.path);
-  assert.deepEqual(puts, [
+  expect(puts).toStrictEqual([
     `/conversations/d:task:${runId(1)}:555:review`,
     `/conversations/d:task:${runId(2)}:555:review`,
   ]);
-  assert.equal(calls.filter((c) => c.method === "DELETE").length, 0);
+  expect(calls.filter((c) => c.method === "DELETE").length).toBe(0);
 });
 
 test("list は名前を辞書順で返し、説明が無い定義では description を省く", () => {
@@ -528,7 +523,7 @@ test("list は名前を辞書順で返し、説明が無い定義では descript
     ],
   });
 
-  assert.deepEqual(bridge.list(), [
+  expect(bridge.list()).toStrictEqual([
     { name: "a" },
     { name: "a1" },
     { name: "b", description: "bの説明" },
@@ -538,5 +533,5 @@ test("list は名前を辞書順で返し、説明が無い定義では descript
 test("list は定義が無ければ空を返す", () => {
   const { bridge } = setup();
 
-  assert.deepEqual(bridge.list(), []);
+  expect(bridge.list()).toStrictEqual([]);
 });

@@ -2,7 +2,7 @@
 # build context に送らず、イメージにも入れないため。
 *
 !package.json
-!package-lock.json
-!.npmrc
+!bun.lock
+!bunfig.toml
 !src/
 src/**/*.test.ts
