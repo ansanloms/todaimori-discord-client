@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import type { ServerEvent } from "../server/events.ts";
 import { createSpeakers } from "./speakers.ts";
 
@@ -15,17 +14,17 @@ test("createSpeakers: 登録した宛先を correlationId で引く", () => {
   const a = speakers.register("d:1", "u1");
   const b = speakers.register("d:1", "u2");
 
-  assert.notEqual(a, b);
-  assert.equal(speakers.take(a), "u1");
-  assert.equal(speakers.take(b), "u2");
+  expect(a).not.toBe(b);
+  expect(speakers.take(a)).toBe("u1");
+  expect(speakers.take(b)).toBe("u2");
 });
 
 test("createSpeakers: correlationId が無い・未登録なら undefined を返す", () => {
   const speakers = createSpeakers();
   speakers.register("d:1", "u1");
 
-  assert.equal(speakers.take(undefined), undefined);
-  assert.equal(speakers.take("unknown"), undefined);
+  expect(speakers.take(undefined)).toBe(undefined);
+  expect(speakers.take("unknown")).toBe(undefined);
 });
 
 test("createSpeakers: correlationId 付きの conversation.idle でその分だけ消える", () => {
@@ -36,8 +35,8 @@ test("createSpeakers: correlationId 付きの conversation.idle でその分だ�
   speakers.onEvent(event("conversation.running", "d:1", a));
 
   speakers.onEvent(event("conversation.idle", "d:1", a));
-  assert.equal(speakers.take(a), undefined);
-  assert.equal(speakers.take(b), "u2");
+  expect(speakers.take(a)).toBe(undefined);
+  expect(speakers.take(b)).toBe("u2");
 });
 
 test("createSpeakers: correlationId の無い idle は何も消さない", () => {
@@ -47,7 +46,7 @@ test("createSpeakers: correlationId の無い idle は何も消さない", () =>
   speakers.onEvent(event("conversation.idle", "d:1"));
   speakers.onEvent(event("conversation.idle", "d:1", "unknown"));
 
-  assert.equal(speakers.take(a), "u1");
+  expect(speakers.take(a)).toBe("u1");
 });
 
 test("createSpeakers: cancel はその 1 件だけを取り除き、繰り返しても何もしない", () => {
@@ -59,8 +58,8 @@ test("createSpeakers: cancel はその 1 件だけを取り除き、繰り返し
   speakers.cancel(a);
   speakers.cancel("unknown");
 
-  assert.equal(speakers.take(a), undefined);
-  assert.equal(speakers.take(b), "u2");
+  expect(speakers.take(a)).toBe(undefined);
+  expect(speakers.take(b)).toBe("u2");
 });
 
 test("createSpeakers: take は最初の 1 回だけ宛先を返す", () => {
@@ -68,9 +67,9 @@ test("createSpeakers: take は最初の 1 回だけ宛先を返す", () => {
   const a = speakers.register("d:1", "u1");
   const b = speakers.register("d:1", "u2");
 
-  assert.equal(speakers.take(a), "u1");
-  assert.equal(speakers.take(a), undefined);
-  assert.equal(speakers.take(undefined), undefined);
-  assert.equal(speakers.take("unknown"), undefined);
-  assert.equal(speakers.take(b), "u2");
+  expect(speakers.take(a)).toBe("u1");
+  expect(speakers.take(a)).toBe(undefined);
+  expect(speakers.take(undefined)).toBe(undefined);
+  expect(speakers.take("unknown")).toBe(undefined);
+  expect(speakers.take(b)).toBe("u2");
 });

@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { expect, mock, test } from "bun:test";
 import type { ConversationStatus } from "../../status.ts";
 import { status } from "./status.ts";
 import {
@@ -33,11 +32,11 @@ async function content(value: ConversationStatus) {
   const { handle } = setup(() => value);
   const { interaction, editReply } = fakeInteraction();
   await handle(interaction);
-  return (editReply.mock.calls[0].arguments[0] as { content: string }).content;
+  return (editReply.mock.calls[0][0] as { content: string }).content;
 }
 
 test("conversationStatus に c.place が渡る", async () => {
-  const conversationStatus = mock.fn((_place: unknown) => base());
+  const conversationStatus = mock((_place: unknown) => base());
   const { handle } = setup(conversationStatus);
   const { interaction } = fakeInteraction("thread-1", {
     isThread: () => true,
@@ -47,8 +46,8 @@ test("conversationStatus に c.place が渡る", async () => {
 
   await handle(interaction);
 
-  assert.equal(conversationStatus.mock.callCount(), 1);
-  assert.deepEqual(conversationStatus.mock.calls[0].arguments[0], {
+  expect(conversationStatus.mock.calls.length).toBe(1);
+  expect(conversationStatus.mock.calls[0][0]).toStrictEqual({
     kind: "thread",
     threadId: "thread-1",
     parentId: "parent-1",
@@ -56,8 +55,7 @@ test("conversationStatus に c.place が渡る", async () => {
 });
 
 test("応答文: idle", async () => {
-  assert.equal(
-    await content(base()),
+  expect(await content(base())).toBe(
     [
       "会話: `prefix:channel-1`",
       "状態: 待機中 (idle)",
@@ -72,8 +70,7 @@ test("応答文: idle", async () => {
 });
 
 test("応答文: running", async () => {
-  assert.equal(
-    await content(base({ state: "running", trigger: "all" })),
+  expect(await content(base({ state: "running", trigger: "all" }))).toBe(
     [
       "会話: `prefix:channel-1`",
       "状態: 実行中 (running)",
@@ -88,10 +85,11 @@ test("応答文: running", async () => {
 });
 
 test("応答文: waiting", async () => {
-  assert.equal(
+  expect(
     await content(
       base({ state: "waiting", approvalCount: 2, questionCount: 1 }),
     ),
+  ).toBe(
     [
       "会話: `prefix:channel-1`",
       "状態: 答え待ち (waiting)",
@@ -106,12 +104,13 @@ test("応答文: waiting", async () => {
 });
 
 test("応答文: ファイルが 2 件", async () => {
-  assert.equal(
+  expect(
     await content(
       base({
         files: ["conversations/general.md", "conversations/channel-1.md"],
       }),
     ),
+  ).toBe(
     [
       "会話: `prefix:channel-1`",
       "状態: 待機中 (idle)",
@@ -133,8 +132,8 @@ test("応答文: restartRequired が真のときだけ注意の行が付く", as
   const on = await content(base({ restartRequired: true }));
   const off = await content(base({ restartRequired: false }));
 
-  assert.equal(on.split("\n").at(-1), notice);
-  assert.ok(!off.includes("注意"));
+  expect(on.split("\n").at(-1)).toBe(notice);
+  expect(!off.includes("注意")).toBe(true);
 });
 
 test("ログを 1 行も出さない", async () => {
@@ -143,19 +142,18 @@ test("ログを 1 行も出さない", async () => {
 
   await handle(interaction);
 
-  assert.deepEqual(logs(), []);
+  expect(logs()).toStrictEqual([]);
 });
 
 test("permissionMode があれば effort の次の行に出す", async () => {
   const text = await content(base({ permissionMode: "acceptEdits" }));
   const lines = text.split("\n");
 
-  assert.equal(
-    lines[lines.indexOf("effort: `e`") + 1],
+  expect(lines[lines.indexOf("effort: `e`") + 1]).toBe(
     "permissionMode: `acceptEdits`",
   );
 });
 
 test("permissionMode が無ければ行を出さない", async () => {
-  assert.doesNotMatch(await content(base()), /permissionMode/);
+  expect(await content(base())).not.toMatch(/permissionMode/);
 });

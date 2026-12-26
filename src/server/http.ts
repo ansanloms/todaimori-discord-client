@@ -1,4 +1,4 @@
-// server が応答しないとき、要求が undici の既定 (300 秒) まで止まらないようにする打ち切り時間。
+// server が応答しないとき、要求を待ち続けないようにする打ち切り時間。
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 // 失敗した応答から detail (無ければ title) を取り出す。本文が JSON でなくても落ちない。

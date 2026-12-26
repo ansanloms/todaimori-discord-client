@@ -1,6 +1,6 @@
 // テスト用。commands の test が共有する interaction と Env の作り物を返す。
 // 本番のコードから import しない。
-import { mock } from "node:test";
+import { mock } from "bun:test";
 import { InteractionType, type Interaction } from "discord.js";
 import { collectingLogger } from "../../testing/logs.ts";
 import { slashCommand, type Commands } from "../slash.ts";
@@ -16,8 +16,8 @@ type FakeInteractionOptions = {
 
 // deferReply と editReply の呼び出しを覚える interaction を作る。content は最初の editReply の本文を返す。
 export function fakeInteraction(options: FakeInteractionOptions) {
-  const deferReply = mock.fn(async (_options: unknown) => {});
-  const editReply = mock.fn(async (_options: unknown) => {});
+  const deferReply = mock(async (_options: unknown) => {});
+  const editReply = mock(async (_options: unknown) => {});
   const interaction = {
     type: InteractionType.ApplicationCommand,
     channelId: options.channelId ?? "channel-1",
@@ -34,7 +34,7 @@ export function fakeInteraction(options: FakeInteractionOptions) {
     editReply,
   } as unknown as Interaction;
   const content = () =>
-    (editReply.mock.calls[0].arguments[0] as { content: string }).content;
+    (editReply.mock.calls[0][0] as { content: string }).content;
   return { interaction, deferReply, editReply, content };
 }
 

@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import type { ServerEvent } from "../server/events.ts";
 import { createSchedulerBridge } from "./scheduler.ts";
 import { createSender } from "./send.ts";
@@ -150,7 +149,7 @@ function setup(
   ) => {
     inflight += 1;
     try {
-      const request = new Request(input, init);
+      const request = new Request(input as Request, init);
       const method = request.method as Method;
       const text = await request.text();
       calls.push({
@@ -176,7 +175,7 @@ function setup(
     } finally {
       inflight -= 1;
     }
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   const api = createApi("http://server.test", { fetch: fetchFn });
   const sender = createSender({ api, logger });
   const registered = new Map<
@@ -277,7 +276,7 @@ test("ほかの接頭辞の発火は無視する", async () => {
   bridge.onEvent(triggered("x:a"));
   await wait();
 
-  assert.equal(calls.length, 0);
+  expect(calls.length).toBe(0);
 });
 
 test("定義に無い名前は無視して warn を出す", async () => {
@@ -286,12 +285,9 @@ test("定義に無い名前は無視して warn を出す", async () => {
   bridge.onEvent(triggered("d:missing"));
   await wait();
 
-  assert.equal(calls.length, 0);
-  assert.ok(logs().some((log) => log.severityText === "WARN"));
-  assert.equal(
-    logs().some((log) => log.severityText === "ERROR"),
-    false,
-  );
+  expect(calls.length).toBe(0);
+  expect(logs().some((log) => log.severityText === "WARN")).toBe(true);
+  expect(logs().some((log) => log.severityText === "ERROR")).toBe(false);
 });
 
 test("一時的な会話は PUT、POST の順で送り、DELETE しない", async () => {
@@ -302,18 +298,18 @@ test("一時的な会話は PUT、POST の順で送り、DELETE しない", asyn
   bridge.onEvent(triggered("d:morning"));
   await wait();
 
-  assert.deepEqual(summary(calls), [
+  expect(summary(calls)).toStrictEqual([
     `PUT /conversations/d:sched:${RUN1}::morning`,
     `POST /conversations/d:sched:${RUN1}::morning/inputs`,
   ]);
-  assert.deepEqual(calls[0]?.body, {
+  expect(calls[0]?.body).toStrictEqual({
     config: {
       model: "own-model",
       effort: "sched-effort",
       systemPrompt: "定期実行の指示",
     },
   });
-  assert.deepEqual(calls[1]?.body, { text: "朝の入力" });
+  expect(calls[1]?.body).toStrictEqual({ text: "朝の入力" });
 });
 
 test("一時的な会話の systemPrompt は guild の変数だけで置き換える", async () => {
@@ -336,7 +332,7 @@ test("一時的な会話の systemPrompt は guild の変数だけで置き換�
   bridge.onEvent(triggered("d:morning"));
   await wait();
 
-  assert.deepEqual(calls[0]?.body, {
+  expect(calls[0]?.body).toStrictEqual({
     config: {
       model: "sched-model",
       effort: "sched-effort",
@@ -354,10 +350,10 @@ test("model と effort を決められなければ、PUT も POST もせず、�
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(summary(calls), [
+  expect(summary(calls)).toStrictEqual([
     `DELETE /conversations/d:sched:${RUN1}::a`,
   ]);
-  assert.ok(logs().some((log) => log.severityText === "ERROR"));
+  expect(logs().some((log) => log.severityText === "ERROR")).toBe(true);
 });
 
 test("trigger が manual でも同じ流れで送る", async () => {
@@ -366,7 +362,7 @@ test("trigger が manual でも同じ流れで送る", async () => {
   bridge.onEvent(triggered("d:a", "manual"));
   await wait();
 
-  assert.equal(calls.length, 2);
+  expect(calls.length).toBe(2);
 });
 
 test("実行中に同じ名前の発火が来ても飛ばさず、別の ID で始める", async () => {
@@ -377,16 +373,13 @@ test("実行中に同じ名前の発火が来ても飛ばさず、別の ID で�
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(summary(calls), [
+  expect(summary(calls)).toStrictEqual([
     `PUT /conversations/d:sched:${RUN1}::a`,
     `POST /conversations/d:sched:${RUN1}::a/inputs`,
     `PUT /conversations/d:sched:${RUN2}::a`,
     `POST /conversations/d:sched:${RUN2}::a/inputs`,
   ]);
-  assert.equal(
-    logs().some((log) => log.severityText === "WARN"),
-    false,
-  );
+  expect(logs().some((log) => log.severityText === "WARN")).toBe(false);
 });
 
 test("conversation.idle でその ID を DELETE し、ほかの実行の会話は DELETE しない", async () => {
@@ -399,9 +392,8 @@ test("conversation.idle でその ID を DELETE し、ほかの実行の会話�
   bridge.onEvent(idle(`d:sched:${RUN1}::a`));
   await wait();
 
-  assert.equal(calls.length, 5);
-  assert.equal(
-    summary(calls).at(-1),
+  expect(calls.length).toBe(5);
+  expect(summary(calls).at(-1)).toBe(
     `DELETE /conversations/d:sched:${RUN1}::a`,
   );
 });
@@ -418,7 +410,7 @@ test("idle が POST の完了より先に届いても、DELETE は POST の後�
   release("POST");
   await settled();
 
-  assert.deepEqual(summary(calls), [
+  expect(summary(calls)).toStrictEqual([
     `PUT /conversations/d:sched:${RUN1}::a`,
     `POST /conversations/d:sched:${RUN1}::a/inputs`,
     `DELETE /conversations/d:sched:${RUN1}::a`,
@@ -435,11 +427,11 @@ test("idle の DELETE が失敗しても error を出すだけで、次の発火
   await wait();
   bridge.onEvent(idle(`d:sched:${RUN1}::a`));
   await wait();
-  assert.ok(logs().some((log) => log.severityText === "ERROR"));
+  expect(logs().some((log) => log.severityText === "ERROR")).toBe(true);
 
   bridge.onEvent(triggered("d:a"));
   await wait();
-  assert.equal(calls.length, 5);
+  expect(calls.length).toBe(5);
 });
 
 test("ほかの接頭辞や sched でない会話の idle では DELETE しない", async () => {
@@ -449,7 +441,7 @@ test("ほかの接頭辞や sched でない会話の idle では DELETE しな�
   bridge.onEvent(idle("d:123"));
   await wait();
 
-  assert.equal(calls.length, 0);
+  expect(calls.length).toBe(0);
 });
 
 test("POST が失敗したら会話を DELETE する", async () => {
@@ -461,7 +453,7 @@ test("POST が失敗したら会話を DELETE する", async () => {
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(summary(calls), [
+  expect(summary(calls)).toStrictEqual([
     `PUT /conversations/d:sched:${RUN1}::a`,
     `POST /conversations/d:sched:${RUN1}::a/inputs`,
     `DELETE /conversations/d:sched:${RUN1}::a`,
@@ -477,7 +469,7 @@ test("PUT が失敗しても会話を DELETE する", async () => {
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(summary(calls), [
+  expect(summary(calls)).toStrictEqual([
     `PUT /conversations/d:sched:${RUN1}::a`,
     `DELETE /conversations/d:sched:${RUN1}::a`,
   ]);
@@ -491,12 +483,12 @@ test("失敗の後の DELETE が 500 でも error を出し、次の発火は始
 
   bridge.onEvent(triggered("d:a"));
   await wait();
-  assert.equal(calls.length, 3);
-  assert.ok(logs().some((log) => log.severityText === "ERROR"));
+  expect(calls.length).toBe(3);
+  expect(logs().some((log) => log.severityText === "ERROR")).toBe(true);
 
   bridge.onEvent(triggered("d:a"));
   await wait();
-  assert.equal(calls.length, 5);
+  expect(calls.length).toBe(5);
 });
 
 test("既存の会話へは thread の親で設定を解決し、DELETE せずに送る", async () => {
@@ -514,18 +506,18 @@ test("既存の会話へは thread の親で設定を解決し、DELETE せず�
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(summary(calls), [
+  expect(summary(calls)).toStrictEqual([
     "PUT /conversations/d:thread-1",
     "POST /conversations/d:thread-1/inputs",
   ]);
-  assert.deepEqual(calls[0]?.body, {
+  expect(calls[0]?.body).toStrictEqual({
     config: {
       model: "thread-model",
       effort: "conv-effort",
       systemPrompt: "会話の指示",
     },
   });
-  assert.deepEqual(calls[1]?.body, { text: "朝の入力", synthetic: true });
+  expect(calls[1]?.body).toStrictEqual({ text: "朝の入力", synthetic: true });
 });
 
 test("既存の会話への注入の systemPrompt は場所の変数で置き換える", async () => {
@@ -551,10 +543,10 @@ test("既存の会話への注入の systemPrompt は場所の変数で置き換
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(places, [
+  expect(places).toStrictEqual([
     { kind: "channel", channelId: "chan-1", voice: false },
   ]);
-  assert.deepEqual(calls[0]?.body, {
+  expect(calls[0]?.body).toStrictEqual({
     config: {
       model: "conv-model",
       effort: "conv-effort",
@@ -580,7 +572,7 @@ test("既存の会話への注入で PUT が失敗したら、原因を付けて
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(notices, [
+  expect(notices).toStrictEqual([
     {
       id: "d:chan-1",
       notice: {
@@ -602,8 +594,8 @@ test("既存の会話への注入で POST が失敗したら通知する", async
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.equal(notices.length, 1);
-  assert.equal(notices[0]?.notice.kind, "scheduler-failure");
+  expect(notices.length).toBe(1);
+  expect(notices[0]?.notice.kind).toBe("scheduler-failure");
 });
 
 test("既存の会話への注入が成功したら通知しない", async () => {
@@ -614,7 +606,7 @@ test("既存の会話への注入が成功したら通知しない", async () =>
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(notices, []);
+  expect(notices).toStrictEqual([]);
 });
 
 test("一時的な会話の失敗は通知しない", async () => {
@@ -626,7 +618,7 @@ test("一時的な会話の失敗は通知しない", async () => {
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(notices, []);
+  expect(notices).toStrictEqual([]);
 });
 
 test("送り先の channel を取得できなければ通知しない", async () => {
@@ -638,7 +630,7 @@ test("送り先の channel を取得できなければ通知しない", async ()
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(notices, []);
+  expect(notices).toStrictEqual([]);
 });
 
 test("既存の会話への注入は missing なら送らず error を出す", async () => {
@@ -650,8 +642,8 @@ test("既存の会話への注入は missing なら送らず error を出す", a
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.equal(calls.length, 0);
-  assert.ok(logs().some((log) => log.severityText === "ERROR"));
+  expect(calls.length).toBe(0);
+  expect(logs().some((log) => log.severityText === "ERROR")).toBe(true);
 });
 
 test("既存の会話への注入は別ギルドなら送らず error を出す", async () => {
@@ -667,8 +659,8 @@ test("既存の会話への注入は別ギルドなら送らず error を出す"
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.equal(calls.length, 0);
-  assert.ok(logs().some((log) => log.severityText === "ERROR"));
+  expect(calls.length).toBe(0);
+  expect(logs().some((log) => log.severityText === "ERROR")).toBe(true);
 });
 
 test("既存の会話への注入は lookup が例外なら送らず、名前と会話 ID を載せた error を出す", async () => {
@@ -682,15 +674,12 @@ test("既存の会話への注入は lookup が例外なら送らず、名前と
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.equal(calls.length, 0);
+  expect(calls.length).toBe(0);
   const errors = logs().filter((log) => log.severityText === "ERROR");
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.attributes["todaimori.scheduler.id"], "d:a");
-  assert.equal(errors[0]?.attributes["todaimori.conversation.id"], "d:chan-1");
-  assert.equal(
-    errors[0]?.attributes["todaimori.scheduler.trigger"],
-    "schedule",
-  );
+  expect(errors.length).toBe(1);
+  expect(errors[0]?.attributes["todaimori.scheduler.id"]).toBe("d:a");
+  expect(errors[0]?.attributes["todaimori.conversation.id"]).toBe("d:chan-1");
+  expect(errors[0]?.attributes["todaimori.scheduler.trigger"]).toBe("schedule");
 });
 
 test("既存の会話への注入は送信できない channel なら送らず、名前と会話 ID を載せた error を出す", async () => {
@@ -702,11 +691,11 @@ test("既存の会話への注入は送信できない channel なら送らず�
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.equal(calls.length, 0);
+  expect(calls.length).toBe(0);
   const errors = logs().filter((log) => log.severityText === "ERROR");
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.attributes["todaimori.scheduler.id"], "d:a");
-  assert.equal(errors[0]?.attributes["todaimori.conversation.id"], "d:chan-1");
+  expect(errors.length).toBe(1);
+  expect(errors[0]?.attributes["todaimori.scheduler.id"]).toBe("d:a");
+  expect(errors[0]?.attributes["todaimori.conversation.id"]).toBe("d:chan-1");
 });
 
 test("once は schedule の発火で定義のファイルを消す", async () => {
@@ -717,7 +706,7 @@ test("once は schedule の発火で定義のファイルを消す", async () =>
   bridge.onEvent(triggered("d:a", "schedule", "朝の入力", true));
   await wait();
 
-  assert.deepEqual(removed, ["/schedulers/a.md"]);
+  expect(removed).toStrictEqual(["/schedulers/a.md"]);
 });
 
 test("once はイベントだけ true なら消さず、双方の値を載せた warn を出す", async () => {
@@ -728,12 +717,12 @@ test("once はイベントだけ true なら消さず、双方の値を載せた
   bridge.onEvent(triggered("d:a", "schedule", "朝の入力", true));
   await wait();
 
-  assert.deepEqual(removed, []);
+  expect(removed).toStrictEqual([]);
   const warns = logs().filter((log) => log.severityText === "WARN");
-  assert.equal(warns.length, 1);
-  assert.equal(warns[0]?.attributes["todaimori.scheduler.id"], "d:a");
-  assert.equal(warns[0]?.attributes["todaimori.scheduler.once"], "true");
-  assert.equal(warns[0]?.attributes["todaimori.scheduler.local_once"], "false");
+  expect(warns.length).toBe(1);
+  expect(warns[0]?.attributes["todaimori.scheduler.id"]).toBe("d:a");
+  expect(warns[0]?.attributes["todaimori.scheduler.once"]).toBe("true");
+  expect(warns[0]?.attributes["todaimori.scheduler.local_once"]).toBe("false");
 });
 
 test("once は手元だけ true なら消さず、双方の値を載せた warn を出す", async () => {
@@ -744,12 +733,12 @@ test("once は手元だけ true なら消さず、双方の値を載せた warn 
   bridge.onEvent(triggered("d:a", "schedule", "朝の入力", false));
   await wait();
 
-  assert.deepEqual(removed, []);
+  expect(removed).toStrictEqual([]);
   const warns = logs().filter((log) => log.severityText === "WARN");
-  assert.equal(warns.length, 1);
-  assert.equal(warns[0]?.attributes["todaimori.scheduler.id"], "d:a");
-  assert.equal(warns[0]?.attributes["todaimori.scheduler.once"], "false");
-  assert.equal(warns[0]?.attributes["todaimori.scheduler.local_once"], "true");
+  expect(warns.length).toBe(1);
+  expect(warns[0]?.attributes["todaimori.scheduler.id"]).toBe("d:a");
+  expect(warns[0]?.attributes["todaimori.scheduler.once"]).toBe("false");
+  expect(warns[0]?.attributes["todaimori.scheduler.local_once"]).toBe("true");
 });
 
 test("once は manual の発火では消さない", async () => {
@@ -760,7 +749,7 @@ test("once は manual の発火では消さない", async () => {
   bridge.onEvent(triggered("d:a", "manual", "朝の入力", true));
   await wait();
 
-  assert.deepEqual(removed, []);
+  expect(removed).toStrictEqual([]);
 });
 
 test("once は送信に失敗した発火でも消す", async () => {
@@ -772,8 +761,8 @@ test("once は送信に失敗した発火でも消す", async () => {
   bridge.onEvent(triggered("d:a", "schedule", "朝の入力", true));
   await wait();
 
-  assert.equal(calls.length, 2);
-  assert.deepEqual(removed, ["/schedulers/a.md"]);
+  expect(calls.length).toBe(2);
+  expect(removed).toStrictEqual(["/schedulers/a.md"]);
 });
 
 test("once のファイルを消せなくても入力は送る", async () => {
@@ -787,8 +776,8 @@ test("once のファイルを消せなくても入力は送る", async () => {
   bridge.onEvent(triggered("d:a", "schedule", "朝の入力", true));
   await wait();
 
-  assert.equal(calls.length, 2);
-  assert.ok(logs().some((log) => log.severityText === "ERROR"));
+  expect(calls.length).toBe(2);
+  expect(logs().some((log) => log.severityText === "ERROR")).toBe(true);
 });
 
 test("once のファイルが既に無ければ error を出さない", async () => {
@@ -802,7 +791,7 @@ test("once のファイルが既に無ければ error を出さない", async ()
   bridge.onEvent(triggered("d:a", "schedule", "朝の入力", true));
   await wait();
 
-  assert.ok(!logs().some((log) => log.severityText === "ERROR"));
+  expect(!logs().some((log) => log.severityText === "ERROR")).toBe(true);
 });
 
 test("既存の会話への注入で送信より前の処理が例外で落ちたら、処理の失敗の見出しで通知する", async () => {
@@ -816,8 +805,8 @@ test("既存の会話への注入で送信より前の処理が例外で落ち�
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.equal(calls.length, 0);
-  assert.deepEqual(notices, [
+  expect(calls.length).toBe(0);
+  expect(notices).toStrictEqual([
     {
       id: "d:chan-1",
       notice: {
@@ -839,10 +828,9 @@ test("既存の会話への注入で送信の失敗は、入力を送れなか�
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(
+  expect(
     notices.map((n) => [n.notice.kind, "stage" in n.notice && n.notice.stage]),
-    [["scheduler-failure", "send"]],
-  );
+  ).toStrictEqual([["scheduler-failure", "send"]]);
 });
 
 test("既存の会話への注入は、送り先が投稿できない種類なら通知しない", async () => {
@@ -854,7 +842,7 @@ test("既存の会話への注入は、送り先が投稿できない種類な�
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(notices, []);
+  expect(notices).toStrictEqual([]);
 });
 
 test("既存の会話への注入は、対象外のギルドなら通知しない", async () => {
@@ -870,7 +858,7 @@ test("既存の会話への注入は、対象外のギルドなら通知しな�
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(notices, []);
+  expect(notices).toStrictEqual([]);
 });
 
 const ephemeralWithChannel = () =>
@@ -902,15 +890,15 @@ test("channel を持つ一時的な会話は検査を通れば forPlace の変�
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(summary(calls), [
+  expect(summary(calls)).toStrictEqual([
     `PUT /conversations/d:sched:${RUN1}:chan-1:a`,
     `POST /conversations/d:sched:${RUN1}:chan-1:a/inputs`,
   ]);
-  assert.deepEqual(places, [
+  expect(places).toStrictEqual([
     { kind: "channel", channelId: "chan-1", voice: false },
   ]);
-  assert.deepEqual(guildCalls, []);
-  assert.deepEqual(calls[0]?.body, {
+  expect(guildCalls).toStrictEqual([]);
+  expect(calls[0]?.body).toStrictEqual({
     config: {
       model: "sched-model",
       effort: "sched-effort",
@@ -918,8 +906,8 @@ test("channel を持つ一時的な会話は検査を通れば forPlace の変�
     },
   });
   // 本文 (input) は置き換えない。
-  assert.deepEqual(calls[1]?.body, { text: "朝の入力" });
-  assert.deepEqual(notices, []);
+  expect(calls[1]?.body).toStrictEqual({ text: "朝の入力" });
+  expect(notices).toStrictEqual([]);
 });
 
 test("channel を持たない一時的な会話は forGuild を使う", async () => {
@@ -940,7 +928,7 @@ test("channel を持たない一時的な会話は forGuild を使う", async ()
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(guildCalls, [1]);
+  expect(guildCalls).toStrictEqual([1]);
 });
 
 test("channel を持つ一時的な会話は、送り先を検査して通らなければ発火を捨てる", async () => {
@@ -965,12 +953,12 @@ test("channel を持つ一時的な会話は、送り先を検査して通らな
     bridge.onEvent(triggered("d:a"));
     await wait();
 
-    assert.equal(calls.length, 0, label);
-    assert.ok(
+    expect(calls.length, label).toBe(0);
+    expect(
       logs().some((log) => log.severityText === "ERROR"),
       label,
-    );
-    assert.deepEqual(notices, [], label);
+    ).toBe(true);
+    expect(notices, label).toStrictEqual([]);
   }
 });
 
@@ -994,7 +982,7 @@ test("検査で捨てた発火は DELETE せず、次の発火は始まる", asy
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(summary(calls), [
+  expect(summary(calls)).toStrictEqual([
     `PUT /conversations/d:sched:${RUN2}:chan-1:a`,
     `POST /conversations/d:sched:${RUN2}:chan-1:a/inputs`,
   ]);
@@ -1009,13 +997,12 @@ test("channel を持つ一時的な会話で POST が失敗したら、原因を
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.equal(notices.length, 1);
-  assert.equal(notices[0]?.id, `d:sched:${RUN1}:chan-1:a`);
-  assert.equal(notices[0]?.notice.kind, "scheduler-failure");
-  assert.equal(
+  expect(notices.length).toBe(1);
+  expect(notices[0]?.id).toBe(`d:sched:${RUN1}:chan-1:a`);
+  expect(notices[0]?.notice.kind).toBe("scheduler-failure");
+  expect(
     notices[0]?.notice.kind === "scheduler-failure" && notices[0].notice.stage,
-    "send",
-  );
+  ).toBe("send");
 });
 
 test("channel を持つ一時的な会話で処理が例外になったら process として通知する", async () => {
@@ -1032,11 +1019,10 @@ test("channel を持つ一時的な会話で処理が例外になったら proce
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.equal(notices.length, 1);
-  assert.equal(
+  expect(notices.length).toBe(1);
+  expect(
     notices[0]?.notice.kind === "scheduler-failure" && notices[0].notice.stage,
-    "process",
-  );
+  ).toBe("process");
 });
 
 test("channel を持つ一時的な会話で model と effort を決められなければ process として通知する", async () => {
@@ -1048,11 +1034,10 @@ test("channel を持つ一時的な会話で model と effort を決められな
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.equal(notices.length, 1);
-  assert.equal(
+  expect(notices.length).toBe(1);
+  expect(
     notices[0]?.notice.kind === "scheduler-failure" && notices[0].notice.stage,
-    "process",
-  );
+  ).toBe("process");
 });
 
 test("一時的な会話の permissionMode は、定義の値、general の値、定義が general を上書き、どこにも無ければキーなしの順で決まる", async () => {
@@ -1077,17 +1062,15 @@ test("一時的な会話の permissionMode は、定義の値、general の値�
     return body.config;
   };
 
-  assert.equal(
-    (await config({ permissionMode: "plan" })).permissionMode,
+  expect((await config({ permissionMode: "plan" })).permissionMode).toBe(
     "plan",
   );
-  assert.equal((await config({}, "acceptEdits")).permissionMode, "acceptEdits");
-  assert.equal(
+  expect((await config({}, "acceptEdits")).permissionMode).toBe("acceptEdits");
+  expect(
     (await config({ permissionMode: "plan" }, "acceptEdits")).permissionMode,
-    "plan",
-  );
+  ).toBe("plan");
   const none = await config({});
-  assert.equal("permissionMode" in none, false);
+  expect("permissionMode" in none).toBe(false);
 });
 
 test("既存の会話への注入は会話の側の permissionMode を載せる", async () => {
@@ -1109,7 +1092,7 @@ test("既存の会話への注入は会話の側の permissionMode を載せる"
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(calls[0]?.body, {
+  expect(calls[0]?.body).toStrictEqual({
     config: {
       model: "thread-model",
       effort: "conv-effort",
@@ -1147,8 +1130,11 @@ test("mention の ID がある一時的な会話は、その ID を登録して 
   await wait();
 
   const id = `d:sched:${RUN1}:chan-1:a`;
-  assert.deepEqual(speakers.all(id), ["111"]);
-  assert.deepEqual(calls[1]?.body, { text: "朝の入力", correlationId: "c0" });
+  expect(speakers.all(id)).toStrictEqual(["111"]);
+  expect(calls[1]?.body).toStrictEqual({
+    text: "朝の入力",
+    correlationId: "c0",
+  });
 });
 
 test("mention が無い一時的な会話は登録せず、correlationId を載せない", async () => {
@@ -1160,8 +1146,8 @@ test("mention が無い一時的な会話は登録せず、correlationId を載�
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(speakers.all(`d:sched:${RUN1}:chan-1:a`), []);
-  assert.deepEqual(calls[1]?.body, { text: "朝の入力" });
+  expect(speakers.all(`d:sched:${RUN1}:chan-1:a`)).toStrictEqual([]);
+  expect(calls[1]?.body).toStrictEqual({ text: "朝の入力" });
 });
 
 test("既存の会話への注入は、schedulers/ の ID を使う (会話が true でも)", async () => {
@@ -1174,8 +1160,8 @@ test("既存の会話への注入は、schedulers/ の ID を使う (会話が t
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(speakers.all("d:chan-1"), ["111"]);
-  assert.deepEqual(calls[1]?.body, {
+  expect(speakers.all("d:chan-1")).toStrictEqual(["111"]);
+  expect(calls[1]?.body).toStrictEqual({
     text: "朝の入力",
     synthetic: true,
     correlationId: "c0",
@@ -1192,7 +1178,7 @@ test("既存の会話への注入は、schedulers/ に無ければ会話の ID �
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(speakers.all("d:chan-1"), ["222"]);
+  expect(speakers.all("d:chan-1")).toStrictEqual(["222"]);
 });
 
 test("既存の会話への注入は、schedulers/ が false なら会話が ID でも登録しない", async () => {
@@ -1205,8 +1191,8 @@ test("既存の会話への注入は、schedulers/ が false なら会話が ID 
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(speakers.all("d:chan-1"), []);
-  assert.deepEqual(calls[1]?.body, { text: "朝の入力", synthetic: true });
+  expect(speakers.all("d:chan-1")).toStrictEqual([]);
+  expect(calls[1]?.body).toStrictEqual({ text: "朝の入力", synthetic: true });
 });
 
 test("既存の会話への注入は、schedulers/ に無く会話が true か省略なら登録しない", async () => {
@@ -1220,7 +1206,7 @@ test("既存の会話への注入は、schedulers/ に無く会話が true か�
     bridge.onEvent(triggered("d:a"));
     await wait();
 
-    assert.deepEqual(speakers.all("d:chan-1"), []);
+    expect(speakers.all("d:chan-1")).toStrictEqual([]);
   }
 });
 
@@ -1234,7 +1220,7 @@ test("server が入力を拒否したら登録を取り除く", async () => {
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(speakers.all("d:chan-1"), []);
+  expect(speakers.all("d:chan-1")).toStrictEqual([]);
 });
 
 test("mode が ephemeral の通信が失敗したら登録を取り除く", async () => {
@@ -1260,7 +1246,7 @@ test("mode が ephemeral の通信が失敗したら登録を取り除く", asyn
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(speakers.all(`d:sched:${RUN1}:chan-1:a`), []);
+  expect(speakers.all(`d:sched:${RUN1}:chan-1:a`)).toStrictEqual([]);
 });
 
 test("mode が conversation の通信が失敗しても登録は取り除かない", async () => {
@@ -1279,5 +1265,5 @@ test("mode が conversation の通信が失敗しても登録は取り除かな�
   bridge.onEvent(triggered("d:a"));
   await wait();
 
-  assert.deepEqual(speakers.all("d:chan-1"), ["111"]);
+  expect(speakers.all("d:chan-1")).toStrictEqual(["111"]);
 });

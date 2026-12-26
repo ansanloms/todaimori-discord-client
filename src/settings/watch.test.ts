@@ -1,8 +1,7 @@
-import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { expect, jest, onTestFinished, test } from "bun:test";
 import type { Logger } from "../logger.ts";
 import { watchConfig } from "./watch.ts";
 
@@ -69,8 +68,9 @@ function fakeWatch() {
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-test("連続したイベントは debounce で 1 回の onChange にまとまる", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("連続したイベントは debounce で 1 回の onChange にまとまる", async () => {
+  jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => jest.useRealTimers());
   const fake = fakeWatch();
   const controller = new AbortController();
   let calls = 0;
@@ -87,21 +87,22 @@ test("連続したイベントは debounce で 1 回の onChange にまとまる
 
   fake.push("a.md");
   await tick();
-  t.mock.timers.tick(300);
+  jest.advanceTimersByTime(300);
   fake.push("b.md");
   await tick();
-  t.mock.timers.tick(300);
-  assert.equal(calls, 0);
-  t.mock.timers.tick(200);
+  jest.advanceTimersByTime(300);
+  expect(calls).toBe(0);
+  jest.advanceTimersByTime(200);
   await tick();
-  assert.equal(calls, 1);
+  expect(calls).toBe(1);
 
   controller.abort();
-  assert.equal(await done, undefined);
+  expect(await done).toBe(undefined);
 });
 
-test("dotfile のイベントは無視し、filename が null なら呼ぶ", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("dotfile のイベントは無視し、filename が null なら呼ぶ", async () => {
+  jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => jest.useRealTimers());
   const fake = fakeWatch();
   const controller = new AbortController();
   let calls = 0;
@@ -123,28 +124,29 @@ test("dotfile のイベントは無視し、filename が null なら呼ぶ", asy
   fake.push(".git/objects/ab/cd");
   fake.push("conversations/.x.swp");
   await tick();
-  t.mock.timers.tick(1000);
+  jest.advanceTimersByTime(1000);
   await tick();
-  assert.equal(calls, 0);
+  expect(calls).toBe(0);
 
   fake.push("conversations/a.md");
   await tick();
-  t.mock.timers.tick(500);
+  jest.advanceTimersByTime(500);
   await tick();
-  assert.equal(calls, 1);
+  expect(calls).toBe(1);
 
   fake.push(null);
   await tick();
-  t.mock.timers.tick(500);
+  jest.advanceTimersByTime(500);
   await tick();
-  assert.equal(calls, 2);
+  expect(calls).toBe(2);
 
   controller.abort();
   await done;
 });
 
-test("abort で正常に解決し、debounce 中のタイマーも解除する", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("abort で正常に解決し、debounce 中のタイマーも解除する", async () => {
+  jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => jest.useRealTimers());
   const fake = fakeWatch();
   const controller = new AbortController();
   let calls = 0;
@@ -162,10 +164,10 @@ test("abort で正常に解決し、debounce 中のタイマーも解除する",
   fake.push("a.md");
   await tick();
   controller.abort();
-  assert.equal(await done, undefined);
-  t.mock.timers.tick(1000);
+  expect(await done).toBe(undefined);
+  jest.advanceTimersByTime(1000);
   await tick();
-  assert.equal(calls, 0);
+  expect(calls).toBe(0);
 });
 
 test("反復が正常に終わったら stopped を返す", async () => {
@@ -179,7 +181,7 @@ test("反復が正常に終わったら stopped を返す", async () => {
     watch: fake.watch,
   });
   fake.end();
-  assert.deepEqual(await done, { stopped: true });
+  expect(await done).toStrictEqual({ stopped: true });
 });
 
 test("反復が例外で終わったら stopped と err を返す", async () => {
@@ -194,11 +196,12 @@ test("反復が例外で終わったら stopped と err を返す", async () => 
     watch: fake.watch,
   });
   fake.fail(error);
-  assert.deepEqual(await done, { stopped: true, err: error });
+  expect(await done).toStrictEqual({ stopped: true, err: error });
 });
 
-test("onChange が例外を投げても、ログに出して監視を続ける", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("onChange が例外を投げても、ログに出して監視を続ける", async () => {
+  jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => jest.useRealTimers());
   const fake = fakeWatch();
   const controller = new AbortController();
   const logged: string[] = [];
@@ -217,17 +220,17 @@ test("onChange が例外を投げても、ログに出して監視を続ける",
 
   fake.push("a.md");
   await tick();
-  t.mock.timers.tick(100);
+  jest.advanceTimersByTime(100);
   await tick();
   fake.push("b.md");
   await tick();
-  t.mock.timers.tick(100);
+  jest.advanceTimersByTime(100);
   await tick();
 
-  assert.equal(calls, 2);
-  assert.equal(logged.length, 2);
+  expect(calls).toBe(2);
+  expect(logged.length).toBe(2);
   controller.abort();
-  assert.equal(await done, undefined);
+  expect(await done).toBe(undefined);
 });
 
 test("実ファイルでは、サブディレクトリへの書き込みで onChange が呼ばれる", async () => {
@@ -253,7 +256,7 @@ test("実ファイルでは、サブディレクトリへの書き込みで onCh
       ),
     ]);
     controller.abort();
-    assert.equal(await done, undefined);
+    expect(await done).toBe(undefined);
   } finally {
     controller.abort();
     await rm(dir, { recursive: true, force: true });

@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import { collectingLogger } from "../testing/logs.ts";
 import type { VoicevoxSettings } from "../settings/load.ts";
 import { createSpeaker } from "./speak.ts";
@@ -75,7 +74,7 @@ test("応答の全部の文を、speak に渡した voicevox で合成する", a
   plays[1].done();
   await tick();
 
-  assert.deepEqual(voicevoxes, [first, first, second]);
+  expect(voicevoxes).toStrictEqual([first, first, second]);
 });
 
 test("文ごとに元の順で再生し、次の文は再生中に合成を始める", async () => {
@@ -83,28 +82,23 @@ test("文ごとに元の順で再生し、次の文は再生中に合成を始�
 
   speaker.speak("一。二。三。", VOICEVOX);
   await tick();
-  assert.deepEqual(synthesized, ["一。", "二。"]);
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["pcm:一。"],
-  );
+  expect(synthesized).toStrictEqual(["一。", "二。"]);
+  expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。"]);
 
   plays[0].done();
   await tick();
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["pcm:一。", "pcm:二。"],
-  );
-  assert.deepEqual(synthesized, ["一。", "二。", "三。"]);
+  expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。", "pcm:二。"]);
+  expect(synthesized).toStrictEqual(["一。", "二。", "三。"]);
 
   plays[1].done();
   await tick();
   plays[2].done();
   await tick();
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["pcm:一。", "pcm:二。", "pcm:三。"],
-  );
+  expect(plays.map((p) => p.pcm)).toStrictEqual([
+    "pcm:一。",
+    "pcm:二。",
+    "pcm:三。",
+  ]);
 });
 
 test("合成の結果が空の文は飛ばす", async () => {
@@ -118,10 +112,7 @@ test("合成の結果が空の文は飛ばす", async () => {
   plays[0].done();
   await tick();
 
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["一。", "三。"],
-  );
+  expect(plays.map((p) => p.pcm)).toStrictEqual(["一。", "三。"]);
 });
 
 test("重ねて呼ばれた speak は前の分の後ろに並ぶ", async () => {
@@ -130,17 +121,11 @@ test("重ねて呼ばれた speak は前の分の後ろに並ぶ", async () => {
   speaker.speak("一。", VOICEVOX);
   speaker.speak("二。", VOICEVOX);
   await tick();
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["pcm:一。"],
-  );
+  expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。"]);
 
   plays[0].done();
   await tick();
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["pcm:一。", "pcm:二。"],
-  );
+  expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。", "pcm:二。"]);
 });
 
 test("stop は halt を呼び、残りと並んでいる分を再生しない", async () => {
@@ -152,12 +137,9 @@ test("stop は halt を呼び、残りと並んでいる分を再生しない", 
   speaker.stop();
   await tick();
 
-  assert.equal(halts(), 1);
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["pcm:一。"],
-  );
-  assert.equal(byLevel("INFO").length, 3);
+  expect(halts()).toBe(1);
+  expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。"]);
+  expect(byLevel("INFO").length).toBe(3);
 });
 
 test("stop の前に始まった合成が終わっても再生しない", async () => {
@@ -170,7 +152,7 @@ test("stop の前に始まった合成が終わっても再生しない", async 
   gate.resolve(Buffer.from("遅れた"));
   await tick();
 
-  assert.equal(plays.length, 0);
+  expect(plays.length).toBe(0);
 });
 
 test("stop の後の speak は再生される", async () => {
@@ -182,17 +164,14 @@ test("stop の後の speak は再生される", async () => {
   speaker.speak("二。", VOICEVOX);
   await tick();
 
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["pcm:一。", "pcm:二。"],
-  );
+  expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。", "pcm:二。"]);
 });
 
 test("止めるものが無い stop は止めたログを出さない。文そのものはログに出さない", async () => {
   const { speaker, plays, byLevel } = setup();
 
   speaker.stop();
-  assert.equal(byLevel("INFO").length, 0);
+  expect(byLevel("INFO").length).toBe(0);
 
   speaker.speak("秘密の文。", VOICEVOX);
   await tick();
@@ -201,8 +180,8 @@ test("止めるものが無い stop は止めたログを出さない。文そ�
   speaker.stop();
 
   const infos = byLevel("INFO");
-  assert.equal(infos.length, 1);
-  assert.ok(!JSON.stringify(infos).includes("秘密"));
+  expect(infos.length).toBe(1);
+  expect(!JSON.stringify(infos).includes("秘密")).toBe(true);
 });
 
 test("読む文が無ければ何もしない", async () => {
@@ -211,8 +190,8 @@ test("読む文が無ければ何もしない", async () => {
   speaker.speak("https://example.com", VOICEVOX);
   await tick();
 
-  assert.equal(synthesized.length, 0);
-  assert.equal(byLevel("INFO").length, 0);
+  expect(synthesized.length).toBe(0);
+  expect(byLevel("INFO").length).toBe(0);
 });
 
 test("合成が返らないまま stop しても、次の speak は古い合成の完了を待たずに始まる", async () => {
@@ -227,19 +206,13 @@ test("合成が返らないまま stop しても、次の speak は古い合成�
   speaker.stop();
   speaker.speak("新しい。", VOICEVOX);
   await tick();
-  assert.deepEqual(synthesized, ["古い。", "新しい。"]);
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["新しい。"],
-  );
+  expect(synthesized).toStrictEqual(["古い。", "新しい。"]);
+  expect(plays.map((p) => p.pcm)).toStrictEqual(["新しい。"]);
 
   // 古い合成が返っても再生しない。
   stuck.resolve(Buffer.from("古い。"));
   await tick();
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["新しい。"],
-  );
+  expect(plays.map((p) => p.pcm)).toStrictEqual(["新しい。"]);
 });
 
 test("enqueue は積んだ単位をまたいで元の順に再生する", async () => {
@@ -253,10 +226,11 @@ test("enqueue は積んだ単位をまたいで元の順に再生する", async 
     await tick();
   }
 
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["pcm:一。", "pcm:二。", "pcm:三。"],
-  );
+  expect(plays.map((p) => p.pcm)).toStrictEqual([
+    "pcm:一。",
+    "pcm:二。",
+    "pcm:三。",
+  ]);
 });
 
 test("再生中に積んだ文の合成は、再生の終わりを待たずに始まる", async () => {
@@ -264,12 +238,12 @@ test("再生中に積んだ文の合成は、再生の終わりを待たずに�
 
   speaker.enqueue(["一。"], VOICEVOX);
   await tick();
-  assert.deepEqual(synthesized, ["一。"]);
+  expect(synthesized).toStrictEqual(["一。"]);
 
   speaker.enqueue(["二。", "三。"], VOICEVOX);
   await tick();
-  assert.deepEqual(synthesized, ["一。", "二。"]);
-  assert.equal(plays.length, 1);
+  expect(synthesized).toStrictEqual(["一。", "二。"]);
+  expect(plays.length).toBe(1);
 });
 
 test("待ちが空になった後に積んでも再生される", async () => {
@@ -282,10 +256,7 @@ test("待ちが空になった後に積んでも再生される", async () => {
   speaker.enqueue(["二。"], VOICEVOX);
   await tick();
 
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["pcm:一。", "pcm:二。"],
-  );
+  expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。", "pcm:二。"]);
 });
 
 test("enqueue の後の stop は待ちを捨て、その後に積んだ文は再生される", async () => {
@@ -295,15 +266,9 @@ test("enqueue の後の stop は待ちを捨て、その後に積んだ文は再
   await tick();
   speaker.stop();
   await tick();
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["pcm:一。"],
-  );
+  expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。"]);
 
   speaker.enqueue(["三。"], VOICEVOX);
   await tick();
-  assert.deepEqual(
-    plays.map((p) => p.pcm),
-    ["pcm:一。", "pcm:三。"],
-  );
+  expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。", "pcm:三。"]);
 });

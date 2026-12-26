@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import sharp from "sharp";
 import { prepareFiles } from "./files.ts";
 import type { IncomingAttachment } from "../discord/messages.ts";
@@ -27,7 +26,7 @@ function setupFetch(
       throw new Error(`想定外の url: ${url}`);
     }
     return reply();
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   return { calls, fetchFn };
 }
 
@@ -61,16 +60,13 @@ test("対応外の種別と contentType が null の添付は取得せず落と�
     { fetch: fetchFn, timeoutMs: 1000 },
   );
 
-  assert.deepEqual(result.files, []);
-  assert.deepEqual(
-    result.dropped.map((d) => [d.name, d.reason]),
-    [
-      ["a.heic", "対応していない種別"],
-      ["b.mp4", "対応していない種別"],
-      ["c", "対応していない種別"],
-    ],
-  );
-  assert.equal(calls.length, 0);
+  expect(result.files).toStrictEqual([]);
+  expect(result.dropped.map((d) => [d.name, d.reason])).toStrictEqual([
+    ["a.heic", "対応していない種別"],
+    ["b.mp4", "対応していない種別"],
+    ["c", "対応していない種別"],
+  ]);
+  expect(calls.length).toBe(0);
 });
 
 test("charset 等のパラメータが付いた種別と大文字の種別を受ける", async () => {
@@ -82,8 +78,8 @@ test("charset 等のパラメータが付いた種別と大文字の種別を受
     { fetch: fetchFn, timeoutMs: 1000 },
   );
 
-  assert.equal(result.dropped.length, 0);
-  assert.equal(result.files[0]?.mediaType, "image/png");
+  expect(result.dropped.length).toBe(0);
+  expect(result.files[0]?.mediaType).toBe("image/png");
 });
 
 test("小さい画像は元のバイト列のまま返る", async () => {
@@ -95,7 +91,7 @@ test("小さい画像は元のバイト列のまま返る", async () => {
     { fetch: fetchFn, timeoutMs: 1000 },
   );
 
-  assert.deepEqual(result.files, [
+  expect(result.files).toStrictEqual([
     { mediaType: "image/jpeg", data: bytes.toString("base64") },
   ]);
 });
@@ -109,12 +105,12 @@ test("長辺が上限を超える画像は上限以内に縮み、縦横比を�
     timeoutMs: 1000,
   });
 
-  assert.equal(result.files.length, 1);
+  expect(result.files.length).toBe(1);
   const out = result.files[0]!;
-  assert.equal(out.mediaType, "image/png");
+  expect(out.mediaType).toBe("image/png");
   const meta = await sharp(Buffer.from(out.data, "base64")).metadata();
-  assert.equal(meta.width, 2576);
-  assert.equal(meta.height, 1288);
+  expect(meta.width).toBe(2576);
+  expect(meta.height).toBe(1288);
 });
 
 test("縦長の画像も長辺で縮む", async () => {
@@ -127,10 +123,10 @@ test("縦長の画像も長辺で縮む", async () => {
   );
 
   const out = result.files[0]!;
-  assert.equal(out.mediaType, "image/webp");
+  expect(out.mediaType).toBe("image/webp");
   const meta = await sharp(Buffer.from(out.data, "base64")).metadata();
-  assert.equal(meta.width, 644);
-  assert.equal(meta.height, 2576);
+  expect(meta.width).toBe(644);
+  expect(meta.height).toBe(2576);
 });
 
 test("EXIF の向きを適用した寸法で長辺を測り、縮小時は向きを適用する", async () => {
@@ -156,8 +152,8 @@ test("EXIF の向きを適用した寸法で長辺を測り、縮小時は向き
   const meta = await sharp(
     Buffer.from(result.files[0]!.data, "base64"),
   ).metadata();
-  assert.equal(meta.width, 667);
-  assert.equal(meta.height, 2000);
+  expect(meta.width).toBe(667);
+  expect(meta.height).toBe(2000);
 });
 
 test("縮小が要るとき、GIF は PNG になる", async () => {
@@ -170,10 +166,10 @@ test("縮小が要るとき、GIF は PNG になる", async () => {
   );
 
   const out = result.files[0]!;
-  assert.equal(out.mediaType, "image/png");
+  expect(out.mediaType).toBe("image/png");
   const meta = await sharp(Buffer.from(out.data, "base64")).metadata();
-  assert.equal(meta.format, "png");
-  assert.equal(meta.width, 2576);
+  expect(meta.format).toBe("png");
+  expect(meta.width).toBe(2576);
 });
 
 test("申告と中身の形式が違う画像は、検出した形式の mediaType で元のバイト列のまま返る", async () => {
@@ -185,7 +181,7 @@ test("申告と中身の形式が違う画像は、検出した形式の mediaTy
     timeoutMs: 1000,
   });
 
-  assert.deepEqual(result.files, [
+  expect(result.files).toStrictEqual([
     { mediaType: "image/jpeg", data: bytes.toString("base64") },
   ]);
 });
@@ -208,11 +204,10 @@ test("申告が対応する画像でも、中身が 4 種別以外なら落と�
     timeoutMs: 1000,
   });
 
-  assert.deepEqual(result.files, []);
-  assert.deepEqual(
-    result.dropped.map((d) => d.reason),
-    ["中身が対応していない形式"],
-  );
+  expect(result.files).toStrictEqual([]);
+  expect(result.dropped.map((d) => d.reason)).toStrictEqual([
+    "中身が対応していない形式",
+  ]);
 });
 
 test("申告の size が取得の上限を超えるものは fetch を呼ばずに落とす", async () => {
@@ -224,11 +219,8 @@ test("申告の size が取得の上限を超えるものは fetch を呼ばず�
     limits: { maxFetchBytes: 999 },
   });
 
-  assert.equal(calls.length, 0);
-  assert.deepEqual(
-    result.dropped.map((d) => d.reason),
-    ["大きすぎる"],
-  );
+  expect(calls.length).toBe(0);
+  expect(result.dropped.map((d) => d.reason)).toStrictEqual(["大きすぎる"]);
 });
 
 test("取得したバイト数が上限を超えるものは、申告が小さくても落とす", async () => {
@@ -241,11 +233,8 @@ test("取得したバイト数が上限を超えるものは、申告が小さ�
     limits: { maxFetchBytes: bytes.length - 1 },
   });
 
-  assert.deepEqual(result.files, []);
-  assert.deepEqual(
-    result.dropped.map((d) => d.reason),
-    ["大きすぎる"],
-  );
+  expect(result.files).toStrictEqual([]);
+  expect(result.dropped.map((d) => d.reason)).toStrictEqual(["大きすぎる"]);
 });
 
 test("Content-Length が上限を超える応答は body を読まずに落とす", async () => {
@@ -277,12 +266,9 @@ test("Content-Length が上限を超える応答は body を読まずに落と�
     limits: { maxFetchBytes: 999 },
   });
 
-  assert.deepEqual(
-    result.dropped.map((d) => d.reason),
-    ["大きすぎる"],
-  );
-  assert.equal(pulled, false);
-  assert.equal(canceled, true);
+  expect(result.dropped.map((d) => d.reason)).toStrictEqual(["大きすぎる"]);
+  expect(pulled).toBe(false);
+  expect(canceled).toBe(true);
 });
 
 test("Content-Length が無く body が上限を超える応答は途中で落とし、stream を cancel する", async () => {
@@ -307,13 +293,10 @@ test("Content-Length が無く body が上限を超える応答は途中で落�
     limits: { maxFetchBytes: 25 },
   });
 
-  assert.deepEqual(
-    result.dropped.map((d) => d.reason),
-    ["大きすぎる"],
-  );
-  assert.equal(canceled, true);
+  expect(result.dropped.map((d) => d.reason)).toStrictEqual(["大きすぎる"]);
+  expect(canceled).toBe(true);
   // 無限に出る stream を読み切っていない。
-  assert.ok(sent < 10);
+  expect(sent < 10).toBe(true);
 });
 
 test("200 以外の応答は body を cancel して落とす", async () => {
@@ -332,11 +315,8 @@ test("200 以外の応答は body を cancel して落とす", async () => {
     timeoutMs: 1000,
   });
 
-  assert.deepEqual(
-    result.dropped.map((d) => d.reason),
-    ["取得に失敗した"],
-  );
-  assert.equal(canceled, true);
+  expect(result.dropped.map((d) => d.reason)).toStrictEqual(["取得に失敗した"]);
+  expect(canceled).toBe(true);
 });
 
 test("200 以外・例外・画像として読めないバイト列を落とし、次の添付は処理する", async () => {
@@ -360,15 +340,12 @@ test("200 以外・例外・画像として読めないバイト列を落とし�
     { fetch: fetchFn, timeoutMs: 1000 },
   );
 
-  assert.equal(result.files.length, 1);
-  assert.deepEqual(
-    result.dropped.map((d) => [d.name, d.reason]),
-    [
-      ["404", "取得に失敗した"],
-      ["throw", "取得に失敗した"],
-      ["broken", "画像として読めない"],
-    ],
-  );
+  expect(result.files.length).toBe(1);
+  expect(result.dropped.map((d) => [d.name, d.reason])).toStrictEqual([
+    ["404", "取得に失敗した"],
+    ["throw", "取得に失敗した"],
+    ["broken", "画像として読めない"],
+  ]);
 });
 
 test("長辺も base64 後の長さも上限ちょうどの画像は、再エンコードせず元のバイト列で返る", async () => {
@@ -388,7 +365,7 @@ test("長辺も base64 後の長さも上限ちょうどの画像は、再エン
     },
   );
 
-  assert.deepEqual(result.files, [
+  expect(result.files).toStrictEqual([
     { mediaType: "image/gif", data: bytes.toString("base64") },
   ]);
 });
@@ -405,7 +382,7 @@ test("縮小は上限より小さい画像を拡大しない", async () => {
     .jpeg({ quality: 100 })
     .toBuffer();
   // 前提: 入力の base64 が上限を超え、縮小の経路を通る。
-  assert.ok(bytes.toString("base64").length > 2000);
+  expect(bytes.toString("base64").length > 2000).toBe(true);
   const { fetchFn } = setupFetch({ "https://cdn.test/a": ok(bytes) });
 
   const result = await prepareFiles(
@@ -417,12 +394,12 @@ test("縮小は上限より小さい画像を拡大しない", async () => {
     },
   );
 
-  assert.equal(result.dropped.length, 0);
-  assert.equal(result.files.length, 1);
+  expect(result.dropped.length).toBe(0);
+  expect(result.files.length).toBe(1);
   const meta = await sharp(
     Buffer.from(result.files[0]?.data ?? "", "base64"),
   ).metadata();
-  assert.equal(meta.width, 40);
+  expect(meta.width).toBe(40);
 });
 
 test("縮めた後の base64 の長さが上限ちょうどなら残す", async () => {
@@ -434,7 +411,7 @@ test("縮めた後の base64 の長さが上限ちょうどなら残す", async 
     limits: edge,
   });
   const data = first.files[0]?.data ?? "";
-  assert.ok(data.length > 0);
+  expect(data.length > 0).toBe(true);
 
   const second = await prepareFiles([attachment()], {
     fetch: setupFetch({ "https://cdn.test/a": ok(bytes) }).fetchFn,
@@ -442,8 +419,8 @@ test("縮めた後の base64 の長さが上限ちょうどなら残す", async 
     limits: { ...edge, maxImageBase64Length: data.length },
   });
 
-  assert.deepEqual(second.dropped, []);
-  assert.equal(second.files[0]?.data, data);
+  expect(second.dropped).toStrictEqual([]);
+  expect(second.files[0]?.data).toBe(data);
 });
 
 test("取得の上限ちょうどの PDF は、申告・Content-Length・body のどれでも落とさない", async () => {
@@ -463,8 +440,8 @@ test("取得の上限ちょうどの PDF は、申告・Content-Length・body �
     { fetch: fetchFn, timeoutMs: 1000, limits: { maxFetchBytes: n } },
   );
 
-  assert.equal(result.files.length, 1);
-  assert.deepEqual(result.dropped, []);
+  expect(result.files.length).toBe(1);
+  expect(result.dropped).toStrictEqual([]);
 });
 
 test("合計がちょうど上限なら、どちらの添付も送る", async () => {
@@ -486,8 +463,8 @@ test("合計がちょうど上限なら、どちらの添付も送る", async ()
     { fetch: fetchFn, timeoutMs: 1000, limits: { maxTotalBase64Length: 80 } },
   );
 
-  assert.equal(result.files.length, 2);
-  assert.deepEqual(result.dropped, []);
+  expect(result.files.length).toBe(2);
+  expect(result.dropped).toStrictEqual([]);
 });
 
 test("縮小しても base64 後の上限を超える画像は落とす", async () => {
@@ -500,11 +477,10 @@ test("縮小しても base64 後の上限を超える画像は落とす", async 
     limits: { maxImageBase64Length: 100 },
   });
 
-  assert.deepEqual(result.files, []);
-  assert.deepEqual(
-    result.dropped.map((d) => d.reason),
-    ["縮小しても大きい"],
-  );
+  expect(result.files).toStrictEqual([]);
+  expect(result.dropped.map((d) => d.reason)).toStrictEqual([
+    "縮小しても大きい",
+  ]);
 });
 
 test("予算を超える添付は落とし、後ろの小さい添付は送る", async () => {
@@ -531,11 +507,10 @@ test("予算を超える添付は落とし、後ろの小さい添付は送る",
     { fetch: fetchFn, timeoutMs: 1000, limits: { maxTotalBase64Length: 50 } },
   );
 
-  assert.equal(result.files.length, 2);
-  assert.deepEqual(
-    result.dropped.map((d) => [d.name, d.reason]),
-    [["2", "合計サイズの上限を超える"]],
-  );
+  expect(result.files.length).toBe(2);
+  expect(result.dropped.map((d) => [d.name, d.reason])).toStrictEqual([
+    ["2", "合計サイズの上限を超える"],
+  ]);
 });
 
 test("申告が PDF で中身が PDF でないものは落とす", async () => {
@@ -547,11 +522,10 @@ test("申告が PDF で中身が PDF でないものは落とす", async () => {
     { fetch: fetchFn, timeoutMs: 1000 },
   );
 
-  assert.deepEqual(result.files, []);
-  assert.deepEqual(
-    result.dropped.map((d) => d.reason),
-    ["中身が対応していない形式"],
-  );
+  expect(result.files).toStrictEqual([]);
+  expect(result.dropped.map((d) => d.reason)).toStrictEqual([
+    "中身が対応していない形式",
+  ]);
 });
 
 test("PDF のヘッダの前に余分なバイトがあっても送る", async () => {
@@ -563,8 +537,8 @@ test("PDF のヘッダの前に余分なバイトがあっても送る", async (
     { fetch: fetchFn, timeoutMs: 1000 },
   );
 
-  assert.equal(result.files.length, 1);
-  assert.deepEqual(result.dropped, []);
+  expect(result.files.length).toBe(1);
+  expect(result.dropped).toStrictEqual([]);
 });
 
 test("PDF は加工せず base64 にする", async () => {
@@ -576,7 +550,7 @@ test("PDF は加工せず base64 にする", async () => {
     { fetch: fetchFn, timeoutMs: 1000 },
   );
 
-  assert.deepEqual(result.files, [
+  expect(result.files).toStrictEqual([
     {
       mediaType: "application/pdf",
       data: Buffer.from(bytes).toString("base64"),

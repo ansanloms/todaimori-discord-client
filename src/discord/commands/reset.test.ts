@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { expect, mock, test } from "bun:test";
 import type { ResetOutcome } from "../../bridge/input.ts";
 import { reset } from "./reset.ts";
 import {
@@ -15,7 +14,7 @@ const fakeInteraction = (channelId?: string, channel?: unknown) =>
   fakeInteractionOf({ subcommand: "reset", channelId, channel });
 
 test("resetConversation に c.place が渡る", async () => {
-  const resetConversation = mock.fn(
+  const resetConversation = mock(
     async (_place: unknown): Promise<ResetOutcome> => ({
       kind: "done",
       existed: true,
@@ -30,8 +29,8 @@ test("resetConversation に c.place が渡る", async () => {
 
   await handle(interaction);
 
-  assert.equal(resetConversation.mock.callCount(), 1);
-  assert.deepEqual(resetConversation.mock.calls[0].arguments[0], {
+  expect(resetConversation.mock.calls.length).toBe(1);
+  expect(resetConversation.mock.calls[0][0]).toStrictEqual({
     kind: "thread",
     threadId: "thread-1",
     parentId: "parent-1",
@@ -83,6 +82,6 @@ for (const [name, outcome, content] of cases) {
 
     await handle(interaction);
 
-    assert.deepEqual(editReply.mock.calls[0].arguments[0], { content });
+    expect(editReply.mock.calls[0][0]).toStrictEqual({ content });
   });
 }

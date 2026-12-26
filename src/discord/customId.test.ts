@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import {
   APPROVAL_ACTIONS,
   QUESTION_ACTIONS,
@@ -11,8 +10,8 @@ test("組み立てと解釈が往復する", () => {
   for (const action of APPROVAL_ACTIONS) {
     const parts = { kind: "ap", key: "k7f3a9x2", action } as const;
     const id = buildCustomId(parts);
-    assert.equal(id, `ap:k7f3a9x2:${action}`);
-    assert.deepEqual(parseCustomId(id), parts);
+    expect(id).toBe(`ap:k7f3a9x2:${action}`);
+    expect(parseCustomId(id)).toStrictEqual(parts);
   }
 });
 
@@ -22,7 +21,7 @@ test("custom_id は 100 文字に収まる", () => {
     key: "k7f3a9x2",
     action: "reasonModal",
   });
-  assert.ok(id.length <= 100);
+  expect(id.length <= 100).toBe(true);
 });
 
 test("形に合わない文字列は undefined", () => {
@@ -36,7 +35,7 @@ test("形に合わない文字列は undefined", () => {
     "ap:key:unknown",
     "ap:key:",
   ]) {
-    assert.equal(parseCustomId(bad), undefined, bad);
+    expect(parseCustomId(bad), bad).toBe(undefined);
   }
 });
 
@@ -44,8 +43,8 @@ test("質問の操作が往復する", () => {
   for (const action of QUESTION_ACTIONS) {
     const parts = { kind: "qs", key: "k7f3a9x2", action } as const;
     const id = buildCustomId(parts);
-    assert.equal(id, `qs:k7f3a9x2:${action}`);
-    assert.deepEqual(parseCustomId(id), parts);
+    expect(id).toBe(`qs:k7f3a9x2:${action}`);
+    expect(parseCustomId(id)).toStrictEqual(parts);
   }
 });
 
@@ -53,8 +52,8 @@ test("select は添字を持ち、往復する", () => {
   for (const index of [0, 1, 2, 3]) {
     const parts = { kind: "qs", key: "k1", action: "sel", index } as const;
     const id = buildCustomId(parts);
-    assert.equal(id, `qs:k1:sel:${index}`);
-    assert.deepEqual(parseCustomId(id), parts);
+    expect(id).toBe(`qs:k1:sel:${index}`);
+    expect(parseCustomId(id)).toStrictEqual(parts);
   }
 });
 
@@ -71,7 +70,7 @@ test("質問の custom_id の形に合わないものは undefined", () => {
     "ap:k1:sel:0",
     "xx:k1:send",
   ]) {
-    assert.equal(parseCustomId(bad), undefined, bad);
+    expect(parseCustomId(bad), bad).toBe(undefined);
   }
 });
 
@@ -81,5 +80,5 @@ test("質問の custom_id は 100 文字に収まる", () => {
     key: "k7f3a9x2",
     action: "declineModal",
   });
-  assert.ok(id.length <= 100);
+  expect(id.length <= 100).toBe(true);
 });

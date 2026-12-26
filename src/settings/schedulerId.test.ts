@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import {
   isSchedulerConversationId,
   isSchedulerName,
@@ -13,14 +12,14 @@ const RUN_ID = "123e4567-e89b-12d3-a456-426614174000";
 
 test("newRunId は RUN_ID_LENGTH 文字で、実行ごとに異なる", () => {
   const a = newRunId();
-  assert.equal(a.length, RUN_ID_LENGTH);
-  assert.notEqual(a, newRunId());
+  expect(a.length).toBe(RUN_ID_LENGTH);
+  expect(a).not.toBe(newRunId());
 });
 
 test("channel なしで組み立てた ID を分解すると runId と名前が戻り、channel は undefined", () => {
   const id = schedulerConversationId("discord", RUN_ID, undefined, "daily");
-  assert.equal(id, `discord:sched:${RUN_ID}::daily`);
-  assert.deepEqual(parseSchedulerConversationId("discord", id), {
+  expect(id).toBe(`discord:sched:${RUN_ID}::daily`);
+  expect(parseSchedulerConversationId("discord", id)).toStrictEqual({
     runId: RUN_ID,
     channel: undefined,
     name: "daily",
@@ -29,8 +28,8 @@ test("channel なしで組み立てた ID を分解すると runId と名前が�
 
 test("channel ありで組み立てた ID を分解すると channel も戻る", () => {
   const id = schedulerConversationId("discord", RUN_ID, "555", "daily");
-  assert.equal(id, `discord:sched:${RUN_ID}:555:daily`);
-  assert.deepEqual(parseSchedulerConversationId("discord", id), {
+  expect(id).toBe(`discord:sched:${RUN_ID}:555:daily`);
+  expect(parseSchedulerConversationId("discord", id)).toStrictEqual({
     runId: RUN_ID,
     channel: "555",
     name: "daily",
@@ -40,7 +39,7 @@ test("channel ありで組み立てた ID を分解すると channel も戻る",
 test("名前が : を含んでも分解できる", () => {
   for (const channel of [undefined, "555"]) {
     const id = schedulerConversationId("discord", RUN_ID, channel, "a:b:c");
-    assert.deepEqual(parseSchedulerConversationId("discord", id), {
+    expect(parseSchedulerConversationId("discord", id)).toStrictEqual({
       runId: RUN_ID,
       channel,
       name: "a:b:c",
@@ -50,90 +49,78 @@ test("名前が : を含んでも分解できる", () => {
 
 test("newRunId で作った ID も分解できる", () => {
   const runId = newRunId();
-  assert.deepEqual(
+  expect(
     parseSchedulerConversationId(
       "d",
       schedulerConversationId("d", runId, "7", "x"),
     ),
-    { runId, channel: "7", name: "x" },
-  );
+  ).toStrictEqual({ runId, channel: "7", name: "x" });
 });
 
 test("channel が数字だけでなければ undefined を返す", () => {
-  assert.equal(
+  expect(
     parseSchedulerConversationId(
       "discord",
       `discord:sched:${RUN_ID}:abc:daily`,
     ),
-    undefined,
-  );
+  ).toBe(undefined);
 });
 
 test("旧 ID は undefined を返す", () => {
-  assert.equal(
-    parseSchedulerConversationId("discord", "discord:sched:daily"),
+  expect(parseSchedulerConversationId("discord", "discord:sched:daily")).toBe(
     undefined,
   );
-  assert.equal(
+  expect(
     parseSchedulerConversationId("discord", `discord:sched:${RUN_ID}:daily`),
-    undefined,
-  );
+  ).toBe(undefined);
   // 名前の先頭の区切りが数字だけだと channel と読まれる。これは許容している。
-  assert.deepEqual(
+  expect(
     parseSchedulerConversationId("discord", `discord:sched:${RUN_ID}:1:a`),
-    { runId: RUN_ID, channel: "1", name: "a" },
-  );
+  ).toStrictEqual({ runId: RUN_ID, channel: "1", name: "a" });
 });
 
 test("ほかの接頭辞と sched でない ID は undefined を返す", () => {
-  assert.equal(
+  expect(
     parseSchedulerConversationId("discord", `x:sched:${RUN_ID}::daily`),
-    undefined,
-  );
-  assert.equal(
+  ).toBe(undefined);
+  expect(
     parseSchedulerConversationId("discord", "discord:123456789012345678"),
-    undefined,
-  );
+  ).toBe(undefined);
 });
 
 test("runId の形が不正なら undefined を返す", () => {
   const upper = RUN_ID.toUpperCase();
-  assert.equal(
+  expect(
     parseSchedulerConversationId("discord", `discord:sched:${upper}::daily`),
-    undefined,
-  );
-  assert.equal(
+  ).toBe(undefined);
+  expect(
     parseSchedulerConversationId("discord", "discord:sched:abc::daily"),
-    undefined,
-  );
+  ).toBe(undefined);
 });
 
 test("名前が不正なら undefined を返す", () => {
-  assert.equal(
+  expect(
     parseSchedulerConversationId("discord", `discord:sched:${RUN_ID}::`),
-    undefined,
-  );
-  assert.equal(
+  ).toBe(undefined);
+  expect(
     parseSchedulerConversationId("discord", `discord:sched:${RUN_ID}::-a`),
-    undefined,
-  );
+  ).toBe(undefined);
 });
 
 test("isSchedulerName は規則に合う名前だけを真にする", () => {
-  assert.equal(isSchedulerName("morning"), true);
-  assert.equal(isSchedulerName("a_b:c-1"), true);
-  assert.equal(isSchedulerName("a/b"), false);
-  assert.equal(isSchedulerName("-a"), false);
-  assert.equal(isSchedulerName(" "), false);
-  assert.equal(isSchedulerName(""), false);
+  expect(isSchedulerName("morning")).toBe(true);
+  expect(isSchedulerName("a_b:c-1")).toBe(true);
+  expect(isSchedulerName("a/b")).toBe(false);
+  expect(isSchedulerName("-a")).toBe(false);
+  expect(isSchedulerName(" ")).toBe(false);
+  expect(isSchedulerName("")).toBe(false);
 });
 
 test("isSchedulerConversationId は sched の接頭辞で始まる ID を真にする (旧形式も含む)", () => {
-  assert.equal(isSchedulerConversationId("discord", "discord:sched:x"), true);
-  assert.equal(
+  expect(isSchedulerConversationId("discord", "discord:sched:x")).toBe(true);
+  expect(
     isSchedulerConversationId("discord", `discord:sched:${RUN_ID}::a`),
-    true,
-  );
-  assert.equal(isSchedulerConversationId("discord", "discord:task:x"), false);
-  assert.equal(isSchedulerConversationId("other", "discord:sched:x"), false);
+  ).toBe(true);
+  expect(isSchedulerConversationId("discord", "discord:task:x")).toBe(false);
+  expect(isSchedulerConversationId("other", "discord:sched:x")).toBe(false);
 });

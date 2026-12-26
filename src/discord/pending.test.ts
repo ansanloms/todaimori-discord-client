@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import type { Approval, Question } from "../server/state.ts";
 import { createPendingTable } from "./pending.ts";
 import type { PendingEntry } from "./pending.ts";
@@ -29,37 +28,37 @@ const base = (id: string) => ({
 test("追加すると鍵と server の id の両方で引ける", () => {
   const table = createPendingTable();
   const key = table.add(base("a1"));
-  assert.match(key, /^[0-9a-f]{8}$/);
-  assert.equal(approvalId(table.get(key)), "a1");
-  assert.equal(table.findByServerId("approval", "a1")?.key, key);
-  assert.equal(table.get(key)?.messageId, undefined);
+  expect(key).toMatch(/^[0-9a-f]{8}$/);
+  expect(approvalId(table.get(key))).toBe("a1");
+  expect(table.findByServerId("approval", "a1")?.key).toBe(key);
+  expect(table.get(key)?.messageId).toBe(undefined);
 });
 
 test("setMessageId で投稿のメッセージ ID が入る", () => {
   const table = createPendingTable();
   const key = table.add(base("a1"));
   table.setMessageId(key, "m1");
-  assert.equal(table.get(key)?.messageId, "m1");
+  expect(table.get(key)?.messageId).toBe("m1");
   // 消えた項目への設定は何も起こさない。
   table.delete(key);
   table.setMessageId(key, "m2");
-  assert.equal(table.get(key), undefined);
+  expect(table.get(key)).toBe(undefined);
 });
 
 test("鍵が衝突したら引き直す", () => {
   const keys = ["same", "same", "other"];
   const table = createPendingTable({ randomKey: () => keys.shift() ?? "x" });
-  assert.equal(table.add(base("a1")), "same");
-  assert.equal(table.add(base("a2")), "other");
-  assert.equal(approvalId(table.get("same")), "a1");
+  expect(table.add(base("a1"))).toBe("same");
+  expect(table.add(base("a2"))).toBe("other");
+  expect(approvalId(table.get("same"))).toBe("a1");
 });
 
 test("削除すると鍵と id の索引が消える", () => {
   const table = createPendingTable();
   const key = table.add(base("a1"));
   table.delete(key);
-  assert.equal(table.get(key), undefined);
-  assert.equal(table.findByServerId("approval", "a1"), undefined);
+  expect(table.get(key)).toBe(undefined);
+  expect(table.findByServerId("approval", "a1")).toBe(undefined);
   // 存在しない鍵の削除は何も起こさない。
   table.delete(key);
 });
@@ -70,8 +69,8 @@ test("同じ server の id で入り直していれば、古い鍵の削除で�
   table.add(base("a1"));
   table.add(base("a1"));
   table.delete("k1");
-  assert.equal(table.get("k1"), undefined);
-  assert.equal(table.findByServerId("approval", "a1")?.key, "k2");
+  expect(table.get("k1")).toBe(undefined);
+  expect(table.findByServerId("approval", "a1")?.key).toBe("k2");
 });
 
 const question = (id: string): Question => ({
@@ -104,20 +103,20 @@ test("質問の項目は鍵と server の id の両方で引ける", () => {
   const table = createPendingTable();
   const key = table.add(questionBase("s1"));
   const entry = table.findByServerId("question", "s1");
-  assert.equal(entry?.key, key);
-  assert.equal(entry?.kind, "question");
+  expect(entry?.key).toBe(key);
+  expect(entry?.kind).toBe("question");
   table.delete(key);
-  assert.equal(table.findByServerId("question", "s1"), undefined);
+  expect(table.findByServerId("question", "s1")).toBe(undefined);
 });
 
 test("承認と質問は同じ id でも混ざらない", () => {
   const table = createPendingTable();
   const approvalKey = table.add(base("same"));
   const questionKey = table.add(questionBase("same"));
-  assert.equal(table.findByServerId("approval", "same")?.key, approvalKey);
-  assert.equal(table.findByServerId("question", "same")?.key, questionKey);
+  expect(table.findByServerId("approval", "same")?.key).toBe(approvalKey);
+  expect(table.findByServerId("question", "same")?.key).toBe(questionKey);
   table.delete(questionKey);
-  assert.equal(table.findByServerId("approval", "same")?.key, approvalKey);
+  expect(table.findByServerId("approval", "same")?.key).toBe(approvalKey);
 });
 
 test("setDraft は質問の入力中の答えを置き換える", () => {
@@ -125,7 +124,7 @@ test("setDraft は質問の入力中の答えを置き換える", () => {
   const key = table.add(questionBase("s1"));
   table.setDraft(key, [{ selected: [1], text: "x" }]);
   const entry = table.get(key);
-  assert.deepEqual(entry?.kind === "question" ? entry.draft : undefined, [
+  expect(entry?.kind === "question" ? entry.draft : undefined).toStrictEqual([
     { selected: [1], text: "x" },
   ]);
   // 承認の項目と、消えた項目には何も起こさない。
@@ -133,12 +132,12 @@ test("setDraft は質問の入力中の答えを置き換える", () => {
   table.setDraft(approvalKey, []);
   table.delete(key);
   table.setDraft(key, []);
-  assert.equal(table.get(key), undefined);
+  expect(table.get(key)).toBe(undefined);
 });
 
 test("list は全項目を返し、削除した項目は含まない", () => {
   const table = createPendingTable();
-  assert.deepEqual(table.list(), []);
+  expect(table.list()).toStrictEqual([]);
   const a = table.add(base("a1"));
   const q = table.add({
     kind: "question",
@@ -147,16 +146,12 @@ test("list は全項目を返し、削除した項目は含まない", () => {
     conversationId: "discord:100",
     channelId: "100",
   });
-  assert.deepEqual(
+  expect(
     table
       .list()
       .map((entry) => entry.key)
       .sort(),
-    [a, q].sort(),
-  );
+  ).toStrictEqual([a, q].sort());
   table.delete(a);
-  assert.deepEqual(
-    table.list().map((entry) => entry.key),
-    [q],
-  );
+  expect(table.list().map((entry) => entry.key)).toStrictEqual([q]);
 });

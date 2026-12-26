@@ -166,8 +166,16 @@ export function subscribeEvents(
     let idled: "header" | "body" | undefined;
     let received = false;
     let response: Response | undefined;
-    let reader: ReadableStreamDefaultReader<{ data: string }> | undefined;
-    // 応答ヘッダを待つ間も無通信を数える。ヘッダを返さない相手に undici の既定まで待たされないため。
+    let reader:
+      | {
+          read(): Promise<
+            | { done: false; value: { data: string } }
+            | { done: true; value?: { data: string } }
+          >;
+          cancel(): Promise<void>;
+        }
+      | undefined;
+    // 応答ヘッダを待つ間も無通信を数える。ヘッダを返さない相手を待ち続けないため。
     const resetIdle = (phase: "header" | "body") => {
       clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {

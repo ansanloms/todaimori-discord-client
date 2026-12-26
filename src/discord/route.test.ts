@@ -1,174 +1,160 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import { channelIdOrSkip, routeConversation } from "./route.ts";
 import { collectingLogger } from "../testing/logs.ts";
 
 test("routeConversation: 接頭辞が一致して数字の ID なら channel", () => {
-  assert.deepEqual(routeConversation("discord", "discord:123456"), {
+  expect(routeConversation("discord", "discord:123456")).toStrictEqual({
     kind: "channel",
     channelId: "123456",
   });
 });
 
 test("routeConversation: 接頭辞が一致しなければ foreign", () => {
-  assert.deepEqual(routeConversation("discord", "slack:123"), {
+  expect(routeConversation("discord", "slack:123")).toStrictEqual({
     kind: "foreign",
   });
 });
 
 test("routeConversation: 前方一致するだけの別の接頭辞は foreign", () => {
-  assert.deepEqual(routeConversation("discord", "discord2:123"), {
+  expect(routeConversation("discord", "discord2:123")).toStrictEqual({
     kind: "foreign",
   });
-  assert.deepEqual(routeConversation("discord", "discord"), {
+  expect(routeConversation("discord", "discord")).toStrictEqual({
     kind: "foreign",
   });
 });
 
 test("routeConversation: 数字でない残りは invalid", () => {
-  assert.deepEqual(routeConversation("discord", "discord:abc"), {
+  expect(routeConversation("discord", "discord:abc")).toStrictEqual({
     kind: "invalid",
   });
-  assert.deepEqual(routeConversation("discord", "discord:12a"), {
+  expect(routeConversation("discord", "discord:12a")).toStrictEqual({
     kind: "invalid",
   });
 });
 
 test("routeConversation: 空の残りは invalid", () => {
-  assert.deepEqual(routeConversation("discord", "discord:"), {
+  expect(routeConversation("discord", "discord:")).toStrictEqual({
     kind: "invalid",
   });
 });
 
 test("channelIdOrSkip: channel なら ID を返し、ログを出さない", () => {
   const { logger, lines } = collectingLogger("DEBUG");
-  assert.equal(
+  expect(
     channelIdOrSkip(logger, "discord", "discord:123", {
       dropped: "捨てた",
       invalid: "決められない",
     }),
-    "123",
-  );
-  assert.deepEqual(lines, []);
+  ).toBe("123");
+  expect(lines).toStrictEqual([]);
 });
 
 test("channelIdOrSkip: foreign・scheduler は debug に route 付きで出し、invalid は warn に出す", () => {
   const { logger, logs } = collectingLogger("DEBUG");
   const messages = { dropped: "捨てた", invalid: "決められない" };
 
-  assert.equal(
-    channelIdOrSkip(logger, "discord", "slack:1", messages),
+  expect(channelIdOrSkip(logger, "discord", "slack:1", messages)).toBe(
     undefined,
   );
-  assert.equal(
+  expect(
     channelIdOrSkip(logger, "discord", "discord:sched:daily", messages),
-    undefined,
-  );
-  assert.equal(
-    channelIdOrSkip(logger, "discord", "discord:abc", messages),
+  ).toBe(undefined);
+  expect(channelIdOrSkip(logger, "discord", "discord:abc", messages)).toBe(
     undefined,
   );
 
-  assert.deepEqual(
+  expect(
     logs().map((l) => [l.severityText, l.body, l.attributes]),
+  ).toStrictEqual([
     [
-      [
-        "DEBUG",
-        "捨てた",
-        {
-          "todaimori.conversation.id": "slack:1",
-          "todaimori.conversation.route": "foreign",
-        },
-      ],
-      [
-        "DEBUG",
-        "捨てた",
-        {
-          "todaimori.conversation.id": "discord:sched:daily",
-          "todaimori.conversation.route": "scheduler",
-        },
-      ],
-      ["WARN", "決められない", { "todaimori.conversation.id": "discord:abc" }],
+      "DEBUG",
+      "捨てた",
+      {
+        "todaimori.conversation.id": "slack:1",
+        "todaimori.conversation.route": "foreign",
+      },
     ],
-  );
+    [
+      "DEBUG",
+      "捨てた",
+      {
+        "todaimori.conversation.id": "discord:sched:daily",
+        "todaimori.conversation.route": "scheduler",
+      },
+    ],
+    ["WARN", "決められない", { "todaimori.conversation.id": "discord:abc" }],
+  ]);
 });
 
 test("routeConversation: sched: の ID に入った channel へ投稿する", () => {
-  assert.deepEqual(
+  expect(
     routeConversation(
       "discord",
       "discord:sched:123e4567-e89b-12d3-a456-426614174000:555:daily",
     ),
-    { kind: "channel", channelId: "555" },
-  );
-  assert.deepEqual(
+  ).toStrictEqual({ kind: "channel", channelId: "555" });
+  expect(
     routeConversation(
       "discord",
       "discord:sched:123e4567-e89b-12d3-a456-426614174000:555:a:b:c",
     ),
-    { kind: "channel", channelId: "555" },
-  );
+  ).toStrictEqual({ kind: "channel", channelId: "555" });
 });
 
 test("routeConversation: channel が空の sched: は scheduler", () => {
-  assert.deepEqual(
+  expect(
     routeConversation(
       "discord",
       "discord:sched:123e4567-e89b-12d3-a456-426614174000::daily",
     ),
-    { kind: "scheduler" },
-  );
+  ).toStrictEqual({ kind: "scheduler" });
 });
 
 test("routeConversation: 旧 ID と channel が数字でない sched: は scheduler", () => {
-  assert.deepEqual(routeConversation("discord", "discord:sched:daily"), {
+  expect(routeConversation("discord", "discord:sched:daily")).toStrictEqual({
     kind: "scheduler",
   });
-  assert.deepEqual(
+  expect(
     routeConversation(
       "discord",
       "discord:sched:123e4567-e89b-12d3-a456-426614174000:daily",
     ),
-    { kind: "scheduler" },
-  );
-  assert.deepEqual(
+  ).toStrictEqual({ kind: "scheduler" });
+  expect(
     routeConversation(
       "discord",
       "discord:sched:123e4567-e89b-12d3-a456-426614174000:abc:daily",
     ),
-    { kind: "scheduler" },
-  );
+  ).toStrictEqual({ kind: "scheduler" });
 });
 
 test("channelIdOrSkip: ID に channel を持つ sched: はその channel を返す", () => {
   const { logger, lines } = collectingLogger("DEBUG");
-  assert.equal(
+  expect(
     channelIdOrSkip(
       logger,
       "discord",
       "discord:sched:123e4567-e89b-12d3-a456-426614174000:555:daily",
       { dropped: "捨てた", invalid: "決められない" },
     ),
-    "555",
-  );
-  assert.deepEqual(lines, []);
+  ).toBe("555");
+  expect(lines).toStrictEqual([]);
 });
 
 test("routeConversation: task: の ID に入った場所へ投稿する", () => {
-  assert.deepEqual(
+  expect(
     routeConversation(
       "discord",
       "discord:task:123e4567-e89b-12d3-a456-426614174000:555:review",
     ),
-    { kind: "channel", channelId: "555" },
-  );
-  assert.deepEqual(
+  ).toStrictEqual({ kind: "channel", channelId: "555" });
+  expect(
     routeConversation(
       "discord",
       "discord:task:123e4567-e89b-12d3-a456-426614174000:555:a:b:c",
     ),
-    { kind: "channel", channelId: "555" },
-  );
+  ).toStrictEqual({ kind: "channel", channelId: "555" });
 });
 
 test("routeConversation: 解けない task: の ID は invalid", () => {
@@ -178,20 +164,21 @@ test("routeConversation: 解けない task: の ID は invalid", () => {
     "discord:task:123e4567-e89b-12d3-a456-426614174000:abc:review",
     "discord:task:123e4567-e89b-12d3-a456-426614174000:review",
   ]) {
-    assert.deepEqual(routeConversation("discord", id), { kind: "invalid" }, id);
+    expect(routeConversation("discord", id), id).toStrictEqual({
+      kind: "invalid",
+    });
   }
 });
 
 test("channelIdOrSkip: ID に場所を持つ task: はその場所を返す", () => {
   const { logger, lines } = collectingLogger("DEBUG");
-  assert.equal(
+  expect(
     channelIdOrSkip(
       logger,
       "discord",
       "discord:task:123e4567-e89b-12d3-a456-426614174000:555:review",
       { dropped: "捨てた", invalid: "決められない" },
     ),
-    "555",
-  );
-  assert.deepEqual(lines, []);
+  ).toBe("555");
+  expect(lines).toStrictEqual([]);
 });

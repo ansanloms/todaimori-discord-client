@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { expect, mock, test } from "bun:test";
 import { MessageFlags } from "discord.js";
 import { collectingLogger } from "../testing/logs.ts";
 import type { Question } from "../server/state.ts";
@@ -66,18 +65,18 @@ test("settle は結果の表示に書き換えて項目を消す", async () => {
   const s = setup();
   s.rewriter.settle(s.key, { kind: "done" });
   await flush();
-  assert.deepEqual(s.edits, [
+  expect(s.edits).toStrictEqual([
     { messageId: "m1", content: "done", components: [] },
   ]);
-  assert.equal(s.table.get(s.key), undefined);
+  expect(s.table.get(s.key)).toBe(undefined);
 });
 
 test("invalidate は無効に書き換えるが項目は残す", async () => {
   const s = setup();
   s.rewriter.invalidate(s.key);
   await flush();
-  assert.equal(s.edits[0]?.content, "invalid");
-  assert.ok(s.table.get(s.key) !== undefined);
+  expect(s.edits[0]?.content).toBe("invalid");
+  expect(s.table.get(s.key) !== undefined).toBe(true);
 });
 
 test("invalidate の後に settle が届くと結果で上書きして項目を消す", async () => {
@@ -86,11 +85,8 @@ test("invalidate の後に settle が届くと結果で上書きして項目を�
   await flush();
   s.rewriter.settle(s.key, { kind: "done" });
   await flush();
-  assert.deepEqual(
-    s.edits.map((e) => e.content),
-    ["invalid", "done"],
-  );
-  assert.equal(s.table.get(s.key), undefined);
+  expect(s.edits.map((e) => e.content)).toStrictEqual(["invalid", "done"]);
+  expect(s.table.get(s.key)).toBe(undefined);
 });
 
 test("settle を受けた後に積まれた invalidate は結果を潰さない", async () => {
@@ -98,11 +94,8 @@ test("settle を受けた後に積まれた invalidate は結果を潰さない"
   s.rewriter.settle(s.key, { kind: "done" });
   s.rewriter.invalidate(s.key);
   await flush();
-  assert.deepEqual(
-    s.edits.map((e) => e.content),
-    ["done"],
-  );
-  assert.equal(s.table.get(s.key), undefined);
+  expect(s.edits.map((e) => e.content)).toStrictEqual(["done"]);
+  expect(s.table.get(s.key)).toBe(undefined);
 });
 
 test("積んだ後で settle が入ると、先に積んだ invalidate は実行時に何もしない", async () => {
@@ -110,19 +103,16 @@ test("積んだ後で settle が入ると、先に積んだ invalidate は実行
   s.rewriter.invalidate(s.key);
   s.rewriter.settle(s.key, { kind: "done" });
   await flush();
-  assert.deepEqual(
-    s.edits.map((e) => e.content),
-    ["done"],
-  );
+  expect(s.edits.map((e) => e.content)).toStrictEqual(["done"]);
 });
 
 test("settle を受けた鍵への invalidate は書き換えを積まない", async () => {
   const s = setup();
   s.rewriter.settle(s.key, { kind: "done" });
   s.rewriter.invalidate(s.key);
-  assert.equal(s.runs(), 1);
+  expect(s.runs()).toBe(1);
   await flush();
-  assert.equal(s.runs(), 1);
+  expect(s.runs()).toBe(1);
 });
 
 test("投稿のメッセージ ID が無い項目は、書き換えずに項目だけ消す", async () => {
@@ -134,11 +124,11 @@ test("投稿のメッセージ ID が無い項目は、書き換えずに項目�
     conversationId: "discord:100",
     channelId: "100",
   });
-  assert.equal(s.table.get(key)?.messageId, undefined);
+  expect(s.table.get(key)?.messageId).toBe(undefined);
   s.rewriter.settle(key, { kind: "done" });
   await flush();
-  assert.deepEqual(s.edits, []);
-  assert.equal(s.table.get(key), undefined);
+  expect(s.edits).toStrictEqual([]);
+  expect(s.table.get(key)).toBe(undefined);
 });
 
 test("項目が無ければ何もしない", async () => {
@@ -147,13 +137,13 @@ test("項目が無ければ何もしない", async () => {
   s.rewriter.settle(s.key, { kind: "done" });
   s.rewriter.invalidate(s.key);
   await flush();
-  assert.deepEqual(s.edits, []);
+  expect(s.edits).toStrictEqual([]);
 });
 
 function component(overrides: Record<string, unknown> = {}) {
   const calls: string[] = [];
   const record = (name: string) =>
-    mock.fn(async (_options?: unknown) => {
+    mock(async (_options?: unknown) => {
       calls.push(name);
     });
   const interaction: any = {
@@ -179,11 +169,11 @@ test("isStaleEntry: 項目なし・種別違い・メッセージ ID 違いは�
   table.setMessageId(key, "m1");
   const entry = table.get(key);
   const { interaction } = component();
-  assert.equal(isStaleEntry(undefined, "question", interaction), true);
-  assert.equal(isStaleEntry(entry, "approval", interaction), true);
-  assert.equal(isStaleEntry(entry, "question", interaction), false);
+  expect(isStaleEntry(undefined, "question", interaction)).toBe(true);
+  expect(isStaleEntry(entry, "approval", interaction)).toBe(true);
+  expect(isStaleEntry(entry, "question", interaction)).toBe(false);
   const other = component({ message: { id: "x", components: [{}] } });
-  assert.equal(isStaleEntry(entry, "question", other.interaction), true);
+  expect(isStaleEntry(entry, "question", other.interaction)).toBe(true);
 });
 
 test("isStaleEntry: modal は投稿から開かれた場合だけ ID を照合する", () => {
@@ -203,16 +193,16 @@ test("isStaleEntry: modal は投稿から開かれた場合だけ ID を照合�
       isFromMessage: () => fromMessage,
       message: { id, components: [{}] },
     }).interaction;
-  assert.equal(isStaleEntry(entry, "question", modal(true, "x")), true);
-  assert.equal(isStaleEntry(entry, "question", modal(true, "m1")), false);
-  assert.equal(isStaleEntry(entry, "question", modal(false, "x")), false);
+  expect(isStaleEntry(entry, "question", modal(true, "x"))).toBe(true);
+  expect(isStaleEntry(entry, "question", modal(true, "m1"))).toBe(false);
+  expect(isStaleEntry(entry, "question", modal(false, "x"))).toBe(false);
 });
 
 test("handleStale: 部品を外して無効にし、ephemeral で伝える", async () => {
   const { interaction, calls } = component();
   await handleStale(interaction, logger);
-  assert.deepEqual(calls, ["update", "followUp"]);
-  assert.deepEqual(interaction.update.mock.calls[0].arguments[0], {
+  expect(calls).toStrictEqual(["update", "followUp"]);
+  expect(interaction.update.mock.calls[0][0]).toStrictEqual({
     content: "本文\n\nこの投稿は無効になった。",
     components: [],
   });
@@ -223,7 +213,7 @@ test("handleStale: 部品の無い投稿は書き換えず reply だけ", async 
     message: { id: "m1", components: [], content: "本文" },
   });
   await handleStale(interaction, logger);
-  assert.deepEqual(calls, ["reply"]);
+  expect(calls).toStrictEqual(["reply"]);
 });
 
 test("reportAnswer: 204 は何も出さず、404 は知らせて onNotFound を呼ぶ", async () => {
@@ -233,22 +223,22 @@ test("reportAnswer: 204 は何も出さず、404 は知らせて onNotFound を�
     fields: { "todaimori.question.id": "q1" },
   };
   const ok = component();
-  const never = mock.fn();
+  const never = mock();
   await reportAnswer(ok.interaction, async () => ({ status: 204 }), {
     ...base,
     onNotFound: never,
   });
-  assert.deepEqual(ok.calls, []);
-  assert.equal(never.mock.callCount(), 0);
+  expect(ok.calls).toStrictEqual([]);
+  expect(never.mock.calls.length).toBe(0);
 
   const gone = component();
-  const notFound = mock.fn();
+  const notFound = mock();
   await reportAnswer(gone.interaction, async () => ({ status: 404 }), {
     ...base,
     onNotFound: notFound,
   });
-  assert.deepEqual(gone.calls, ["followUp"]);
-  assert.equal(notFound.mock.callCount(), 1);
+  expect(gone.calls).toStrictEqual(["followUp"]);
+  expect(notFound.mock.calls.length).toBe(1);
 });
 
 test("reportAnswer: 400 と通信の失敗は文を変えて知らせ、onNotFound を呼ばない", async () => {
@@ -262,8 +252,7 @@ test("reportAnswer: 400 と通信の失敗は文を変えて知らせ、onNotFou
   };
   const bad = component();
   await reportAnswer(bad.interaction, async () => ({ status: 400 }), base);
-  assert.deepEqual(
-    bad.interaction.followUp.mock.calls[0].arguments[0],
+  expect(bad.interaction.followUp.mock.calls[0][0]).toStrictEqual(
     ephemeral("送れなかった。"),
   );
   const down = component();
@@ -274,7 +263,7 @@ test("reportAnswer: 400 と通信の失敗は文を変えて知らせ、onNotFou
     },
     base,
   );
-  assert.deepEqual(down.interaction.followUp.mock.calls[0].arguments[0], {
+  expect(down.interaction.followUp.mock.calls[0][0]).toStrictEqual({
     content: "送れなかった。もう一度押す。",
     flags: MessageFlags.Ephemeral,
   });
@@ -282,28 +271,28 @@ test("reportAnswer: 400 と通信の失敗は文を変えて知らせ、onNotFou
 
 test("isClosed: settle を受けた鍵は書き換えの完了前から閉じている", async () => {
   const s = setup();
-  assert.equal(s.rewriter.isClosed(s.key), false);
+  expect(s.rewriter.isClosed(s.key)).toBe(false);
   s.rewriter.settle(s.key, { kind: "done" });
-  assert.equal(s.rewriter.isClosed(s.key), true);
+  expect(s.rewriter.isClosed(s.key)).toBe(true);
   await flush();
   // 項目が消えた後も閉じたまま。
-  assert.equal(s.table.get(s.key), undefined);
-  assert.equal(s.rewriter.isClosed(s.key), true);
+  expect(s.table.get(s.key)).toBe(undefined);
+  expect(s.rewriter.isClosed(s.key)).toBe(true);
 });
 
 test("isClosed: invalidate を受けた鍵は、積んだ時点から閉じ、項目が残る間は閉じたまま", async () => {
   const s = setup();
   s.rewriter.invalidate(s.key);
-  assert.equal(s.rewriter.isClosed(s.key), true);
+  expect(s.rewriter.isClosed(s.key)).toBe(true);
   await flush();
-  assert.ok(s.table.get(s.key) !== undefined);
-  assert.equal(s.rewriter.isClosed(s.key), true);
+  expect(s.table.get(s.key) !== undefined).toBe(true);
+  expect(s.rewriter.isClosed(s.key)).toBe(true);
 });
 
 test("isClosed: どちらも受けていない鍵は閉じていない", () => {
   const s = setup();
-  assert.equal(s.rewriter.isClosed(s.key), false);
-  assert.equal(s.rewriter.isClosed("other"), false);
+  expect(s.rewriter.isClosed(s.key)).toBe(false);
+  expect(s.rewriter.isClosed("other")).toBe(false);
 });
 
 test("isClosed: 上限を超えたら最も古い鍵を捨て、残っている項目も一緒に消す", async () => {
@@ -321,13 +310,13 @@ test("isClosed: 上限を超えたら最も古い鍵を捨て、残っている�
   // 項目を残す invalidate で閉じる。
   s.rewriter.invalidate(s.key);
   s.rewriter.invalidate(second);
-  assert.equal(s.rewriter.isClosed(s.key), true);
-  assert.ok(s.table.get(s.key) !== undefined);
+  expect(s.rewriter.isClosed(s.key)).toBe(true);
+  expect(s.table.get(s.key) !== undefined).toBe(true);
   s.rewriter.invalidate(third);
-  assert.equal(s.rewriter.isClosed(s.key), false);
-  assert.equal(s.table.get(s.key), undefined);
-  assert.equal(s.rewriter.isClosed(second), true);
-  assert.equal(s.rewriter.isClosed(third), true);
-  assert.ok(s.table.get(second) !== undefined);
+  expect(s.rewriter.isClosed(s.key)).toBe(false);
+  expect(s.table.get(s.key)).toBe(undefined);
+  expect(s.rewriter.isClosed(second)).toBe(true);
+  expect(s.rewriter.isClosed(third)).toBe(true);
+  expect(s.table.get(second) !== undefined).toBe(true);
   await flush();
 });

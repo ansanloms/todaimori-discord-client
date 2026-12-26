@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import { collectingLogger } from "../testing/logs.ts";
 import { createStt } from "./stt.ts";
 
@@ -9,10 +8,10 @@ function setup(respond: () => Response | Promise<Response>) {
   const stt = createStt({
     url: "http://stt.example.com",
     logger,
-    fetch: async (input, init) => {
+    fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       calls.push({ url: String(input), init: init ?? {} });
       return respond();
-    },
+    }) as unknown as typeof fetch,
   });
   return { stt, calls, byLevel };
 }
@@ -33,21 +32,20 @@ test("path と field を送り、text を trim して返す", async () => {
 
   const result = await stt.transcribe(Buffer.from([1, 2, 3]), "ja");
 
-  assert.deepEqual(result, {
+  expect(result).toStrictEqual({
     text: "こんにちは",
     durationSec: 1.5,
     segmentEndSec: 1.2,
     avgLogprob: -0.5,
   });
-  assert.equal(calls.length, 1);
-  assert.equal(
-    calls[0].url,
+  expect(calls.length).toBe(1);
+  expect(calls[0].url).toBe(
     "http://stt.example.com/asr?language=ja&output=json&vad_filter=true&encode=true",
   );
-  assert.equal(calls[0].init.method, "POST");
+  expect(calls[0].init.method).toBe("POST");
   const form = calls[0].init.body as FormData;
   const file = form.get("audio_file") as File;
-  assert.equal(file.size, 3);
+  expect(file.size).toBe(3);
 });
 
 test("url が / で終わっていても path が重ならない", async () => {
@@ -56,16 +54,15 @@ test("url が / で終わっていても path が重ならない", async () => {
   const stt = createStt({
     url: "http://stt.example.com/base/",
     logger,
-    fetch: async (input) => {
+    fetch: (async (input: string | URL | Request) => {
       requested = String(input);
       return Response.json({ text: "a" });
-    },
+    }) as unknown as typeof fetch,
   });
 
   await stt.transcribe(Buffer.alloc(1), "ja");
 
-  assert.equal(
-    requested,
+  expect(requested).toBe(
     "http://stt.example.com/base/asr?language=ja&output=json&vad_filter=true&encode=true",
   );
 });
@@ -76,8 +73,8 @@ test("language は引数を query へ入れる", async () => {
   await stt.transcribe(Buffer.alloc(1), "en");
   await stt.transcribe(Buffer.alloc(1), "ko");
 
-  assert.match(calls[0].url, /[?&]language=en&/);
-  assert.match(calls[1].url, /[?&]language=ko&/);
+  expect(calls[0].url).toMatch(/[?&]language=en&/);
+  expect(calls[1].url).toMatch(/[?&]language=ko&/);
 });
 
 const FAILED = {
@@ -90,8 +87,8 @@ const FAILED = {
 test("HTTP の失敗は warn を出して空の結果を返す", async () => {
   const { stt, byLevel } = setup(() => new Response("x", { status: 500 }));
 
-  assert.deepEqual(await stt.transcribe(Buffer.alloc(1), "ja"), FAILED);
-  assert.equal(byLevel("WARN").length, 1);
+  expect(await stt.transcribe(Buffer.alloc(1), "ja")).toStrictEqual(FAILED);
+  expect(byLevel("WARN").length).toBe(1);
 });
 
 test("fetch が投げても warn を出して空の結果を返す", async () => {
@@ -99,12 +96,12 @@ test("fetch が投げても warn を出して空の結果を返す", async () =>
     throw new Error("接続できない。");
   });
 
-  assert.deepEqual(await stt.transcribe(Buffer.alloc(1), "ja"), FAILED);
-  assert.equal(byLevel("WARN").length, 1);
+  expect(await stt.transcribe(Buffer.alloc(1), "ja")).toStrictEqual(FAILED);
+  expect(byLevel("WARN").length).toBe(1);
 });
 
 test("無音は text が空で segment が無い", async () => {
   const { stt } = setup(() => Response.json({ text: "", segments: [] }));
 
-  assert.deepEqual(await stt.transcribe(Buffer.alloc(1), "ja"), FAILED);
+  expect(await stt.transcribe(Buffer.alloc(1), "ja")).toStrictEqual(FAILED);
 });

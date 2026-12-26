@@ -1,6 +1,5 @@
-import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import { createVoice } from "./voice.ts";
 import type {
   Utterance,
@@ -106,23 +105,23 @@ function setup(options: {
 
 test("VC にいない実行者は not_in_voice で、接続しない", async () => {
   const { voice, connections } = setup({});
-  assert.equal(await voice.join("u1"), "not_in_voice");
-  assert.equal(connections.length, 0);
+  expect(await voice.join("u1")).toBe("not_in_voice");
+  expect(connections.length).toBe(0);
 });
 
 test("実行者の VC に接続して joined を返す", async () => {
   const { voice, connections } = setup({ channels: { u1: "vc-1" } });
-  assert.equal(await voice.join("u1"), "joined");
-  assert.equal(connections.length, 1);
-  assert.equal(connections[0].channelId, "vc-1");
+  expect(await voice.join("u1")).toBe("joined");
+  expect(connections.length).toBe(1);
+  expect(connections[0].channelId).toBe("vc-1");
 });
 
 test("同じ VC に入っていれば、接続を作り直さず joined を返す", async () => {
   const { voice, connections } = setup({ channels: { u1: "vc-1" } });
   await voice.join("u1");
-  assert.equal(await voice.join("u1"), "joined");
-  assert.equal(connections.length, 1);
-  assert.equal(connections[0].destroyCount, 0);
+  expect(await voice.join("u1")).toBe("joined");
+  expect(connections.length).toBe(1);
+  expect(connections[0].destroyCount).toBe(0);
 });
 
 test("別の VC に入っていれば、今の接続を destroy して入り直す", async () => {
@@ -130,11 +129,11 @@ test("別の VC に入っていれば、今の接続を destroy して入り直�
   const { voice, connections } = setup({ channels });
   await voice.join("u1");
   channels.u1 = "vc-2";
-  assert.equal(await voice.join("u1"), "joined");
-  assert.equal(connections.length, 2);
-  assert.equal(connections[0].destroyCount, 1);
-  assert.equal(connections[1].channelId, "vc-2");
-  assert.equal(connections[1].destroyCount, 0);
+  expect(await voice.join("u1")).toBe("joined");
+  expect(connections.length).toBe(2);
+  expect(connections[0].destroyCount).toBe(1);
+  expect(connections[1].channelId).toBe("vc-2");
+  expect(connections[1].destroyCount).toBe(0);
 });
 
 test("重なる join は直列に走り、接続が二重に残らない", async () => {
@@ -148,15 +147,15 @@ test("重なる join は直列に走り、接続が二重に残らない", async
   const second = voice.join("u2");
   await new Promise((resolve) => setImmediate(resolve));
   // 1 本目が済むまで、2 本目は接続を作らない。
-  assert.equal(connections.length, 1);
+  expect(connections.length).toBe(1);
   release[0]();
-  assert.equal(await first, "joined");
+  expect(await first).toBe("joined");
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(connections.length, 2);
-  assert.equal(connections[0].destroyCount, 1);
+  expect(connections.length).toBe(2);
+  expect(connections[0].destroyCount).toBe(1);
   release[1]();
-  assert.equal(await second, "joined");
-  assert.equal(connections[1].destroyCount, 0);
+  expect(await second).toBe("joined");
+  expect(connections[1].destroyCount).toBe(0);
 });
 
 test("waitReady が失敗したら接続を destroy して failed を返す", async () => {
@@ -166,20 +165,20 @@ test("waitReady が失敗したら接続を destroy して failed を返す", as
       throw new Error("timeout");
     },
   });
-  assert.equal(await voice.join("u1"), "failed");
-  assert.equal(connections[0].destroyCount, 1);
-  assert.equal(byLevel("ERROR").length, 1);
+  expect(await voice.join("u1")).toBe("failed");
+  expect(connections[0].destroyCount).toBe(1);
+  expect(byLevel("ERROR").length).toBe(1);
   // 失敗した接続は残らない。
-  assert.equal(await voice.leave(), "not_joined");
+  expect(await voice.leave()).toBe("not_joined");
 });
 
 test("leave は、接続が無ければ not_joined、あれば destroy して left を返す", async () => {
   const { voice, connections } = setup({ channels: { u1: "vc-1" } });
-  assert.equal(await voice.leave(), "not_joined");
+  expect(await voice.leave()).toBe("not_joined");
   await voice.join("u1");
-  assert.equal(await voice.leave(), "left");
-  assert.equal(connections[0].destroyCount, 1);
-  assert.equal(await voice.leave(), "not_joined");
+  expect(await voice.leave()).toBe("left");
+  expect(connections[0].destroyCount).toBe(1);
+  expect(await voice.leave()).toBe("not_joined");
 });
 
 test("disconnected から遷移が来なければ destroy し、info を出して、再接続しない", async () => {
@@ -193,13 +192,12 @@ test("disconnected から遷移が来なければ destroy し、info を出し�
   connections[0].state.status = "disconnected";
   connections[0].emit("disconnected");
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(connections[0].destroyCount, 1);
-  assert.equal(connections.length, 1);
-  assert.equal(
+  expect(connections[0].destroyCount).toBe(1);
+  expect(connections.length).toBe(1);
+  expect(
     byLevel("INFO").filter((log) => log.body === "VC から切断された。").length,
-    1,
-  );
-  assert.equal(await voice.leave(), "not_joined");
+  ).toBe(1);
+  expect(await voice.leave()).toBe("not_joined");
 });
 
 test("動かされた後の切断のログには、今の VC の ID を出す", async () => {
@@ -217,8 +215,8 @@ test("動かされた後の切断のログには、今の VC の ID を出す", 
   const logs = byLevel("INFO").filter(
     (log) => log.body === "VC から切断された。",
   );
-  assert.equal(logs.length, 1);
-  assert.equal(logs[0].attributes["todaimori.discord.channel.id"], "vc-2");
+  expect(logs.length).toBe(1);
+  expect(logs[0].attributes["todaimori.discord.channel.id"]).toBe("vc-2");
 });
 
 test("disconnected から遷移が来たら、destroy せず接続を保つ", async () => {
@@ -228,9 +226,9 @@ test("disconnected から遷移が来たら、destroy せず接続を保つ", as
   connections[0].emit("disconnected");
   connections[0].state.status = "connecting";
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(connections[0].destroyCount, 0);
-  assert.equal(await voice.join("u1"), "joined");
-  assert.equal(connections.length, 1);
+  expect(connections[0].destroyCount).toBe(0);
+  expect(await voice.join("u1")).toBe("joined");
+  expect(connections.length).toBe(1);
 });
 
 test("待つ間に destroy された接続は、二重に destroy しない", async () => {
@@ -242,40 +240,39 @@ test("待つ間に destroy された接続は、二重に destroy しない", as
   await voice.join("u1");
   connections[0].state.status = "disconnected";
   connections[0].emit("disconnected");
-  assert.equal(await voice.leave(), "left");
+  expect(await voice.leave()).toBe("left");
   release[0](new Error("timeout"));
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(connections[0].destroyCount, 1);
-  assert.equal(
+  expect(connections[0].destroyCount).toBe(1);
+  expect(
     byLevel("INFO").filter((log) => log.body === "VC から切断された。").length,
-    0,
-  );
+  ).toBe(0);
 });
 
 test("外から destroyed にされた接続があれば、join は接続し直す", async () => {
   const { voice, connections } = setup({ channels: { u1: "vc-1" } });
   await voice.join("u1");
   connections[0].state.status = "destroyed";
-  assert.equal(await voice.join("u1"), "joined");
-  assert.equal(connections.length, 2);
-  assert.equal(connections[0].destroyCount, 0);
+  expect(await voice.join("u1")).toBe("joined");
+  expect(connections.length).toBe(2);
+  expect(connections[0].destroyCount).toBe(0);
 });
 
 test("外から destroyed にされた接続に対して、leave は not_joined を返す", async () => {
   const { voice, connections } = setup({ channels: { u1: "vc-1" } });
   await voice.join("u1");
   connections[0].state.status = "destroyed";
-  assert.equal(await voice.leave(), "not_joined");
+  expect(await voice.leave()).toBe("not_joined");
 });
 
 test("bot が別の VC へ動かされた後、元の VC で join すると入り直す", async () => {
   const { voice, connections } = setup({ channels: { u1: "vc-1" } });
   await voice.join("u1");
   connections[0].joinConfig.channelId = "vc-2";
-  assert.equal(await voice.join("u1"), "joined");
-  assert.equal(connections.length, 2);
-  assert.equal(connections[0].destroyCount, 1);
-  assert.equal(connections[1].channelId, "vc-1");
+  expect(await voice.join("u1")).toBe("joined");
+  expect(connections.length).toBe(2);
+  expect(connections[0].destroyCount).toBe(1);
+  expect(connections[1].channelId).toBe("vc-1");
 });
 
 test("connect が throw したら、reject せず failed を返す", async () => {
@@ -285,16 +282,16 @@ test("connect が throw したら、reject せず failed を返す", async () =>
       throw new Error("ギルドが cache に無い。");
     },
   });
-  assert.equal(await voice.join("u1"), "failed");
-  assert.equal(byLevel("ERROR").length, 1);
-  assert.equal(await voice.leave(), "not_joined");
+  expect(await voice.join("u1")).toBe("failed");
+  expect(byLevel("ERROR").length).toBe(1);
+  expect(await voice.leave()).toBe("not_joined");
 });
 
 test("error は listener が受け、error ログを出す", async () => {
   const { voice, connections, byLevel } = setup({ channels: { u1: "vc-1" } });
   await voice.join("u1");
-  assert.doesNotThrow(() => connections[0].emit("error", new Error("boom")));
-  assert.equal(byLevel("ERROR").length, 1);
+  expect(() => connections[0].emit("error", new Error("boom"))).not.toThrow();
+  expect(byLevel("ERROR").length).toBe(1);
 });
 
 test("destroy は接続を閉じる。接続が無ければ何もしない", async () => {
@@ -302,7 +299,7 @@ test("destroy は接続を閉じる。接続が無ければ何もしない", asy
   await voice.destroy();
   await voice.join("u1");
   await voice.destroy();
-  assert.equal(connections[0].destroyCount, 1);
+  expect(connections[0].destroyCount).toBe(1);
 });
 
 async function joined() {
@@ -324,26 +321,23 @@ test("許可ユーザの発話は、stream が終わったら onUtterance に渡
   connection.speaking.emit("start", "s1");
   const stream = connection.subscribed[0];
   emitPackets(stream, 30);
-  assert.equal(utterances.length, 0);
+  expect(utterances.length).toBe(0);
   stream.emit("end");
   stream.emit("close");
 
-  assert.equal(utterances.length, 1);
-  assert.equal(utterances[0].userId, "s1");
-  assert.equal(utterances[0].channelId, "c1");
-  assert.equal(utterances[0].packets.length, 30);
-  assert.equal(typeof utterances[0].durationMs, "number");
+  expect(utterances.length).toBe(1);
+  expect(utterances[0].userId).toBe("s1");
+  expect(utterances[0].channelId).toBe("c1");
+  expect(utterances[0].packets.length).toBe(30);
+  expect(typeof utterances[0].durationMs).toBe("number");
   const line = byLevel("INFO").find(
     (log) => log.body === "VC の発話を受信した。",
   );
-  assert.equal(line?.attributes["todaimori.voice.packet_count"], 30);
-  assert.equal(line?.attributes["todaimori.voice.error_count"], 0);
-  assert.equal(line?.attributes["todaimori.discord.user.id"], "s1");
-  assert.equal(line?.attributes["todaimori.discord.channel.id"], "c1");
-  assert.equal(
-    typeof line?.attributes["todaimori.voice.speaking_ms"],
-    "number",
-  );
+  expect(line?.attributes["todaimori.voice.packet_count"]).toBe(30);
+  expect(line?.attributes["todaimori.voice.error_count"]).toBe(0);
+  expect(line?.attributes["todaimori.discord.user.id"]).toBe("s1");
+  expect(line?.attributes["todaimori.discord.channel.id"]).toBe("c1");
+  expect(typeof line?.attributes["todaimori.voice.speaking_ms"]).toBe("number");
 });
 
 test("25 パケット未満の発話は、行は出すが onUtterance に渡さない", async () => {
@@ -352,11 +346,11 @@ test("25 パケット未満の発話は、行は出すが onUtterance に渡さ�
   emitPackets(connection.subscribed[0], 24);
   connection.subscribed[0].emit("end");
 
-  assert.equal(utterances.length, 0);
+  expect(utterances.length).toBe(0);
   const line = byLevel("INFO").find(
     (log) => log.body === "VC の発話を受信した。",
   );
-  assert.equal(line?.attributes["todaimori.voice.packet_count"], 24);
+  expect(line?.attributes["todaimori.voice.packet_count"]).toBe(24);
 });
 
 test("25 パケットちょうどの発話は渡す", async () => {
@@ -365,7 +359,7 @@ test("25 パケットちょうどの発話は渡す", async () => {
   emitPackets(connection.subscribed[0], 25);
   connection.subscribed[0].emit("end");
 
-  assert.equal(utterances.length, 1);
+  expect(utterances.length).toBe(1);
 });
 
 test("1500 パケットに達したら stream を閉じ、そこまでを 1 発話として渡す", async () => {
@@ -374,32 +368,31 @@ test("1500 パケットに達したら stream を閉じ、そこまでを 1 発�
   const stream = connection.subscribed[0];
   emitPackets(stream, 1500);
 
-  assert.equal(stream.destroyed, true);
-  assert.equal(utterances.length, 1);
-  assert.equal(utterances[0].packets.length, 1500);
-  assert.equal(
+  expect(stream.destroyed).toBe(true);
+  expect(utterances.length).toBe(1);
+  expect(utterances[0].packets.length).toBe(1500);
+  expect(
     byLevel("INFO").filter((log) => log.body === "VC の発話を受信した。")
       .length,
-    1,
-  );
+  ).toBe(1);
 });
 
 test("許可ユーザ以外の発話は購読もしない", async () => {
   const { connection, utterances } = await joined();
   connection.speaking.emit("start", "other");
 
-  assert.equal(connection.subscribed.length, 0);
-  assert.equal(utterances.length, 0);
+  expect(connection.subscribed.length).toBe(0);
+  expect(utterances.length).toBe(0);
 });
 
 test("購読中の start では張り直さず、終わった後の start で張り直す", async () => {
   const { connection } = await joined();
   connection.speaking.emit("start", "s1");
   connection.speaking.emit("start", "s1");
-  assert.equal(connection.subscribed.length, 1);
+  expect(connection.subscribed.length).toBe(1);
   connection.subscribed[0].emit("close");
   connection.speaking.emit("start", "s1");
-  assert.equal(connection.subscribed.length, 2);
+  expect(connection.subscribed.length).toBe(2);
 });
 
 test("data が無いまま speaking が end になったら、stream を閉じてパケット数 0 の行を出す", async () => {
@@ -407,24 +400,24 @@ test("data が無いまま speaking が end になったら、stream を閉じ�
   connection.speaking.emit("start", "s1");
   connection.speaking.emit("end", "s1");
 
-  assert.equal(connection.subscribed[0].destroyed, true);
-  assert.equal(utterances.length, 0);
+  expect(connection.subscribed[0].destroyed).toBe(true);
+  expect(utterances.length).toBe(0);
   const line = byLevel("INFO").find(
     (log) => log.body === "VC の発話を受信した。",
   );
-  assert.equal(line?.attributes["todaimori.voice.packet_count"], 0);
+  expect(line?.attributes["todaimori.voice.packet_count"]).toBe(0);
 });
 
 test("stream の error を数えて error ログを出す", async () => {
   const { connection, byLevel } = await joined();
   connection.speaking.emit("start", "s1");
   connection.subscribed[0].emit("error", new Error("復号に失敗した。"));
-  assert.equal(byLevel("ERROR").length, 1);
+  expect(byLevel("ERROR").length).toBe(1);
   connection.subscribed[0].emit("close");
   const line = byLevel("INFO").find(
     (log) => log.body === "VC の発話を受信した。",
   );
-  assert.equal(line?.attributes["todaimori.voice.error_count"], 1);
+  expect(line?.attributes["todaimori.voice.error_count"]).toBe(1);
 });
 
 test("[NW] [DAVE] で始まる debug 行だけを debug ログに出す", async () => {
@@ -434,9 +427,8 @@ test("[NW] [DAVE] で始まる debug 行だけを debug ログに出す", async 
   const lines = byLevel("DEBUG").filter(
     (log) => "todaimori.voice.dave_message" in log.attributes,
   );
-  assert.equal(lines.length, 1);
-  assert.equal(
-    lines[0].attributes["todaimori.voice.dave_message"],
+  expect(lines.length).toBe(1);
+  expect(lines[0].attributes["todaimori.voice.dave_message"]).toBe(
     "[NW] [DAVE] 復号に失敗した",
   );
 });
@@ -455,9 +447,8 @@ test("waitReady が解決する前の [NW] [DAVE] の debug 行も、debug ロ�
   const lines = byLevel("DEBUG").filter(
     (log) => "todaimori.voice.dave_message" in log.attributes,
   );
-  assert.equal(lines.length, 1);
-  assert.equal(
-    lines[0].attributes["todaimori.voice.dave_message"],
+  expect(lines.length).toBe(1);
+  expect(lines[0].attributes["todaimori.voice.dave_message"]).toBe(
     "[NW] [DAVE] 鍵交換",
   );
 });
@@ -471,8 +462,8 @@ test("接続している間は play が PCM を再生の口へ渡し、halt が�
   await voice.play(Buffer.from([1, 2]));
   voice.halt();
 
-  assert.deepEqual(played, [Buffer.from([1, 2])]);
-  assert.deepEqual(halts, [connections[0]]);
+  expect(played).toStrictEqual([Buffer.from([1, 2])]);
+  expect(halts).toStrictEqual([connections[0]]);
 });
 
 test("VC にいなければ play はすぐ解決し、halt は何もしない", async () => {
@@ -481,30 +472,30 @@ test("VC にいなければ play はすぐ解決し、halt は何もしない", 
   await voice.play(Buffer.from([1]));
   voice.halt();
 
-  assert.equal(played.length, 0);
-  assert.equal(halts.length, 0);
+  expect(played.length).toBe(0);
+  expect(halts.length).toBe(0);
 });
 
 test("currentChannelId は今いる VC の ID を返し、出たら null を返す", async () => {
   const { voice } = setup({ channels: { u1: "vc-1" } });
-  assert.equal(voice.currentChannelId(), null);
+  expect(voice.currentChannelId()).toBe(null);
 
   await voice.join("u1");
-  assert.equal(voice.currentChannelId(), "vc-1");
+  expect(voice.currentChannelId()).toBe("vc-1");
 
   await voice.leave();
-  assert.equal(voice.currentChannelId(), null);
+  expect(voice.currentChannelId()).toBe(null);
 });
 
 test("leave と destroy は再生を止める", async () => {
   const { voice, connections, halts } = setup({ channels: { u1: "vc-1" } });
   await voice.join("u1");
   await voice.leave();
-  assert.deepEqual(halts, [connections[0]]);
+  expect(halts).toStrictEqual([connections[0]]);
 
   await voice.join("u1");
   await voice.destroy();
-  assert.deepEqual(halts, [connections[0], connections[1]]);
+  expect(halts).toStrictEqual([connections[0], connections[1]]);
 });
 
 test("切断から戻らなければ再生を止める", async () => {
@@ -519,16 +510,16 @@ test("切断から戻らなければ再生を止める", async () => {
   connections[0].emit("disconnected");
   await new Promise((resolve) => setImmediate(resolve));
 
-  assert.deepEqual(halts, [connections[0]]);
-  assert.equal(voice.currentChannelId(), null);
+  expect(halts).toStrictEqual([connections[0]]);
+  expect(voice.currentChannelId()).toBe(null);
 });
 
 test("leave は接続を壊すとき onPlaybackEnded を呼ぶ", async () => {
   const { voice, endedCount } = setup({ channels: { u1: "vc-1" } });
   await voice.join("u1");
-  assert.equal(endedCount(), 0);
+  expect(endedCount()).toBe(0);
   await voice.leave();
-  assert.equal(endedCount(), 1);
+  expect(endedCount()).toBe(1);
 });
 
 test("通知の中から halt を呼ばれても、壊れた接続を拾い直さず、通知は 1 回だけ呼ぶ", async () => {
@@ -540,8 +531,8 @@ test("通知の中から halt を呼ばれても、壊れた接続を拾い直�
   hook.run = () => voice.halt();
   await voice.join("u1");
   connections[0].state.status = "destroyed";
-  assert.equal(voice.currentChannelId(), null);
-  assert.equal(endedCount(), 1);
+  expect(voice.currentChannelId()).toBe(null);
+  expect(endedCount()).toBe(1);
   voice.halt();
-  assert.equal(endedCount(), 1);
+  expect(endedCount()).toBe(1);
 });

@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, jest, mock, onTestFinished, test } from "bun:test";
 import { createLifecycle } from "./lifecycle.ts";
 import { collectingLogger } from "./testing/logs.ts";
 import { flushMicrotasks as flush } from "./testing/flush.ts";
@@ -64,10 +63,10 @@ test("通常は login、subscribe の順に呼び、shutdown で close と destr
   const started = lifecycle.start();
   loginDeferred.resolve();
   await started;
-  assert.deepEqual(calls, ["login", "subscribe"]);
+  expect(calls).toStrictEqual(["login", "subscribe"]);
 
   await lifecycle.shutdown();
-  assert.deepEqual(calls.slice(2), ["close", "destroy"]);
+  expect(calls.slice(2)).toStrictEqual(["close", "destroy"]);
 });
 
 test("drain を渡すと、shutdown は close、drain、destroy の順に呼ぶ", async () => {
@@ -79,7 +78,13 @@ test("drain を渡すと、shutdown は close、drain、destroy の順に呼ぶ"
   await started;
 
   await lifecycle.shutdown();
-  assert.deepEqual(calls, ["login", "subscribe", "close", "drain", "destroy"]);
+  expect(calls).toStrictEqual([
+    "login",
+    "subscribe",
+    "close",
+    "drain",
+    "destroy",
+  ]);
 });
 
 test("drain が終わるまで destroy を呼ばない", async () => {
@@ -93,11 +98,17 @@ test("drain が終わるまで destroy を呼ばない", async () => {
 
   const stopped = lifecycle.shutdown();
   await flush();
-  assert.deepEqual(calls, ["login", "subscribe", "close", "drain"]);
+  expect(calls).toStrictEqual(["login", "subscribe", "close", "drain"]);
 
   draining.resolve();
   await stopped;
-  assert.deepEqual(calls, ["login", "subscribe", "close", "drain", "destroy"]);
+  expect(calls).toStrictEqual([
+    "login",
+    "subscribe",
+    "close",
+    "drain",
+    "destroy",
+  ]);
 });
 
 test("close が reject しても drain と destroy が順に呼ばれ、shutdown は reject する", async () => {
@@ -111,14 +122,20 @@ test("close が reject しても drain と destroy が順に呼ばれ、shutdown
   loginDeferred.resolve();
   await started;
 
-  await assert.rejects(lifecycle.shutdown(), /boom/);
-  assert.deepEqual(calls, ["login", "subscribe", "close", "drain", "destroy"]);
+  await expect(lifecycle.shutdown()).rejects.toThrow(/boom/);
+  expect(calls).toStrictEqual([
+    "login",
+    "subscribe",
+    "close",
+    "drain",
+    "destroy",
+  ]);
 });
 
 test("購読が無い終了 (login の前) でも、drain の後に destroy が呼ばれる", async () => {
   const { calls, lifecycle } = setup(undefined, { drain: async () => {} });
   await lifecycle.shutdown();
-  assert.deepEqual(calls, ["drain", "destroy"]);
+  expect(calls).toStrictEqual(["drain", "destroy"]);
 });
 
 test("login の最中の shutdown は login の決着まで destroy を呼ばず、subscribe もしない", async () => {
@@ -126,36 +143,33 @@ test("login の最中の shutdown は login の決着まで destroy を呼ばず
   const started = lifecycle.start();
   const stopped = lifecycle.shutdown();
   await flush();
-  assert.deepEqual(calls, ["login"]);
+  expect(calls).toStrictEqual(["login"]);
 
   loginDeferred.resolve();
   await started;
   await stopped;
-  assert.deepEqual(calls, ["login", "destroy"]);
+  expect(calls).toStrictEqual(["login", "destroy"]);
 });
 
-test("login の最中の shutdown で login が reject しても、start だけが reject し destroy は呼ばれる", async (t) => {
-  const unhandled = t.mock.fn();
+test("login の最中の shutdown で login が reject しても、start だけが reject し destroy は呼ばれる", async () => {
+  const unhandled = mock();
   process.on("unhandledRejection", unhandled);
   try {
     const { calls, logs, loginDeferred, lifecycle } = setup();
     const started = lifecycle.start();
-    const startedResult = assert.rejects(started, /boom/);
+    const startedResult = expect(started).rejects.toThrow(/boom/);
     const stopped = lifecycle.shutdown();
     await flush();
-    assert.deepEqual(calls, ["login"]);
+    expect(calls).toStrictEqual(["login"]);
 
     loginDeferred.reject(new Error("boom"));
     await startedResult;
     await stopped;
     await flush();
-    assert.deepEqual(calls, ["login", "destroy"]);
-    assert.equal(
-      logs().some((log) => log.severityText === "WARN"),
-      false,
-    );
+    expect(calls).toStrictEqual(["login", "destroy"]);
+    expect(logs().some((log) => log.severityText === "WARN")).toBe(false);
     await nextMacrotask();
-    assert.equal(unhandled.mock.callCount(), 0);
+    expect(unhandled.mock.calls.length).toBe(0);
   } finally {
     process.off("unhandledRejection", unhandled);
   }
@@ -175,20 +189,20 @@ test("login が同期に throw したら start は reject し、shutdown は待�
     logger,
   });
 
-  await assert.rejects(lifecycle.start(), /sync/);
+  await expect(lifecycle.start()).rejects.toThrow(/sync/);
   await lifecycle.shutdown();
-  assert.deepEqual(calls, ["destroy"]);
+  expect(calls).toStrictEqual(["destroy"]);
 });
 
 test("login が失敗したら start は reject し、subscribe は呼ばれず、shutdown は destroy を呼ぶ", async () => {
   const { calls, loginDeferred, lifecycle } = setup();
   const started = lifecycle.start();
   loginDeferred.reject(new Error("boom"));
-  await assert.rejects(started, /boom/);
-  assert.deepEqual(calls, ["login"]);
+  await expect(started).rejects.toThrow(/boom/);
+  expect(calls).toStrictEqual(["login"]);
 
   await lifecycle.shutdown();
-  assert.deepEqual(calls, ["login", "destroy"]);
+  expect(calls).toStrictEqual(["login", "destroy"]);
 });
 
 test("shutdown を 2 回呼んでも destroy は 1 回だけ呼ばれる", async () => {
@@ -196,74 +210,78 @@ test("shutdown を 2 回呼んでも destroy は 1 回だけ呼ばれる", async
   const first = lifecycle.shutdown();
   const second = lifecycle.shutdown();
   await Promise.all([first, second]);
-  assert.deepEqual(calls, ["destroy"]);
+  expect(calls).toStrictEqual(["destroy"]);
 });
 
 test("start の前の shutdown は destroy だけを呼び、その後の start は login を呼ばない", async () => {
   const { calls, lifecycle } = setup();
   await lifecycle.shutdown();
-  assert.deepEqual(calls, ["destroy"]);
+  expect(calls).toStrictEqual(["destroy"]);
 
   await lifecycle.start();
-  assert.deepEqual(calls, ["destroy"]);
+  expect(calls).toStrictEqual(["destroy"]);
 });
 
-test("login が上限まで決着しなければ、上限を過ぎてから destroy を呼び、shutdown が解決する", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("login が上限まで決着しなければ、上限を過ぎてから destroy を呼び、shutdown が解決する", async () => {
+  jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => jest.useRealTimers());
   const { calls, logs, lifecycle } = setup(1000);
   void lifecycle.start();
   const stopped = lifecycle.shutdown();
   await flush();
-  t.mock.timers.tick(999);
+  jest.advanceTimersByTime(999);
   await flush();
-  assert.deepEqual(calls, ["login"]);
+  expect(calls).toStrictEqual(["login"]);
 
-  t.mock.timers.tick(1);
+  jest.advanceTimersByTime(1);
   await stopped;
-  assert.deepEqual(calls, ["login", "destroy"]);
+  expect(calls).toStrictEqual(["login", "destroy"]);
   const warns = logs().filter((log) => log.severityText === "WARN");
-  assert.equal(warns.length, 1);
-  assert.equal(warns[0]?.body, "login が決着しないまま終了処理を進める。");
+  expect(warns.length).toBe(1);
+  expect(warns[0]?.body).toBe("login が決着しないまま終了処理を進める。");
 });
 
-test("上限を過ぎた後に login が resolve しても、subscribe は呼ばれない", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("上限を過ぎた後に login が resolve しても、subscribe は呼ばれない", async () => {
+  jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => jest.useRealTimers());
   const { calls, loginDeferred, lifecycle } = setup(1000);
   const started = lifecycle.start();
   const stopped = lifecycle.shutdown();
   await flush();
-  t.mock.timers.tick(1000);
+  jest.advanceTimersByTime(1000);
   await stopped;
 
   loginDeferred.resolve();
   await started;
-  assert.deepEqual(calls, ["login", "destroy"]);
+  expect(calls).toStrictEqual(["login", "destroy"]);
 });
 
-test("上限を過ぎた後に login が reject しても、unhandledRejection は起きない", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const unhandled = t.mock.fn();
+test("上限を過ぎた後に login が reject しても、unhandledRejection は起きない", async () => {
+  jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => jest.useRealTimers());
+  const unhandled = mock();
   process.on("unhandledRejection", unhandled);
   try {
     const { loginDeferred, lifecycle } = setup(1000);
     const started = lifecycle.start();
-    const startedResult = assert.rejects(started, /boom/);
+    const startedResult = expect(started).rejects.toThrow(/boom/);
     const stopped = lifecycle.shutdown();
     await flush();
-    t.mock.timers.tick(1000);
+    jest.advanceTimersByTime(1000);
     await stopped;
 
     loginDeferred.reject(new Error("boom"));
     await startedResult;
     await nextMacrotask();
-    assert.equal(unhandled.mock.callCount(), 0);
+    expect(unhandled.mock.calls.length).toBe(0);
   } finally {
     process.off("unhandledRejection", unhandled);
   }
 });
 
-test("login が上限より先に決着したら、タイマーは残らず警告も出ない", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("login が上限より先に決着したら、タイマーは残らず警告も出ない", async () => {
+  jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => jest.useRealTimers());
   const { calls, logs, loginDeferred, lifecycle } = setup(1000);
   const started = lifecycle.start();
   const stopped = lifecycle.shutdown();
@@ -271,15 +289,12 @@ test("login が上限より先に決着したら、タイマーは残らず警�
   loginDeferred.resolve();
   await started;
   await stopped;
-  assert.deepEqual(calls, ["login", "destroy"]);
+  expect(calls).toStrictEqual(["login", "destroy"]);
 
-  t.mock.timers.tick(10_000);
+  jest.advanceTimersByTime(10_000);
   await flush();
-  assert.deepEqual(calls, ["login", "destroy"]);
-  assert.equal(
-    logs().some((log) => log.severityText === "WARN"),
-    false,
-  );
+  expect(calls).toStrictEqual(["login", "destroy"]);
+  expect(logs().some((log) => log.severityText === "WARN")).toBe(false);
 });
 
 test("close と destroy が両方失敗したら、close の例外で reject し、destroy の例外を error ログに残す", async () => {
@@ -299,12 +314,15 @@ test("close と destroy が両方失敗したら、close の例外で reject し
     logger,
   });
   await lifecycle.start();
-  await assert.rejects(lifecycle.shutdown(), (error) => {
-    assert.equal(error, closeError);
-    return true;
-  });
+  const error = await lifecycle.shutdown().then(
+    () => expect.unreachable(),
+    (e: unknown) => e,
+  );
+
+  expect(error).toBe(closeError);
+
   const errors = logs().filter((log) => log.severityText === "ERROR");
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.body, "終了処理の後続の手順が失敗した。");
-  assert.match(JSON.stringify(errors[0]), /destroy failed/);
+  expect(errors.length).toBe(1);
+  expect(errors[0]?.body).toBe("終了処理の後続の手順が失敗した。");
+  expect(JSON.stringify(errors[0])).toMatch(/destroy failed/);
 });

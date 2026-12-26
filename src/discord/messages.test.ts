@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { expect, mock, test } from "bun:test";
 import { createMessageEntry } from "./messages.ts";
 import type { IncomingMessage } from "./messages.ts";
 import { collectingLogger } from "../testing/logs.ts";
@@ -66,7 +65,7 @@ function fakeMessage(options: FakeOptions = {}) {
 
 async function run(options: FakeOptions, allowedOverride = allowed) {
   const { logger, byLevel } = collectingLogger();
-  const handle = mock.fn(async (_message: IncomingMessage) => {});
+  const handle = mock(async (_message: IncomingMessage) => {});
   await createMessageEntry({ allowed: allowedOverride, logger, handle })(
     fakeMessage(options),
   );
@@ -76,8 +75,8 @@ async function run(options: FakeOptions, allowedOverride = allowed) {
 test("通る発言は handle に渡る", async () => {
   const { handle } = await run({});
 
-  assert.equal(handle.mock.callCount(), 1);
-  assert.deepEqual(handle.mock.calls[0].arguments[0], {
+  expect(handle.mock.calls.length).toBe(1);
+  expect(handle.mock.calls[0][0]).toStrictEqual({
     place: { kind: "channel", channelId: "chan-1", voice: false },
     messageId: "msg-1",
     authorId: "user-1",
@@ -94,13 +93,13 @@ test("添付は並び順のまま IncomingAttachment に写る", async () => {
   ];
   const { handle } = await run({ attachments });
 
-  assert.deepEqual(handle.mock.calls[0].arguments[0].attachments, attachments);
+  expect(handle.mock.calls[0][0].attachments).toStrictEqual(attachments);
 });
 
 test("system message は handle に渡さない", async () => {
   const { handle } = await run({ system: true });
 
-  assert.equal(handle.mock.callCount(), 0);
+  expect(handle.mock.calls.length).toBe(0);
 });
 
 test("別ギルド・別ユーザー・DM は handle に渡さず、debug に理由を出す", async () => {
@@ -112,34 +111,33 @@ test("別ギルド・別ユーザー・DM は handle に渡さず、debug に理
   for (const [options, reason] of cases) {
     const { handle, byLevel } = await run(options);
 
-    assert.equal(handle.mock.callCount(), 0, reason);
-    assert.equal(byLevel("WARN").length, 0, reason);
-    assert.equal(
+    expect(handle.mock.calls.length, reason).toBe(0);
+    expect(byLevel("WARN").length, reason).toBe(0);
+    expect(
       byLevel("DEBUG")[0]?.attributes["todaimori.authorization.denial_reason"],
-      reason,
-    );
+    ).toBe(reason);
   }
 });
 
 test("発言者の ID が handle に渡る", async () => {
   const { handle } = await run({ bot: true, userId: "user-1" });
 
-  const message = handle.mock.calls[0].arguments[0];
-  assert.equal(message.authorId, "user-1");
+  const message = handle.mock.calls[0][0];
+  expect(message.authorId).toBe("user-1");
 });
 
 test("発言者が bot でも、ギルドとユーザーが許可と一致すれば handle に渡る", async () => {
   const { handle } = await run({ bot: true });
 
-  assert.equal(handle.mock.callCount(), 1);
+  expect(handle.mock.calls.length).toBe(1);
 });
 
 test("発言者が自分 (BOT_ID) なら handle に渡さず、debug を出す", async () => {
   const { handle, byLevel } = await run({ userId: BOT_ID });
 
-  assert.equal(handle.mock.callCount(), 0);
-  assert.equal(byLevel("WARN").length, 0);
-  assert.equal(byLevel("DEBUG")[0]?.body, "自分の発言を無視した。");
+  expect(handle.mock.calls.length).toBe(0);
+  expect(byLevel("WARN").length).toBe(0);
+  expect(byLevel("DEBUG")[0]?.body).toBe("自分の発言を無視した。");
 });
 
 test("許可するユーザが BOT_ID と同じ設定でも、自分の発言は handle に渡さない", async () => {
@@ -148,14 +146,14 @@ test("許可するユーザが BOT_ID と同じ設定でも、自分の発言は
     { guildId: "guild-1", userIds: [BOT_ID] },
   );
 
-  assert.equal(handle.mock.callCount(), 0);
-  assert.equal(byLevel("DEBUG")[0]?.body, "自分の発言を無視した。");
+  expect(handle.mock.calls.length).toBe(0);
+  expect(byLevel("DEBUG")[0]?.body).toBe("自分の発言を無視した。");
 });
 
 test("thread の場所は threadId と parentId を持つ", async () => {
   const { handle } = await run({ thread: { parentId: "parent-1" } });
 
-  assert.deepEqual(handle.mock.calls[0].arguments[0].place, {
+  expect(handle.mock.calls[0][0].place).toStrictEqual({
     kind: "thread",
     threadId: "chan-1",
     parentId: "parent-1",
@@ -165,7 +163,7 @@ test("thread の場所は threadId と parentId を持つ", async () => {
 test("親の無い thread は parentId が null になる", async () => {
   const { handle } = await run({ thread: { parentId: null } });
 
-  assert.deepEqual(handle.mock.calls[0].arguments[0].place, {
+  expect(handle.mock.calls[0][0].place).toStrictEqual({
     kind: "thread",
     threadId: "chan-1",
     parentId: null,
@@ -176,8 +174,8 @@ test("bot が mentions に入っているときだけ mentioned が真になる"
   const yes = await run({ mentionedIds: [BOT_ID] });
   const no = await run({ mentionedIds: ["other"] });
 
-  assert.equal(yes.handle.mock.calls[0].arguments[0].mentioned, true);
-  assert.equal(no.handle.mock.calls[0].arguments[0].mentioned, false);
+  expect(yes.handle.mock.calls[0][0].mentioned).toBe(true);
+  expect(no.handle.mock.calls[0][0].mentioned).toBe(false);
 });
 
 test("bot への mention を除いて trim し、ほかの人への mention は残す", async () => {
@@ -191,7 +189,7 @@ test("bot への mention を除いて trim し、ほかの人への mention は�
   for (const [content, expected] of cases) {
     const { handle } = await run({ content });
 
-    assert.equal(handle.mock.calls[0].arguments[0].text, expected, content);
+    expect(handle.mock.calls[0][0].text, content).toBe(expected);
   }
 });
 
@@ -202,9 +200,9 @@ test("bot のロールへの mention だけで mentioned が真になり、表�
     content: "<@&role-bot> やって <@&role-bot>",
   });
 
-  const got = handle.mock.calls[0].arguments[0];
-  assert.equal(got.mentioned, true);
-  assert.equal(got.text, "やって");
+  const got = handle.mock.calls[0][0];
+  expect(got.mentioned).toBe(true);
+  expect(got.text).toBe("やって");
 });
 
 test("ほかのロールへの mention は mentioned を真にせず、表記も残す", async () => {
@@ -214,9 +212,9 @@ test("ほかのロールへの mention は mentioned を真にせず、表記も
     content: "<@&role-other> やって",
   });
 
-  const got = handle.mock.calls[0].arguments[0];
-  assert.equal(got.mentioned, false);
-  assert.equal(got.text, "<@&role-other> やって");
+  const got = handle.mock.calls[0][0];
+  expect(got.mentioned).toBe(false);
+  expect(got.text).toBe("<@&role-other> やって");
 });
 
 test("bot のロールが引けなくても落ちず、ユーザーへの mention だけで判定する", async () => {
@@ -228,13 +226,10 @@ test("bot のロールが引けなくても落ちず、ユーザーへの mentio
   const noMe = await run({ botRoleId: "no-me", mentionedIds: [BOT_ID] });
   const noMeNone = await run({ botRoleId: "no-me", mentionedRoleIds: ["x"] });
 
-  assert.equal(noRole.handle.mock.calls[0].arguments[0].mentioned, true);
-  assert.equal(
-    noRole.handle.mock.calls[0].arguments[0].text,
-    "<@&role-bot> やって",
-  );
-  assert.equal(noMe.handle.mock.calls[0].arguments[0].mentioned, true);
-  assert.equal(noMeNone.handle.mock.calls[0].arguments[0].mentioned, false);
+  expect(noRole.handle.mock.calls[0][0].mentioned).toBe(true);
+  expect(noRole.handle.mock.calls[0][0].text).toBe("<@&role-bot> やって");
+  expect(noMe.handle.mock.calls[0][0].mentioned).toBe(true);
+  expect(noMeNone.handle.mock.calls[0][0].mentioned).toBe(false);
 });
 
 test("handle の例外は error に出して握る", async () => {
@@ -245,28 +240,28 @@ test("handle の例外は error に出して握る", async () => {
 
   await createMessageEntry({ allowed, logger, handle })(fakeMessage());
 
-  assert.equal(byLevel("ERROR").length, 1);
+  expect(byLevel("ERROR").length).toBe(1);
 });
 
 test("system message は debug の行を 1 つ出す", async () => {
   const { byLevel } = await run({ system: true });
 
-  assert.equal(byLevel("DEBUG").length, 1);
-  assert.equal(byLevel("DEBUG")[0].body, "system message を無視した。");
+  expect(byLevel("DEBUG").length).toBe(1);
+  expect(byLevel("DEBUG")[0].body).toBe("system message を無視した。");
 });
 
 test("通る発言は「発言を受け取った。」を出し、channel の種別と文字数を持ち、本文は載せない", async () => {
   const { byLevel } = await run({ content: "秘密の本文" });
 
   const lines = byLevel("DEBUG").filter((l) => l.body === "発言を受け取った。");
-  assert.equal(lines.length, 1);
+  expect(lines.length).toBe(1);
   const attributes = lines[0].attributes;
-  assert.equal(attributes["todaimori.discord.message.id"], "msg-1");
-  assert.equal(attributes["todaimori.discord.channel.id"], "chan-1");
-  assert.equal(attributes["todaimori.discord.channel.kind"], "channel");
-  assert.equal("todaimori.discord.channel.parent_id" in attributes, false);
-  assert.equal(attributes["todaimori.message.text_length"], 5);
-  assert.equal(JSON.stringify(lines[0]).includes("秘密の本文"), false);
+  expect(attributes["todaimori.discord.message.id"]).toBe("msg-1");
+  expect(attributes["todaimori.discord.channel.id"]).toBe("chan-1");
+  expect(attributes["todaimori.discord.channel.kind"]).toBe("channel");
+  expect("todaimori.discord.channel.parent_id" in attributes).toBe(false);
+  expect(attributes["todaimori.message.text_length"]).toBe(5);
+  expect(JSON.stringify(lines[0]).includes("秘密の本文")).toBe(false);
 });
 
 test("thread の「発言を受け取った。」は kind と parent_id を持ち、親が無ければ parent_id を省く", async () => {
@@ -280,15 +275,11 @@ test("thread の「発言を受け取った。」は kind と parent_id を持�
     .byLevel("DEBUG")
     .find((l) => l.body === "発言を受け取った。");
   // thread の発言の channel.id は thread の ID で、親の channel の ID ではない。
-  assert.equal(a?.attributes["todaimori.discord.channel.id"], "chan-1");
-  assert.equal(a?.attributes["todaimori.discord.channel.kind"], "thread");
-  assert.equal(
-    a?.attributes["todaimori.discord.channel.parent_id"],
-    "parent-1",
-  );
-  assert.equal(b?.attributes["todaimori.discord.channel.kind"], "thread");
-  assert.equal(
-    "todaimori.discord.channel.parent_id" in (b?.attributes ?? {}),
+  expect(a?.attributes["todaimori.discord.channel.id"]).toBe("chan-1");
+  expect(a?.attributes["todaimori.discord.channel.kind"]).toBe("thread");
+  expect(a?.attributes["todaimori.discord.channel.parent_id"]).toBe("parent-1");
+  expect(b?.attributes["todaimori.discord.channel.kind"]).toBe("thread");
+  expect("todaimori.discord.channel.parent_id" in (b?.attributes ?? {})).toBe(
     false,
   );
 });
@@ -312,11 +303,10 @@ test("mention_kind は bot 本体・bot のロール・両方・無しで user�
     const { handle, byLevel } = await run(options);
 
     const line = byLevel("DEBUG").find((l) => l.body === "発言を受け取った。");
-    assert.equal(
-      line?.attributes["todaimori.discord.message.mention_kind"],
+    expect(line?.attributes["todaimori.discord.message.mention_kind"]).toBe(
       kind,
     );
-    assert.equal(handle.mock.calls[0].arguments[0].mentioned, mentioned);
+    expect(handle.mock.calls[0][0].mentioned).toBe(mentioned);
   }
 });
 
@@ -324,14 +314,13 @@ test("text_length は bot への mention を除いた後の長さである", asy
   const { byLevel } = await run({ content: `<@${BOT_ID}> やって` });
 
   const line = byLevel("DEBUG").find((l) => l.body === "発言を受け取った。");
-  assert.equal(line?.attributes["todaimori.message.text_length"], 3);
+  expect(line?.attributes["todaimori.message.text_length"]).toBe(3);
 });
 
 test("拒否された発言では「発言を受け取った。」を出さない", async () => {
   const { byLevel } = await run({ userId: "user-2" });
 
-  assert.equal(
-    byLevel("DEBUG").some((l) => l.body === "発言を受け取った。"),
+  expect(byLevel("DEBUG").some((l) => l.body === "発言を受け取った。")).toBe(
     false,
   );
 });

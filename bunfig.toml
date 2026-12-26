@@ -1,0 +1,7 @@
+telemetry = false
+env = false
+
+[install]
+exact = true
+ignoreScripts = true
+minimumReleaseAge = 604800

@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import { discordTemplateVars } from "./template-vars.ts";
 import { collectingLogger } from "../testing/logs.ts";
 
@@ -32,17 +31,16 @@ test("channel: guild と channel の変数を返し、type は text", async () =
     logger,
   );
 
-  assert.deepEqual(
+  expect(
     await vars.forPlace({ kind: "channel", channelId: "c1", voice: false }),
-    {
-      "discord.guild.id": "g1",
-      "discord.guild.name": "ギルド",
-      "discord.channel.id": "c1",
-      "discord.channel.name": "dev",
-      "discord.channel.type": "text",
-    },
-  );
-  assert.equal(logs().length, 0);
+  ).toStrictEqual({
+    "discord.guild.id": "g1",
+    "discord.guild.name": "ギルド",
+    "discord.channel.id": "c1",
+    "discord.channel.name": "dev",
+    "discord.channel.type": "text",
+  });
+  expect(logs().length).toBe(0);
 });
 
 test("thread (親あり): channel は thread 自身で、親を parent に入れる", async () => {
@@ -53,18 +51,17 @@ test("thread (親あり): channel は thread 自身で、親を parent に入れ
     logger,
   );
 
-  assert.deepEqual(
+  expect(
     await vars.forPlace({ kind: "thread", threadId: "t1", parentId: "c1" }),
-    {
-      "discord.guild.id": "g1",
-      "discord.guild.name": "ギルド",
-      "discord.channel.id": "t1",
-      "discord.channel.name": "議論",
-      "discord.channel.type": "thread",
-      "discord.channel.parent.id": "c1",
-      "discord.channel.parent.name": "dev",
-    },
-  );
+  ).toStrictEqual({
+    "discord.guild.id": "g1",
+    "discord.guild.name": "ギルド",
+    "discord.channel.id": "t1",
+    "discord.channel.name": "議論",
+    "discord.channel.type": "thread",
+    "discord.channel.parent.id": "c1",
+    "discord.channel.parent.name": "dev",
+  });
 });
 
 test("thread (親なし): parent の変数を入れない", async () => {
@@ -81,9 +78,9 @@ test("thread (親なし): parent の変数を入れない", async () => {
     parentId: null,
   });
 
-  assert.equal(result["discord.channel.type"], "thread");
-  assert.equal("discord.channel.parent.id" in result, false);
-  assert.equal("discord.channel.parent.name" in result, false);
+  expect(result["discord.channel.type"]).toBe("thread");
+  expect("discord.channel.parent.id" in result).toBe(false);
+  expect("discord.channel.parent.name" in result).toBe(false);
 });
 
 test("cache に無い channel は名前を空にして warn を 1 行出し、fetch しない", async () => {
@@ -96,11 +93,11 @@ test("cache に無い channel は名前を空にして warn を 1 行出し、fe
     voice: false,
   });
 
-  assert.equal(result["discord.channel.name"], "");
-  assert.equal(result["discord.channel.id"], "c1");
+  expect(result["discord.channel.name"]).toBe("");
+  expect(result["discord.channel.id"]).toBe("c1");
   const warns = byLevel("WARN");
-  assert.equal(warns.length, 1);
-  assert.equal(warns[0].attributes["todaimori.discord.channel.id"], "c1");
+  expect(warns.length).toBe(1);
+  expect(warns[0].attributes["todaimori.discord.channel.id"]).toBe("c1");
 });
 
 test("名前を持たない channel も空にして warn を出す", async () => {
@@ -117,8 +114,8 @@ test("名前を持たない channel も空にして warn を出す", async () =>
     voice: false,
   });
 
-  assert.equal(result["discord.channel.name"], "");
-  assert.equal(byLevel("WARN").length, 1);
+  expect(result["discord.channel.name"]).toBe("");
+  expect(byLevel("WARN").length).toBe(1);
 });
 
 test("thread の親が cache に無ければ parent.name を空にして warn を出す", async () => {
@@ -135,12 +132,12 @@ test("thread の親が cache に無ければ parent.name を空にして warn �
     parentId: "c1",
   });
 
-  assert.equal(result["discord.channel.name"], "議論");
-  assert.equal(result["discord.channel.parent.id"], "c1");
-  assert.equal(result["discord.channel.parent.name"], "");
+  expect(result["discord.channel.name"]).toBe("議論");
+  expect(result["discord.channel.parent.id"]).toBe("c1");
+  expect(result["discord.channel.parent.name"]).toBe("");
   const warns = byLevel("WARN");
-  assert.equal(warns.length, 1);
-  assert.equal(warns[0].attributes["todaimori.discord.channel.id"], "c1");
+  expect(warns.length).toBe(1);
+  expect(warns[0].attributes["todaimori.discord.channel.id"]).toBe("c1");
 });
 
 test("forGuild: guild の変数だけを返す。guild が cache に無ければ名前は空", async () => {
@@ -152,16 +149,16 @@ test("forGuild: guild の変数だけを返す。guild が cache に無ければ
     logger,
   );
 
-  assert.deepEqual(await known.forGuild(), {
+  expect(await known.forGuild()).toStrictEqual({
     "discord.guild.id": "g1",
     "discord.guild.name": "ギルド",
   });
-  assert.equal(byLevel("WARN").length, 0);
-  assert.deepEqual(await unknown.forGuild(), {
+  expect(byLevel("WARN").length).toBe(0);
+  expect(await unknown.forGuild()).toStrictEqual({
     "discord.guild.id": "g1",
     "discord.guild.name": "",
   });
   const warns = byLevel("WARN");
-  assert.equal(warns.length, 1);
-  assert.equal(warns[0].attributes["todaimori.discord.guild.id"], "g1");
+  expect(warns.length).toBe(1);
+  expect(warns[0].attributes["todaimori.discord.guild.id"]).toBe("g1");
 });

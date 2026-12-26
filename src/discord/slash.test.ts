@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { expect, mock, test } from "bun:test";
 import { InteractionType, MessageFlags } from "discord.js";
 import { Commands, slashCommand } from "./slash.ts";
 import type { Candidate } from "./slash.ts";
@@ -20,8 +19,8 @@ type FakeOptions = {
 };
 
 function fakeInteraction(options: FakeOptions = {}) {
-  const deferReply = mock.fn(async (_options: unknown) => {});
-  const editReply = mock.fn(async (_options: unknown) => {});
+  const deferReply = mock(async (_options: unknown) => {});
+  const editReply = mock(async (_options: unknown) => {});
   const chatInput = options.chatInput ?? true;
   const interaction: any = {
     type: InteractionType.ApplicationCommand,
@@ -66,13 +65,10 @@ test("definition に宣言したサブコマンドの名前と説明が出る", 
 
   const { options } = slashCommand("test", "テスト用。", app).definition;
 
-  assert.deepEqual(
-    options?.map((o) => [o.name, o.description]),
-    [
-      ["a", "説明 a"],
-      ["b", "説明 b"],
-    ],
-  );
+  expect(options?.map((o) => [o.name, o.description])).toStrictEqual([
+    ["a", "説明 a"],
+    ["b", "説明 b"],
+  ]);
 });
 
 test("definition にグループの名前・説明・配下のサブコマンドが出る", () => {
@@ -84,36 +80,33 @@ test("definition にグループの名前・説明・配下のサブコマンド
 
   const { options } = slashCommand("test", "テスト用。", app).definition;
 
-  assert.equal(options?.length, 1);
+  expect(options?.length).toBe(1);
   const group = options?.[0] as {
     name: string;
     description: string;
     options: { name: string; description: string }[];
   };
-  assert.equal(group.name, "grp");
-  assert.equal(group.description, "グループ説明");
-  assert.deepEqual(
-    group.options.map((o) => [o.name, o.description]),
-    [["inner", "内側"]],
-  );
+  expect(group.name).toBe("grp");
+  expect(group.description).toBe("グループ説明");
+  expect(group.options.map((o) => [o.name, o.description])).toStrictEqual([
+    ["inner", "内側"],
+  ]);
 });
 
 test("同じ階層に同じ名前を 2 度宣言すると throw する", () => {
   const dup = () =>
     new Commands<Env>().command("a", "x", async (c) => c.text("a"));
-  assert.throws(() => dup().command("a", "y", async (c) => c.text("a")), /a/);
-  assert.throws(() => dup().route(dup()), /a/);
-  assert.throws(() => dup().route("a", "グループ", dup()), /a/);
+  expect(() => dup().command("a", "y", async (c) => c.text("a"))).toThrow(/a/);
+  expect(() => dup().route(dup())).toThrow(/a/);
+  expect(() => dup().route("a", "グループ", dup())).toThrow(/a/);
 });
 
 test("グループに説明か定義のどちらかが欠けていれば throw する", () => {
   const sub = new Commands<Env>().command("b", "b", async (c) => c.text("b"));
-  assert.throws(
-    () => new Commands<Env>().route("a", "x", undefined as never),
+  expect(() => new Commands<Env>().route("a", "x", undefined as never)).toThrow(
     /説明と定義/,
   );
-  assert.throws(
-    () => new Commands<Env>().route("a", undefined as never, sub),
+  expect(() => new Commands<Env>().route("a", undefined as never, sub)).toThrow(
     /説明と定義/,
   );
 });
@@ -126,7 +119,7 @@ test("グループの中にグループを掛けた宣言は slashCommand が th
   );
   const app = new Commands<Env>().route("grp", "外側", inner);
 
-  assert.throws(() => slashCommand("test", "テスト用。", app), /deep/);
+  expect(() => slashCommand("test", "テスト用。", app)).toThrow(/deep/);
 });
 
 test("slash command 以外は defer も応答もせず、警告を 1 行出す", async () => {
@@ -137,9 +130,9 @@ test("slash command 以外は defer も応答もせず、警告を 1 行出す",
 
   await handle(interaction);
 
-  assert.equal(deferReply.mock.callCount(), 0);
-  assert.equal(editReply.mock.callCount(), 0);
-  assert.equal(byLevel("WARN").length, 1);
+  expect(deferReply.mock.calls.length).toBe(0);
+  expect(editReply.mock.calls.length).toBe(0);
+  expect(byLevel("WARN").length).toBe(1);
 });
 
 test("別名の command は defer も応答もせず、警告を 1 行出す", async () => {
@@ -150,9 +143,9 @@ test("別名の command は defer も応答もせず、警告を 1 行出す", a
 
   await handle(interaction);
 
-  assert.equal(deferReply.mock.callCount(), 0);
-  assert.equal(editReply.mock.callCount(), 0);
-  assert.equal(byLevel("WARN").length, 1);
+  expect(deferReply.mock.calls.length).toBe(0);
+  expect(editReply.mock.calls.length).toBe(0);
+  expect(byLevel("WARN").length).toBe(1);
 });
 
 test("一致したサブコマンドの処理が c.env を受けて呼ばれる", async () => {
@@ -166,7 +159,7 @@ test("一致したサブコマンドの処理が c.env を受けて呼ばれる"
 
   await handle(interaction);
 
-  assert.deepEqual(seen, ["env-1"]);
+  expect(seen).toStrictEqual(["env-1"]);
 });
 
 test("グループの下のサブコマンドも呼ばれる", async () => {
@@ -183,7 +176,7 @@ test("グループの下のサブコマンドも呼ばれる", async () => {
 
   await handle(interaction);
 
-  assert.deepEqual(editReply.mock.calls[0].arguments[0], {
+  expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "inner!",
   });
 });
@@ -194,10 +187,10 @@ test("ephemeral で defer し、処理の応答を editReply で返す", async (
 
   await handle(interaction);
 
-  assert.deepEqual(deferReply.mock.calls[0].arguments[0], {
+  expect(deferReply.mock.calls[0][0]).toStrictEqual({
     flags: MessageFlags.Ephemeral,
   });
-  assert.deepEqual(editReply.mock.calls[0].arguments[0], { content: "pong" });
+  expect(editReply.mock.calls[0][0]).toStrictEqual({ content: "pong" });
 });
 
 test("処理が reject しても、失敗の応答を返し、error を 1 行出して外へ漏らさない", async () => {
@@ -209,10 +202,10 @@ test("処理が reject しても、失敗の応答を返し、error を 1 行出
 
   await handle(interaction);
 
-  assert.deepEqual(editReply.mock.calls[0].arguments[0], {
+  expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "処理に失敗した。",
   });
-  assert.equal(byLevel("ERROR").length, 1);
+  expect(byLevel("ERROR").length).toBe(1);
 });
 
 test("宣言に無いサブコマンドは未対応の旨を返す", async () => {
@@ -221,11 +214,11 @@ test("宣言に無いサブコマンドは未対応の旨を返す", async () =>
 
   await handle(interaction);
 
-  assert.deepEqual(editReply.mock.calls[0].arguments[0], {
+  expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "未対応のサブコマンドである。",
   });
-  assert.equal(editReply.mock.callCount(), 1);
-  assert.equal(byLevel("ERROR").length, 0);
+  expect(editReply.mock.calls.length).toBe(1);
+  expect(byLevel("ERROR").length).toBe(0);
 });
 
 test("2000 文字を超える応答は上限に収め、末尾に省いた旨を付ける", async () => {
@@ -237,11 +230,11 @@ test("2000 文字を超える応答は上限に収め、末尾に省いた旨を
 
   await handle(interaction);
 
-  const { content } = editReply.mock.calls[0].arguments[0] as {
+  const { content } = editReply.mock.calls[0][0] as {
     content: string;
   };
-  assert.equal(content.length, 2000);
-  assert.ok(content.endsWith("(長いので以降を省いた。)"));
+  expect(content.length).toBe(2000);
+  expect(content.endsWith("(長いので以降を省いた。)")).toBe(true);
 });
 
 test("切れ目がサロゲートペアの途中に当たる応答は 1 つ手前で切る", async () => {
@@ -257,12 +250,12 @@ test("切れ目がサロゲートペアの途中に当たる応答は 1 つ手�
 
   await handle(interaction);
 
-  const { content } = editReply.mock.calls[0].arguments[0] as {
+  const { content } = editReply.mock.calls[0][0] as {
     content: string;
   };
-  assert.ok(content.length <= 2000);
-  assert.ok(content.isWellFormed());
-  assert.ok(content.endsWith("(長いので以降を省いた。)"));
+  expect(content.length <= 2000).toBe(true);
+  expect(content.isWellFormed()).toBe(true);
+  expect(content.endsWith("(長いので以降を省いた。)")).toBe(true);
 });
 
 test("切れ目の直前が上位サロゲートの両端の値でも 1 つ手前で切る", async () => {
@@ -278,11 +271,14 @@ test("切れ目の直前が上位サロゲートの両端の値でも 1 つ手�
 
     await handle(interaction);
 
-    const { content } = editReply.mock.calls[0].arguments[0] as {
+    const { content } = editReply.mock.calls[0][0] as {
       content: string;
     };
-    assert.ok(content.isWellFormed(), `U+${char.codePointAt(0)?.toString(16)}`);
-    assert.ok(content.length <= 2000);
+    expect(
+      content.isWellFormed(),
+      `U+${char.codePointAt(0)?.toString(16)}`,
+    ).toBe(true);
+    expect(content.length <= 2000).toBe(true);
   }
 });
 
@@ -296,7 +292,7 @@ test("2000 文字ちょうどの応答は切り詰めない", async () => {
 
   await handle(interaction);
 
-  assert.deepEqual(editReply.mock.calls[0].arguments[0], { content: text });
+  expect(editReply.mock.calls[0][0]).toStrictEqual({ content: text });
 });
 
 test("getSubcommandGroup は必須にせずに呼び、getString は必須で呼ぶ", async () => {
@@ -308,15 +304,15 @@ test("getSubcommandGroup は必須にせずに呼び、getString は必須で呼
   );
   const { handle } = setup(app);
   const { interaction } = fakeInteraction();
-  const getSubcommandGroup = mock.fn((_required: boolean) => null);
-  const getString = mock.fn((_name: string, _required: boolean) => "v");
+  const getSubcommandGroup = mock((_required: boolean) => null);
+  const getString = mock((_name: string, _required: boolean) => "v");
   interaction.options.getSubcommandGroup = getSubcommandGroup;
   interaction.options.getString = getString;
 
   await handle(interaction);
 
-  assert.deepEqual(getSubcommandGroup.mock.calls[0].arguments, [false]);
-  assert.deepEqual(getString.mock.calls[0].arguments, ["name", true]);
+  expect(getSubcommandGroup.mock.calls[0]).toStrictEqual([false]);
+  expect(getString.mock.calls[0]).toStrictEqual(["name", true]);
 });
 
 // toJSON は未設定の項目を undefined で持つので、見る項目だけ取り出す。
@@ -348,7 +344,7 @@ test("引数を宣言すると、トップの階層のサブコマンドに必�
   const { options } = slashCommand("test", "テスト用。", app).definition;
 
   const sub = options?.[0] as { options: unknown[] };
-  assert.deepEqual(pickOptions(sub.options), [
+  expect(pickOptions(sub.options)).toStrictEqual([
     { name: "name", description: "名前", type: 3, required: true },
   ]);
 });
@@ -365,7 +361,7 @@ test("引数を宣言すると、グループの中のサブコマンドにも�
   const { options } = slashCommand("test", "テスト用。", app).definition;
 
   const group = options?.[0] as { options: { options: unknown[] }[] };
-  assert.deepEqual(pickOptions(group.options[0]?.options ?? []), [
+  expect(pickOptions(group.options[0]?.options ?? [])).toStrictEqual([
     { name: "name", description: "名前", type: 3, required: true },
   ]);
 });
@@ -384,7 +380,7 @@ test("c.option は getString の値を返す", async () => {
 
   await handle(interaction);
 
-  assert.deepEqual(editReply.mock.calls[0].arguments[0], {
+  expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "got  v ",
   });
 });
@@ -403,21 +399,21 @@ test("宣言に無い名前を読むと失敗の応答を返し、error を 1 �
 
   await handle(interaction);
 
-  assert.deepEqual(editReply.mock.calls[0].arguments[0], {
+  expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "処理に失敗した。",
   });
-  assert.equal(byLevel("ERROR").length, 1);
+  expect(byLevel("ERROR").length).toBe(1);
 });
 
 test("引数を持たないコマンドでは getString を呼ばない", async () => {
   const { handle } = setup(pong);
   const { interaction } = fakeInteraction();
-  const getString = mock.fn((_name: string) => "x");
+  const getString = mock((_name: string) => "x");
   interaction.options.getString = getString;
 
   await handle(interaction);
 
-  assert.equal(getString.mock.callCount(), 0);
+  expect(getString.mock.calls.length).toBe(0);
 });
 
 test("大文字の引数名を宣言すると slashCommand が throw する", () => {
@@ -428,7 +424,7 @@ test("大文字の引数名を宣言すると slashCommand が throw する", ()
     async (c) => c.text("a"),
   );
 
-  assert.throws(() => slashCommand("test", "テスト用。", app));
+  expect(() => slashCommand("test", "テスト用。", app)).toThrow();
 });
 
 test("c.place: channel なら channel、thread なら親付きの thread、channel が null なら channel", async () => {
@@ -453,7 +449,7 @@ test("c.place: channel なら channel、thread なら親付きの thread、chann
   );
   await handle(fakeInteraction({ channelId: "t2", channel: null }).interaction);
 
-  assert.deepEqual(seen, [
+  expect(seen).toStrictEqual([
     { kind: "channel", channelId: "c1", voice: false },
     { kind: "thread", threadId: "t1", parentId: "p1" },
     { kind: "channel", channelId: "t2", voice: false },
@@ -467,33 +463,33 @@ test("after は editReply の後に 1 回だけ呼ばれる", async () => {
   );
   const { handle } = setup(app);
   const { interaction, editReply } = fakeInteraction();
-  editReply.mock.mockImplementation(async () => {
+  editReply.mockImplementation(async () => {
     order.push("editReply");
   });
 
   await handle(interaction);
 
-  assert.deepEqual(order, ["editReply", "after"]);
+  expect(order).toStrictEqual(["editReply", "after"]);
 });
 
 test("editReply が reject しても after は 1 回呼ばれる", async () => {
-  const after = mock.fn(() => {});
+  const after = mock(() => {});
   const app = new Commands<Env>().command("ping", "疎通", async (c) =>
     c.text("pong", { after }),
   );
   const { handle } = setup(app);
   const { interaction, editReply } = fakeInteraction();
-  editReply.mock.mockImplementation(async () => {
+  editReply.mockImplementation(async () => {
     throw new Error("送信失敗");
   });
 
   await handle(interaction).catch(() => {});
 
-  assert.equal(after.mock.callCount(), 1);
+  expect(after.mock.calls.length).toBe(1);
 });
 
 test("処理が reject したら after は呼ばれない", async () => {
-  const after = mock.fn(() => {});
+  const after = mock(() => {});
   const app = new Commands<Env>().command("ping", "疎通", async (c) => {
     c.text("pong", { after });
     throw new Error("失敗");
@@ -503,7 +499,7 @@ test("処理が reject したら after は呼ばれない", async () => {
 
   await handle(interaction);
 
-  assert.equal(after.mock.callCount(), 0);
+  expect(after.mock.calls.length).toBe(0);
 });
 
 test("after が throw したら error を 1 行出し、外へ漏らさない", async () => {
@@ -519,8 +515,8 @@ test("after が throw したら error を 1 行出し、外へ漏らさない", 
 
   await handle(interaction);
 
-  assert.equal(editReply.mock.callCount(), 1);
-  assert.equal(byLevel("ERROR").length, 1);
+  expect(editReply.mock.calls.length).toBe(1);
+  expect(byLevel("ERROR").length).toBe(1);
 });
 
 type FakeAutocompleteOptions = {
@@ -532,8 +528,8 @@ type FakeAutocompleteOptions = {
 };
 
 function fakeAutocomplete(options: FakeAutocompleteOptions = {}) {
-  const respond = mock.fn(options.respond ?? (async (_choices: unknown) => {}));
-  const deferReply = mock.fn(async (_options: unknown) => {});
+  const respond = mock(options.respond ?? (async (_choices: unknown) => {}));
+  const deferReply = mock(async (_options: unknown) => {});
   const interaction: any = {
     type: InteractionType.ApplicationCommandAutocomplete,
     commandName: options.commandName ?? "test",
@@ -563,8 +559,8 @@ function candidateApp(candidates: (env: Env) => readonly Candidate[]) {
 const values = (...names: string[]): Candidate[] =>
   names.map((value) => ({ value }));
 
-const choicesOf = (respond: { mock: { calls: { arguments: unknown[] }[] } }) =>
-  respond.mock.calls[0].arguments[0];
+const choicesOf = (respond: { mock: { calls: unknown[][] } }) =>
+  respond.mock.calls[0][0];
 
 test("candidates を持つ option の定義に autocomplete が出て、持たない option には出ない", () => {
   const app = new Commands<Env>().command(
@@ -582,9 +578,8 @@ test("candidates を持つ option の定義に autocomplete が出て、持た�
       options: { name: string; autocomplete?: boolean }[];
     }
   ).options;
-  assert.equal(options.find((o) => o.name === "with")?.autocomplete, true);
-  assert.equal(
-    options.find((o) => o.name === "without")?.autocomplete,
+  expect(options.find((o) => o.name === "with")?.autocomplete).toBe(true);
+  expect(options.find((o) => o.name === "without")?.autocomplete).toBe(
     undefined,
   );
 });
@@ -599,7 +594,9 @@ test("autocomplete は入力値に部分一致する候補だけを返す (大�
 
   await handle(interaction);
 
-  assert.deepEqual(choicesOf(respond), [{ name: "Morning", value: "Morning" }]);
+  expect(choicesOf(respond)).toStrictEqual([
+    { name: "Morning", value: "Morning" },
+  ]);
 });
 
 test("autocomplete は入力が空なら全件を返す", async () => {
@@ -608,7 +605,7 @@ test("autocomplete は入力が空なら全件を返す", async () => {
 
   await handle(interaction);
 
-  assert.deepEqual(choicesOf(respond), [
+  expect(choicesOf(respond)).toStrictEqual([
     { name: "b", value: "b" },
     { name: "a", value: "a" },
   ]);
@@ -622,9 +619,9 @@ test("autocomplete は 26 件以上あれば 25 件で切る", async () => {
   await handle(interaction);
 
   const choices = choicesOf(respond) as { name: string }[];
-  assert.equal(choices.length, 25);
-  assert.equal(choices[0].name, "n0");
-  assert.equal(choices[24].name, "n24");
+  expect(choices.length).toBe(25);
+  expect(choices[0].name).toBe("n0");
+  expect(choices[24].name).toBe("n24");
 });
 
 test("autocomplete は 100 文字を超える名前を落とす", async () => {
@@ -635,7 +632,7 @@ test("autocomplete は 100 文字を超える名前を落とす", async () => {
 
   await handle(interaction);
 
-  assert.deepEqual(choicesOf(respond), [{ name: ok, value: ok }]);
+  expect(choicesOf(respond)).toStrictEqual([{ name: ok, value: ok }]);
 });
 
 test("autocomplete は description があれば表示名を `<value> — <description>` にし、value は変えない", async () => {
@@ -646,7 +643,7 @@ test("autocomplete は description があれば表示名を `<value> — <descri
 
   await handle(interaction);
 
-  assert.deepEqual(choicesOf(respond), [
+  expect(choicesOf(respond)).toStrictEqual([
     { name: "daily — 毎日の確認", value: "daily" },
   ]);
 });
@@ -661,7 +658,7 @@ test("autocomplete の絞り込みは value だけに当たり、description に
 
   await handle(interaction);
 
-  assert.deepEqual(choicesOf(respond), []);
+  expect(choicesOf(respond)).toStrictEqual([]);
 });
 
 test("autocomplete は表示名が 100 文字を超えたら 100 文字に収めて … で終え、value は切らない", async () => {
@@ -673,10 +670,10 @@ test("autocomplete は表示名が 100 文字を超えたら 100 文字に収め
   await handle(interaction);
 
   const [choice] = choicesOf(respond) as { name: string; value: string }[];
-  assert.equal(choice.name.length, 100);
-  assert.ok(choice.name.startsWith("daily — あ"));
-  assert.ok(choice.name.endsWith("…"));
-  assert.equal(choice.value, "daily");
+  expect(choice.name.length).toBe(100);
+  expect(choice.name.startsWith("daily — あ")).toBe(true);
+  expect(choice.name.endsWith("…")).toBe(true);
+  expect(choice.value).toBe("daily");
 });
 
 test("autocomplete はグループ配下のサブコマンドでも解決する", async () => {
@@ -690,7 +687,7 @@ test("autocomplete はグループ配下のサブコマンドでも解決する"
 
   await handle(interaction);
 
-  assert.deepEqual(choicesOf(respond), [{ name: "x", value: "x" }]);
+  expect(choicesOf(respond)).toStrictEqual([{ name: "x", value: "x" }]);
 });
 
 test("autocomplete は表に無いサブコマンドでは空を返す", async () => {
@@ -699,7 +696,7 @@ test("autocomplete は表に無いサブコマンドでは空を返す", async (
 
   await handle(interaction);
 
-  assert.deepEqual(choicesOf(respond), []);
+  expect(choicesOf(respond)).toStrictEqual([]);
 });
 
 test("autocomplete は candidates を持たない option では空を返す", async () => {
@@ -714,7 +711,7 @@ test("autocomplete は candidates を持たない option では空を返す", as
 
   await handle(interaction);
 
-  assert.deepEqual(choicesOf(respond), []);
+  expect(choicesOf(respond)).toStrictEqual([]);
 });
 
 test("autocomplete は candidates が例外を投げたら ERROR を 1 行出して空を返す", async () => {
@@ -729,9 +726,9 @@ test("autocomplete は candidates が例外を投げたら ERROR を 1 行出し
 
   await handle(interaction);
 
-  assert.deepEqual(choicesOf(respond), []);
-  assert.equal(byLevel("ERROR").length, 1);
-  assert.doesNotMatch(JSON.stringify(byLevel("ERROR")), /secret/);
+  expect(choicesOf(respond)).toStrictEqual([]);
+  expect(byLevel("ERROR").length).toBe(1);
+  expect(JSON.stringify(byLevel("ERROR"))).not.toMatch(/secret/);
 });
 
 test("autocomplete は respond が失敗しても握りつぶさず ERROR を 1 行出す", async () => {
@@ -748,8 +745,8 @@ test("autocomplete は respond が失敗しても握りつぶさず ERROR を 1 
 
   await handle(interaction);
 
-  assert.equal(respond.mock.callCount(), 2);
-  assert.equal(byLevel("ERROR").length, 1);
+  expect(respond.mock.calls.length).toBe(2);
+  expect(byLevel("ERROR").length).toBe(1);
 });
 
 test("autocomplete は deferReply を呼ばない", async () => {
@@ -758,7 +755,7 @@ test("autocomplete は deferReply を呼ばない", async () => {
 
   await handle(interaction);
 
-  assert.equal(deferReply.mock.callCount(), 0);
+  expect(deferReply.mock.calls.length).toBe(0);
 });
 
 test("別名の command の autocomplete は respond せず、警告を 1 行出す", async () => {
@@ -767,6 +764,6 @@ test("別名の command の autocomplete は respond せず、警告を 1 行出
 
   await handle(interaction);
 
-  assert.equal(respond.mock.callCount(), 0);
-  assert.equal(byLevel("WARN").length, 1);
+  expect(respond.mock.calls.length).toBe(0);
+  expect(byLevel("WARN").length).toBe(1);
 });

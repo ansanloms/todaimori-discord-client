@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "bun:test";
 import { createInputBridge } from "./input.ts";
 import { createSender } from "./send.ts";
 import type { Notice } from "../discord/notice.ts";
@@ -56,7 +55,7 @@ function setup(
     input: string | URL | Request,
     init?: RequestInit,
   ) => {
-    const request = new Request(input, init);
+    const request = new Request(input as Request, init);
     const method = request.method;
     const text = await request.text();
     rawBodies.push(text);
@@ -82,7 +81,7 @@ function setup(
     return reply
       ? reply(init?.signal ?? undefined)
       : new Response(null, { status });
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   const api = createApi("http://server.test", { fetch: fetchFn });
   const sender = createSender({ api, logger, requestTimeoutMs });
   // src/bridge/ は src/discord/ を値で import できないので、Map で代用する。
@@ -152,7 +151,7 @@ test("mention で mention 無しなら何も打たない", async () => {
     message({ place: { kind: "channel", channelId: "chan-m", voice: false } }),
   );
 
-  assert.equal(calls.length, 0);
+  expect(calls.length).toBe(0);
 });
 
 test("mention で mention 無しなら、DEBUG の行を 1 つ出し、trigger と settings_source を持つ", async () => {
@@ -165,19 +164,15 @@ test("mention で mention 無しなら、DEBUG の行を 1 つ出し、trigger �
   const lines = logs().filter(
     (l) => l.body === "mention が無いので送らなかった。",
   );
-  assert.equal(lines.length, 1);
-  assert.equal(lines[0].severityText, "DEBUG");
-  assert.equal(lines[0].attributes["todaimori.conversation.id"], "d:chan-m");
-  assert.equal(lines[0].attributes["todaimori.discord.message.id"], "msg-1");
-  assert.equal(
-    lines[0].attributes["todaimori.conversation.trigger"],
-    "mention",
-  );
-  assert.equal(
-    lines[0].attributes["todaimori.conversation.settings_source"],
+  expect(lines.length).toBe(1);
+  expect(lines[0].severityText).toBe("DEBUG");
+  expect(lines[0].attributes["todaimori.conversation.id"]).toBe("d:chan-m");
+  expect(lines[0].attributes["todaimori.discord.message.id"]).toBe("msg-1");
+  expect(lines[0].attributes["todaimori.conversation.trigger"]).toBe("mention");
+  expect(lines[0].attributes["todaimori.conversation.settings_source"]).toBe(
     "individual",
   );
-  assert.equal(lines[0].attributes["todaimori.message.text_length"], 5);
+  expect(lines[0].attributes["todaimori.message.text_length"]).toBe(5);
 });
 
 test("「入力を送る。」の INFO の行に trigger と settings_source が載り、PUT の config に source を載せない", async () => {
@@ -188,14 +183,13 @@ test("「入力を送る。」の INFO の行に trigger と settings_source が
   const info = logs().find(
     (l) => l.severityText === "INFO" && l.body === "入力を送る。",
   );
-  assert.equal(info?.attributes["todaimori.conversation.trigger"], "all");
-  assert.equal(
-    info?.attributes["todaimori.conversation.settings_source"],
+  expect(info?.attributes["todaimori.conversation.trigger"]).toBe("all");
+  expect(info?.attributes["todaimori.conversation.settings_source"]).toBe(
     "general",
   );
   const put = JSON.parse(rawBodies[0]) as { config: object };
-  assert.deepEqual(Object.keys(put), ["config"]);
-  assert.deepEqual(Object.keys(put.config).sort(), ["effort", "model"]);
+  expect(Object.keys(put)).toStrictEqual(["config"]);
+  expect(Object.keys(put.config).sort()).toStrictEqual(["effort", "model"]);
 });
 
 test("systemPrompt が在る PUT の config の key は model・effort・systemPrompt だけである", async () => {
@@ -208,8 +202,8 @@ test("systemPrompt が在る PUT の config の key は model・effort・systemP
   await bridge.send(message());
 
   const put = JSON.parse(rawBodies[0]) as { config: object };
-  assert.deepEqual(Object.keys(put), ["config"]);
-  assert.deepEqual(Object.keys(put.config).sort(), [
+  expect(Object.keys(put)).toStrictEqual(["config"]);
+  expect(Object.keys(put.config).sort()).toStrictEqual([
     "effort",
     "model",
     "systemPrompt",
@@ -226,7 +220,7 @@ test("mention で mention 有りなら打つ", async () => {
     }),
   );
 
-  assert.equal(calls.length, 2);
+  expect(calls.length).toBe(2);
 });
 
 test("all なら mention 無しでも PUT の後に POST を打ち、パスと body は仕様どおり", async () => {
@@ -234,7 +228,7 @@ test("all なら mention 無しでも PUT の後に POST を打ち、パスと b
 
   await bridge.send(message());
 
-  assert.deepEqual(calls, [
+  expect(calls).toStrictEqual([
     {
       method: "PUT",
       path: "/conversations/d:chan-1",
@@ -255,7 +249,7 @@ test("thread の会話 ID は threadId を使う", async () => {
     message({ place: { kind: "thread", threadId: "th-1", parentId: "p" } }),
   );
 
-  assert.equal(calls[0]?.path, "/conversations/d:th-1");
+  expect(calls[0]?.path).toBe("/conversations/d:th-1");
 });
 
 test("systemPrompt があれば config に載せ、trigger は送らない", async () => {
@@ -267,7 +261,7 @@ test("systemPrompt があれば config に載せ、trigger は送らない", asy
 
   await bridge.send(message());
 
-  assert.deepEqual(calls[0]?.body, {
+  expect(calls[0]?.body).toStrictEqual({
     config: { model: "m", effort: "e", systemPrompt: "指示" },
   });
 });
@@ -277,9 +271,9 @@ test("systemPrompt が無ければ、送る body の文字列にも systemPrompt
 
   await bridge.send(message());
 
-  assert.equal(rawBodies.length, 2);
+  expect(rawBodies.length).toBe(2);
   for (const raw of rawBodies) {
-    assert.equal(raw.includes("systemPrompt"), false, raw);
+    expect(raw.includes("systemPrompt"), raw).toBe(false);
   }
 });
 
@@ -288,8 +282,8 @@ test("PUT と POST の要求に signal が渡る", async () => {
 
   await bridge.send(message());
 
-  assert.equal(signals.length, 2);
-  assert.ok(signals.every((s) => s instanceof AbortSignal));
+  expect(signals.length).toBe(2);
+  expect(signals.every((s) => s instanceof AbortSignal)).toBe(true);
 });
 
 test("PUT が応答しなくても、打ち切り時間の後に error を出して解決し、POST は打たない", async () => {
@@ -297,13 +291,10 @@ test("PUT が応答しなくても、打ち切り時間の後に error を出し
 
   await bridge.send(message());
 
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["PUT"],
-  );
+  expect(calls.map((c) => c.method)).toStrictEqual(["PUT"]);
   const errors = logs().filter((l) => l.severityText === "ERROR");
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.body, "server への送信に失敗した。");
+  expect(errors.length).toBe(1);
+  expect(errors[0]?.body).toBe("server への送信に失敗した。");
 });
 
 test("POST が応答しなくても打ち切って解決する", async () => {
@@ -311,11 +302,8 @@ test("POST が応答しなくても打ち切って解決する", async () => {
 
   await bridge.send(message());
 
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["PUT", "POST"],
-  );
-  assert.equal(logs().filter((l) => l.severityText === "ERROR").length, 1);
+  expect(calls.map((c) => c.method)).toStrictEqual(["PUT", "POST"]);
+  expect(logs().filter((l) => l.severityText === "ERROR").length).toBe(1);
 });
 
 test("1 件目の PUT が打ち切られても 2 件目が送られる", async () => {
@@ -325,14 +313,11 @@ test("1 件目の PUT が打ち切られても 2 件目が送られる", async (
   const second = bridge.send(message({ text: "2" }));
   await Promise.all([first, second]);
 
-  assert.deepEqual(
-    calls.map((c) => c.body),
-    [
-      { config: { model: "m", effort: "e" } },
-      { config: { model: "m", effort: "e" } },
-      { text: "2" },
-    ],
-  );
+  expect(calls.map((c) => c.body)).toStrictEqual([
+    { config: { model: "m", effort: "e" } },
+    { config: { model: "m", effort: "e" } },
+    { text: "2" },
+  ]);
 });
 
 test("空の本文は送らず、info に出す", async () => {
@@ -340,8 +325,8 @@ test("空の本文は送らず、info に出す", async () => {
 
   await bridge.send(message({ text: "" }));
 
-  assert.equal(calls.length, 0);
-  assert.equal(logs().filter((l) => l.severityText === "INFO").length, 1);
+  expect(calls.length).toBe(0);
+  expect(logs().filter((l) => l.severityText === "INFO").length).toBe(1);
 });
 
 test("PUT が失敗したら POST を打たず、status と detail を error に出す", async () => {
@@ -357,14 +342,11 @@ test("PUT が失敗したら POST を打たず、status と detail を error に
 
   await bridge.send(message());
 
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["PUT"],
-  );
+  expect(calls.map((c) => c.method)).toStrictEqual(["PUT"]);
   const errors = logs().filter((l) => l.severityText === "ERROR");
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.attributes["http.response.status_code"], 400);
-  assert.equal(errors[0]?.attributes["todaimori.failure.detail"], "不正");
+  expect(errors.length).toBe(1);
+  expect(errors[0]?.attributes["http.response.status_code"]).toBe(400);
+  expect(errors[0]?.attributes["todaimori.failure.detail"]).toBe("不正");
 });
 
 test("失敗の応答に detail が無く title だけあれば、title を detail として error に出す", async () => {
@@ -381,8 +363,8 @@ test("失敗の応答に detail が無く title だけあれば、title を deta
   await bridge.send(message());
 
   const errors = logs().filter((l) => l.severityText === "ERROR");
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.attributes["todaimori.failure.detail"], "題名");
+  expect(errors.length).toBe(1);
+  expect(errors[0]?.attributes["todaimori.failure.detail"]).toBe("題名");
 });
 
 test("失敗の本文が JSON でなくても落ちず、error に出す", async () => {
@@ -393,8 +375,8 @@ test("失敗の本文が JSON でなくても落ちず、error に出す", async
   await bridge.send(message());
 
   const errors = logs().filter((l) => l.severityText === "ERROR");
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.attributes["http.response.status_code"], 503);
+  expect(errors.length).toBe(1);
+  expect(errors[0]?.attributes["http.response.status_code"]).toBe(503);
 });
 
 test("PUT が失敗したら、見出しと原因を付けて 1 回通知する", async () => {
@@ -410,7 +392,7 @@ test("PUT が失敗したら、見出しと原因を付けて 1 回通知する"
 
   await bridge.send(message());
 
-  assert.deepEqual(notices, [
+  expect(notices).toStrictEqual([
     {
       id: "d:chan-1",
       notice: {
@@ -429,11 +411,10 @@ test("失敗の本文が JSON でなければ、原因は status だけになる
 
   await bridge.send(message());
 
-  assert.equal(notices.length, 1);
-  assert.deepEqual(
+  expect(notices.length).toBe(1);
+  expect(
     notices[0]?.notice.kind === "failure" && notices[0].notice.cause,
-    "server が 503 を返した。",
-  );
+  ).toStrictEqual("server が 503 を返した。");
 });
 
 test("打ち切りなら、例外の文を原因にして通知する", async () => {
@@ -441,10 +422,10 @@ test("打ち切りなら、例外の文を原因にして通知する", async ()
 
   await bridge.send(message());
 
-  assert.equal(notices.length, 1);
+  expect(notices.length).toBe(1);
   const notice = notices[0]?.notice;
-  assert.equal(notice?.kind, "failure");
-  assert.ok(notice?.kind === "failure" && (notice.cause ?? "") !== "");
+  expect(notice?.kind).toBe("failure");
+  expect(notice?.kind === "failure" && (notice.cause ?? "") !== "").toBe(true);
 });
 
 test("送信が成功したら通知しない", async () => {
@@ -452,7 +433,7 @@ test("送信が成功したら通知しない", async () => {
 
   await bridge.send(message());
 
-  assert.deepEqual(notices, []);
+  expect(notices).toStrictEqual([]);
 });
 
 test("落とした添付の一部があれば、落とした分だけの添付の通知が 1 回出る", async () => {
@@ -472,9 +453,9 @@ test("落とした添付の一部があれば、落とした分だけの添付�
     }),
   );
 
-  assert.equal(notices.length, 1);
-  assert.equal(notices[0]?.id, "d:chan-1");
-  assert.deepEqual(notices[0]?.notice, {
+  expect(notices.length).toBe(1);
+  expect(notices[0]?.id).toBe("d:chan-1");
+  expect(notices[0]?.notice).toStrictEqual<unknown>({
     kind: "dropped",
     files: [
       {
@@ -504,10 +485,7 @@ test("全部の添付が落ちても添付の通知が出て、送信の成功�
     }),
   );
 
-  assert.deepEqual(
-    notices.map((n) => n.notice.kind),
-    ["dropped"],
-  );
+  expect(notices.map((n) => n.notice.kind)).toStrictEqual(["dropped"]);
 });
 
 test("添付が全部落ち、送信も失敗したら、添付の通知と失敗の通知が別に出る", async () => {
@@ -528,10 +506,10 @@ test("添付が全部落ち、送信も失敗したら、添付の通知と失�
     }),
   );
 
-  assert.deepEqual(
-    notices.map((n) => n.notice.kind),
-    ["dropped", "failure"],
-  );
+  expect(notices.map((n) => n.notice.kind)).toStrictEqual([
+    "dropped",
+    "failure",
+  ]);
 });
 
 test("2 件を続けて渡しても、1 件目の POST の後に 2 件目の PUT が出る", async () => {
@@ -554,19 +532,18 @@ test("2 件を続けて渡しても、1 件目の POST の後に 2 件目の PUT
   release();
   await Promise.all([first, second]);
 
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["PUT", "POST", "PUT", "POST"],
-  );
-  assert.deepEqual(
-    calls.map((c) => c.body),
-    [
-      { config: { model: "m", effort: "e" } },
-      { text: "1" },
-      { config: { model: "m", effort: "e" } },
-      { text: "2" },
-    ],
-  );
+  expect(calls.map((c) => c.method)).toStrictEqual([
+    "PUT",
+    "POST",
+    "PUT",
+    "POST",
+  ]);
+  expect(calls.map((c) => c.body)).toStrictEqual([
+    { config: { model: "m", effort: "e" } },
+    { text: "1" },
+    { config: { model: "m", effort: "e" } },
+    { text: "2" },
+  ]);
 });
 
 test("1 件目が失敗しても 2 件目が送られる", async () => {
@@ -582,14 +559,11 @@ test("1 件目が失敗しても 2 件目が送られる", async () => {
   await bridge.send(message({ text: "2" }));
 
   // 1 件目は PUT で失敗し (記録は残る)、2 件目は PUT と POST が通る。
-  assert.deepEqual(
-    calls.map((c) => c.body),
-    [
-      { config: { model: "m", effort: "e" } },
-      { config: { model: "m", effort: "e" } },
-      { text: "2" },
-    ],
-  );
+  expect(calls.map((c) => c.body)).toStrictEqual([
+    { config: { model: "m", effort: "e" } },
+    { config: { model: "m", effort: "e" } },
+    { text: "2" },
+  ]);
 });
 
 test("本文と system_prompt は DEBUG だけに載り、INFO 以上は text_length だけを持つ", async () => {
@@ -609,18 +583,18 @@ test("本文と system_prompt は DEBUG だけに載り、INFO 以上は text_le
     if (entry.severityText === "DEBUG") {
       continue;
     }
-    assert.equal(line.includes("秘密の本文"), false, line);
-    assert.equal(line.includes("秘密の指示"), false, line);
+    expect(line.includes("秘密の本文"), line).toBe(false);
+    expect(line.includes("秘密の指示"), line).toBe(false);
   }
   const info = logs().find((l) => l.severityText === "INFO");
-  assert.equal(info?.attributes["todaimori.message.text_length"], 5);
-  assert.ok(
+  expect(info?.attributes["todaimori.message.text_length"]).toBe(5);
+  expect(
     logs().some(
       (l) =>
         l.severityText === "DEBUG" &&
         l.attributes["todaimori.message.text"] === "秘密の本文",
     ),
-  );
+  ).toBe(true);
 });
 
 test("設定を途中で替えると、次の発言はその設定で PUT される", async () => {
@@ -634,8 +608,10 @@ test("設定を途中で替えると、次の発言はその設定で PUT され
   await bridge.send(message());
 
   const puts = calls.filter((c) => c.method === "PUT");
-  assert.deepEqual(puts[0]?.body, { config: { model: "m", effort: "e" } });
-  assert.deepEqual(puts[1]?.body, { config: { model: "m2", effort: "e2" } });
+  expect(puts[0]?.body).toStrictEqual({ config: { model: "m", effort: "e" } });
+  expect(puts[1]?.body).toStrictEqual({
+    config: { model: "m2", effort: "e2" },
+  });
 });
 
 const failure = (status: number, detail?: string): Reply => {
@@ -656,8 +632,8 @@ test("reset: POST /stop、DELETE、PUT の順に打ち、done (existed) を返�
 
   const outcome = await bridge.reset(channelPlace);
 
-  assert.deepEqual(outcome, { kind: "done", existed: true });
-  assert.deepEqual(calls, [
+  expect(outcome).toStrictEqual({ kind: "done", existed: true });
+  expect(calls).toStrictEqual([
     { method: "POST", path: "/conversations/d:chan-1/stop", body: undefined },
     { method: "DELETE", path: "/conversations/d:chan-1", body: undefined },
     {
@@ -666,8 +642,8 @@ test("reset: POST /stop、DELETE、PUT の順に打ち、done (existed) を返�
       body: { config: { model: "m", effort: "e" } },
     },
   ]);
-  assert.equal(logs().filter((l) => l.severityText === "WARN").length, 0);
-  assert.equal(logs().filter((l) => l.severityText === "ERROR").length, 0);
+  expect(logs().filter((l) => l.severityText === "WARN").length).toBe(0);
+  expect(logs().filter((l) => l.severityText === "ERROR").length).toBe(0);
 });
 
 test("reset: stop が 404 なら warn を出さず DELETE へ進む", async () => {
@@ -675,12 +651,9 @@ test("reset: stop が 404 なら warn を出さず DELETE へ進む", async () =
 
   const outcome = await bridge.reset(channelPlace);
 
-  assert.deepEqual(outcome, { kind: "done", existed: true });
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["POST", "DELETE", "PUT"],
-  );
-  assert.equal(logs().filter((l) => l.severityText === "WARN").length, 0);
+  expect(outcome).toStrictEqual({ kind: "done", existed: true });
+  expect(calls.map((c) => c.method)).toStrictEqual(["POST", "DELETE", "PUT"]);
+  expect(logs().filter((l) => l.severityText === "WARN").length).toBe(0);
 });
 
 test("reset: stop が 500 でも DELETE へ進み、warn を 1 行出す", async () => {
@@ -688,14 +661,11 @@ test("reset: stop が 500 でも DELETE へ進み、warn を 1 行出す", async
 
   const outcome = await bridge.reset(channelPlace);
 
-  assert.deepEqual(outcome, { kind: "done", existed: true });
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["POST", "DELETE", "PUT"],
-  );
+  expect(outcome).toStrictEqual({ kind: "done", existed: true });
+  expect(calls.map((c) => c.method)).toStrictEqual(["POST", "DELETE", "PUT"]);
   const warns = logs().filter((l) => l.severityText === "WARN");
-  assert.equal(warns.length, 1);
-  assert.equal(warns[0]?.attributes["http.response.status_code"], 500);
+  expect(warns.length).toBe(1);
+  expect(warns[0]?.attributes["http.response.status_code"]).toBe(500);
 });
 
 test("reset: stop が応答しなくても DELETE へ進み、warn を 1 行出す", async () => {
@@ -703,12 +673,9 @@ test("reset: stop が応答しなくても DELETE へ進み、warn を 1 行出�
 
   const outcome = await bridge.reset(channelPlace);
 
-  assert.deepEqual(outcome, { kind: "done", existed: true });
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["POST", "DELETE", "PUT"],
-  );
-  assert.equal(logs().filter((l) => l.severityText === "WARN").length, 1);
+  expect(outcome).toStrictEqual({ kind: "done", existed: true });
+  expect(calls.map((c) => c.method)).toStrictEqual(["POST", "DELETE", "PUT"]);
+  expect(logs().filter((l) => l.severityText === "WARN").length).toBe(1);
 });
 
 test("reset: DELETE が 404 でも PUT へ進み、existed は false", async () => {
@@ -716,12 +683,9 @@ test("reset: DELETE が 404 でも PUT へ進み、existed は false", async () 
 
   const outcome = await bridge.reset(channelPlace);
 
-  assert.deepEqual(outcome, { kind: "done", existed: false });
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["POST", "DELETE", "PUT"],
-  );
-  assert.equal(logs().filter((l) => l.severityText === "ERROR").length, 0);
+  expect(outcome).toStrictEqual({ kind: "done", existed: false });
+  expect(calls.map((c) => c.method)).toStrictEqual(["POST", "DELETE", "PUT"]);
+  expect(logs().filter((l) => l.severityText === "ERROR").length).toBe(0);
 });
 
 test("reset: DELETE が 500 なら PUT を打たず delete-failed を返し、detail を error に出す", async () => {
@@ -729,15 +693,12 @@ test("reset: DELETE が 500 なら PUT を打たず delete-failed を返し、de
 
   const outcome = await bridge.reset(channelPlace);
 
-  assert.deepEqual(outcome, { kind: "delete-failed", status: 500 });
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["POST", "DELETE"],
-  );
+  expect(outcome).toStrictEqual({ kind: "delete-failed", status: 500 });
+  expect(calls.map((c) => c.method)).toStrictEqual(["POST", "DELETE"]);
   const errors = logs().filter((l) => l.severityText === "ERROR");
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.attributes["http.response.status_code"], 500);
-  assert.equal(errors[0]?.attributes["todaimori.failure.detail"], "削除不能");
+  expect(errors.length).toBe(1);
+  expect(errors[0]?.attributes["http.response.status_code"]).toBe(500);
+  expect(errors[0]?.attributes["todaimori.failure.detail"]).toBe("削除不能");
 });
 
 test("reset: DELETE が応答しなければ status 無しの delete-failed", async () => {
@@ -745,12 +706,9 @@ test("reset: DELETE が応答しなければ status 無しの delete-failed", as
 
   const outcome = await bridge.reset(channelPlace);
 
-  assert.deepEqual(outcome, { kind: "delete-failed" });
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["POST", "DELETE"],
-  );
-  assert.equal(logs().filter((l) => l.severityText === "ERROR").length, 1);
+  expect(outcome).toStrictEqual({ kind: "delete-failed" });
+  expect(calls.map((c) => c.method)).toStrictEqual(["POST", "DELETE"]);
+  expect(logs().filter((l) => l.severityText === "ERROR").length).toBe(1);
 });
 
 test("reset: DELETE の後に PUT が 500 なら recreate-failed", async () => {
@@ -758,14 +716,14 @@ test("reset: DELETE の後に PUT が 500 なら recreate-failed", async () => {
 
   const outcome = await bridge.reset(channelPlace);
 
-  assert.deepEqual(outcome, {
+  expect(outcome).toStrictEqual({
     kind: "recreate-failed",
     existed: true,
     status: 500,
   });
   const errors = logs().filter((l) => l.severityText === "ERROR");
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0]?.attributes["todaimori.failure.detail"], "作れない");
+  expect(errors.length).toBe(1);
+  expect(errors[0]?.attributes["todaimori.failure.detail"]).toBe("作れない");
 });
 
 test("reset: PUT が応答しなければ status 無しの recreate-failed", async () => {
@@ -773,7 +731,7 @@ test("reset: PUT が応答しなければ status 無しの recreate-failed", asy
 
   const outcome = await bridge.reset(channelPlace);
 
-  assert.deepEqual(outcome, { kind: "recreate-failed", existed: true });
+  expect(outcome).toStrictEqual({ kind: "recreate-failed", existed: true });
 });
 
 test("reset: thread は threadId のパスを使い、親 channel の thread 用の設定を載せる", async () => {
@@ -785,15 +743,12 @@ test("reset: thread は threadId のパスを使い、親 channel の thread 用
 
   await bridge.reset({ kind: "thread", threadId: "th-1", parentId: "p" });
 
-  assert.deepEqual(
-    calls.map((c) => c.path),
-    [
-      "/conversations/d:th-1/stop",
-      "/conversations/d:th-1",
-      "/conversations/d:th-1",
-    ],
-  );
-  assert.deepEqual(calls[2]?.body, {
+  expect(calls.map((c) => c.path)).toStrictEqual([
+    "/conversations/d:th-1/stop",
+    "/conversations/d:th-1",
+    "/conversations/d:th-1",
+  ]);
+  expect(calls[2]?.body).toStrictEqual({
     config: { model: "m", effort: "e", systemPrompt: "thread 用の指示" },
   });
 });
@@ -815,23 +770,17 @@ test("reset: 先の発言の POST を止めている間に呼ぶと、reset は�
   const sent = bridge.send(message());
   const resetting = bridge.reset(channelPlace);
   await tick();
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["PUT", "POST"],
-  );
+  expect(calls.map((c) => c.method)).toStrictEqual(["PUT", "POST"]);
   release();
   await Promise.all([sent, resetting]);
 
-  assert.deepEqual(
-    calls.map((c) => `${c.method} ${c.path}`),
-    [
-      "PUT /conversations/d:chan-1",
-      "POST /conversations/d:chan-1/inputs",
-      "POST /conversations/d:chan-1/stop",
-      "DELETE /conversations/d:chan-1",
-      "PUT /conversations/d:chan-1",
-    ],
-  );
+  expect(calls.map((c) => `${c.method} ${c.path}`)).toStrictEqual([
+    "PUT /conversations/d:chan-1",
+    "POST /conversations/d:chan-1/inputs",
+    "POST /conversations/d:chan-1/stop",
+    "DELETE /conversations/d:chan-1",
+    "PUT /conversations/d:chan-1",
+  ]);
 });
 
 test("reset: DELETE を止めている間に発言を送ると、発言は reset の PUT の後に出る", async () => {
@@ -851,23 +800,17 @@ test("reset: DELETE を止めている間に発言を送ると、発言は reset
   const resetting = bridge.reset(channelPlace);
   const sent = bridge.send(message());
   await tick();
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["POST", "DELETE"],
-  );
+  expect(calls.map((c) => c.method)).toStrictEqual(["POST", "DELETE"]);
   release();
   await Promise.all([resetting, sent]);
 
-  assert.deepEqual(
-    calls.map((c) => `${c.method} ${c.path}`),
-    [
-      "POST /conversations/d:chan-1/stop",
-      "DELETE /conversations/d:chan-1",
-      "PUT /conversations/d:chan-1",
-      "PUT /conversations/d:chan-1",
-      "POST /conversations/d:chan-1/inputs",
-    ],
-  );
+  expect(calls.map((c) => `${c.method} ${c.path}`)).toStrictEqual([
+    "POST /conversations/d:chan-1/stop",
+    "DELETE /conversations/d:chan-1",
+    "PUT /conversations/d:chan-1",
+    "PUT /conversations/d:chan-1",
+    "POST /conversations/d:chan-1/inputs",
+  ]);
 });
 
 test("reset が失敗しても、次の発言は送られる", async () => {
@@ -876,11 +819,13 @@ test("reset が失敗しても、次の発言は送られる", async () => {
   const outcome = await bridge.reset(channelPlace);
   await bridge.send(message());
 
-  assert.equal(outcome.kind, "delete-failed");
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["POST", "DELETE", "PUT", "POST"],
-  );
+  expect(outcome.kind).toBe("delete-failed");
+  expect(calls.map((c) => c.method)).toStrictEqual([
+    "POST",
+    "DELETE",
+    "PUT",
+    "POST",
+  ]);
 });
 
 const pdfAttachment = (name: string, url = `https://cdn.test/${name}`) => ({
@@ -893,7 +838,7 @@ const pdfAttachment = (name: string, url = `https://cdn.test/${name}`) => ({
 const pdfFetch = (async () =>
   new Response(new TextEncoder().encode("%PDF-"), {
     status: 200,
-  })) as typeof fetch;
+  })) as unknown as typeof fetch;
 
 test("添付ありの発言は POST の body に files を載せ、添付 0 件なら files の key を持たない", async () => {
   const withFiles = setup({}, conversations, undefined, pdfFetch);
@@ -903,15 +848,14 @@ test("添付ありの発言は POST の body に files を載せ、添付 0 件�
   const without = setup();
   await without.bridge.send(message());
 
-  assert.deepEqual(withFiles.calls[1]?.body, {
+  expect(withFiles.calls[1]?.body).toStrictEqual({
     text: "こんにちは",
     files: [{ mediaType: "application/pdf", data: "JVBERi0=" }],
   });
-  assert.equal(without.rawBodies[1]?.includes("files"), false);
+  expect(without.rawBodies[1]?.includes("files")).toBe(false);
   const info = withFiles.logs().find((l) => l.severityText === "INFO");
-  assert.equal(info?.attributes["todaimori.discord.attachment.sent_count"], 1);
-  assert.equal(
-    info?.attributes["todaimori.discord.attachment.dropped_count"],
+  expect(info?.attributes["todaimori.discord.attachment.sent_count"]).toBe(1);
+  expect(info?.attributes["todaimori.discord.attachment.dropped_count"]).toBe(
     0,
   );
 });
@@ -923,7 +867,7 @@ test("本文が空で添付ありなら、定型文を本文にして送る", as
     message({ text: "", attachments: [pdfAttachment("a.pdf")] }),
   );
 
-  assert.deepEqual(calls[1]?.body, {
+  expect(calls[1]?.body).toStrictEqual({
     text: "(本文なし。添付ファイルだけの発言。)",
     files: [{ mediaType: "application/pdf", data: "JVBERi0=" }],
   });
@@ -946,7 +890,7 @@ test("落とした添付があると、注記が本文の末尾に付き、warn 
     }),
   );
 
-  assert.deepEqual(calls[1]?.body, {
+  expect(calls[1]?.body).toStrictEqual({
     text: [
       "こんにちは",
       "",
@@ -956,12 +900,11 @@ test("落とした添付があると、注記が本文の末尾に付き、warn 
     ].join("\n"),
   });
   const warns = logs().filter((l) => l.severityText === "WARN");
-  assert.equal(warns.length, 2);
-  assert.equal(
-    warns[0]?.attributes["todaimori.discord.attachment.drop_reason"],
+  expect(warns.length).toBe(2);
+  expect(warns[0]?.attributes["todaimori.discord.attachment.drop_reason"]).toBe(
     "対応していない種別",
   );
-  assert.equal(JSON.stringify(warns).includes("m.mp4"), false);
+  expect(JSON.stringify(warns).includes("m.mp4")).toBe(false);
 });
 
 test("落とした添付だけで本文が空の発言も、定型文と注記で送る", async () => {
@@ -981,7 +924,7 @@ test("落とした添付だけで本文が空の発言も、定型文と注記�
     }),
   );
 
-  assert.deepEqual(calls[1]?.body, {
+  expect(calls[1]?.body).toStrictEqual({
     text: "(本文なし。添付ファイルだけの発言。)\n\n[次の添付ファイルは送れなかった]\n- m.mp4 (video/mp4): 対応していない種別",
   });
 });
@@ -994,7 +937,7 @@ test("添付の取得に時間が掛かる発言を、後の発言が追い越�
   const slowFetch = (async () => {
     await gate;
     return new Response(new TextEncoder().encode("%PDF-"), { status: 200 });
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   const { calls, bridge } = setup({}, conversations, undefined, slowFetch);
 
   const first = bridge.send(
@@ -1002,14 +945,13 @@ test("添付の取得に時間が掛かる発言を、後の発言が追い越�
   );
   const second = bridge.send(message({ messageId: "b", text: "2" }));
   await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.equal(calls.length, 0);
+  expect(calls.length).toBe(0);
   release();
   await Promise.all([first, second]);
 
-  assert.deepEqual(
+  expect(
     calls.filter((c) => c.method === "POST").map((c) => (c.body as any).text),
-    ["1", "2"],
-  );
+  ).toStrictEqual(["1", "2"]);
 });
 
 test("systemPrompt のテンプレート変数を置き換えて PUT する", async () => {
@@ -1028,10 +970,10 @@ test("systemPrompt のテンプレート変数を置き換えて PUT する", as
 
   await bridge.send(message());
 
-  assert.deepEqual(places, [
+  expect(places).toStrictEqual([
     { kind: "channel", channelId: "chan-1", voice: false },
   ]);
-  assert.deepEqual(calls[0]?.body, {
+  expect(calls[0]?.body).toStrictEqual({
     config: {
       model: "m",
       effort: "e",
@@ -1055,7 +997,7 @@ test("reset: systemPrompt のテンプレート変数を置き換えて PUT す�
   await bridge.reset({ kind: "channel", channelId: "chan-1", voice: false });
 
   const put = calls.find((c) => c.method === "PUT");
-  assert.deepEqual(put?.body, {
+  expect(put?.body).toStrictEqual({
     config: { model: "m", effort: "e", systemPrompt: "ここは chan-1。" },
   });
 });
@@ -1083,14 +1025,13 @@ test("最初の変数の取得に時間が掛かっても、後の発言が追�
   const first = bridge.send(message({ messageId: "a", text: "1" }));
   const second = bridge.send(message({ messageId: "b", text: "2" }));
   await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.equal(calls.length, 0);
+  expect(calls.length).toBe(0);
   release();
   await Promise.all([first, second]);
 
-  assert.deepEqual(
+  expect(
     calls.filter((c) => c.method === "POST").map((c) => (c.body as any).text),
-    ["1", "2"],
-  );
+  ).toStrictEqual(["1", "2"]);
 });
 
 test("変数の取得が reject したら、error を出して失敗を通知し、何も送らず、次の発言は送られる", async () => {
@@ -1112,13 +1053,12 @@ test("変数の取得が reject したら、error を出して失敗を通知し
   await bridge.send(message({ messageId: "a", text: "1" }));
   await bridge.send(message({ messageId: "b", text: "2" }));
 
-  assert.equal(notices.length, 1);
-  assert.equal(notices[0]?.notice.kind, "failure");
-  assert.ok(logs().some((l) => l.body === "発言の処理に失敗した。"));
-  assert.deepEqual(
+  expect(notices.length).toBe(1);
+  expect(notices[0]?.notice.kind).toBe("failure");
+  expect(logs().some((l) => l.body === "発言の処理に失敗した。")).toBe(true);
+  expect(
     calls.filter((c) => c.method === "POST").map((c) => (c.body as any).text),
-    ["2"],
-  );
+  ).toStrictEqual(["2"]);
 });
 
 test("reset: 変数の取得が reject したら、停止も削除もせず status 無しの delete-failed を返す", async () => {
@@ -1138,8 +1078,8 @@ test("reset: 変数の取得が reject したら、停止も削除もせず stat
     voice: false,
   });
 
-  assert.deepEqual(outcome, { kind: "delete-failed" });
-  assert.equal(calls.length, 0);
+  expect(outcome).toStrictEqual({ kind: "delete-failed" });
+  expect(calls.length).toBe(0);
 });
 
 test("stop: POST /conversations/{id}/stop を 1 回打ち、204 を返す", async () => {
@@ -1147,11 +1087,10 @@ test("stop: POST /conversations/{id}/stop を 1 回打ち、204 を返す", asyn
 
   const status = await bridge.stop("d:chan-1");
 
-  assert.equal(status, 204);
-  assert.deepEqual(
-    calls.map((c) => `${c.method} ${c.path}`),
-    ["POST /conversations/d:chan-1/stop"],
-  );
+  expect(status).toBe(204);
+  expect(calls.map((c) => `${c.method} ${c.path}`)).toStrictEqual([
+    "POST /conversations/d:chan-1/stop",
+  ]);
 });
 
 test("stop: 404 と 500 の status をそのまま返し、reject しない", async () => {
@@ -1162,8 +1101,8 @@ test("stop: 404 と 500 の status をそのまま返し、reject しない", as
     ],
   });
 
-  assert.equal(await bridge.stop("d:chan-1"), 404);
-  assert.equal(await bridge.stop("d:chan-1"), 500);
+  expect(await bridge.stop("d:chan-1")).toBe(404);
+  expect(await bridge.stop("d:chan-1")).toBe(500);
 });
 
 test("stop: 要求に AbortSignal が渡る", async () => {
@@ -1171,14 +1110,14 @@ test("stop: 要求に AbortSignal が渡る", async () => {
 
   await bridge.stop("d:chan-1");
 
-  assert.equal(signals.length, 1);
-  assert.ok(signals[0] instanceof AbortSignal);
+  expect(signals.length).toBe(1);
+  expect(signals[0] instanceof AbortSignal).toBe(true);
 });
 
 test("stop: server が応答しなければ、打ち切り時間の後に reject する", async () => {
   const { bridge } = setup({ STOP: [hang] }, conversations, 20);
 
-  await assert.rejects(bridge.stop("d:chan-1"));
+  await expect(bridge.stop("d:chan-1")).rejects.toThrow();
 });
 
 test("stop: 先の発言の POST を止めている間に呼んでも、発言の完了を待たずに解決する", async () => {
@@ -1197,21 +1136,15 @@ test("stop: 先の発言の POST を止めている間に呼んでも、発言�
 
   const sent = bridge.send(message());
   await tick();
-  assert.deepEqual(
-    calls.map((c) => c.method),
-    ["PUT", "POST"],
-  );
+  expect(calls.map((c) => c.method)).toStrictEqual(["PUT", "POST"]);
   const status = await bridge.stop("d:chan-1");
 
-  assert.equal(status, 204);
-  assert.deepEqual(
-    calls.map((c) => `${c.method} ${c.path}`),
-    [
-      "PUT /conversations/d:chan-1",
-      "POST /conversations/d:chan-1/inputs",
-      "POST /conversations/d:chan-1/stop",
-    ],
-  );
+  expect(status).toBe(204);
+  expect(calls.map((c) => `${c.method} ${c.path}`)).toStrictEqual([
+    "PUT /conversations/d:chan-1",
+    "POST /conversations/d:chan-1/inputs",
+    "POST /conversations/d:chan-1/stop",
+  ]);
   release();
   await sent;
 });
@@ -1229,8 +1162,8 @@ test("送信より前の処理が例外で落ちたら、処理の失敗の見�
 
   await bridge.send(message({ attachments: [broken] }));
 
-  assert.equal(calls.length, 0);
-  assert.deepEqual(notices, [
+  expect(calls.length).toBe(0);
+  expect(notices).toStrictEqual([
     {
       id: "d:chan-1",
       notice: {
@@ -1247,11 +1180,8 @@ test("mention が有効なら、発言者の宛先を登録して correlationId 
 
   await bridge.send(message({ authorId: "user-7" }));
 
-  assert.deepEqual(speakers.all("d:chan-1"), ["user-7"]);
-  assert.deepEqual(
-    inputs.map((b) => b.correlationId),
-    ["c0"],
-  );
+  expect(speakers.all("d:chan-1")).toStrictEqual(["user-7"]);
+  expect(inputs.map((b) => b.correlationId)).toStrictEqual(["c0"]);
 });
 
 test("発言を送るたびに宛先を 1 つずつ登録し、correlationId は発言ごとに変わる", async () => {
@@ -1260,11 +1190,8 @@ test("発言を送るたびに宛先を 1 つずつ登録し、correlationId は
   await bridge.send(message({ authorId: "user-7" }));
   await bridge.send(message({ authorId: "user-8" }));
 
-  assert.deepEqual(speakers.all("d:chan-1"), ["user-7", "user-8"]);
-  assert.deepEqual(
-    inputs.map((b) => b.correlationId),
-    ["c0", "c1"],
-  );
+  expect(speakers.all("d:chan-1")).toStrictEqual(["user-7", "user-8"]);
+  expect(inputs.map((b) => b.correlationId)).toStrictEqual(["c0", "c1"]);
 });
 
 test("mention: false の会話では、登録せず correlationId も送らない", async () => {
@@ -1282,8 +1209,8 @@ test("mention: false の会話では、登録せず correlationId も送らな�
     }),
   );
 
-  assert.deepEqual(speakers.all("d:chan-off"), []);
-  assert.equal("correlationId" in inputs[0], false);
+  expect(speakers.all("d:chan-off")).toStrictEqual([]);
+  expect("correlationId" in inputs[0]).toBe(false);
 });
 
 test("mention がユーザ ID の会話では、発言者ではなくそのユーザを登録して correlationId を送る", async () => {
@@ -1302,11 +1229,8 @@ test("mention がユーザ ID の会話では、発言者ではなくそのユ�
     }),
   );
 
-  assert.deepEqual(speakers.all("d:chan-id"), ["user-9"]);
-  assert.deepEqual(
-    inputs.map((b) => b.correlationId),
-    ["c0"],
-  );
+  expect(speakers.all("d:chan-id")).toStrictEqual(["user-9"]);
+  expect(inputs.map((b) => b.correlationId)).toStrictEqual(["c0"]);
 });
 
 test("trigger で送らない発言は何も登録しない", async () => {
@@ -1319,8 +1243,8 @@ test("trigger で送らない発言は何も登録しない", async () => {
     }),
   );
 
-  assert.deepEqual(speakers.all("d:chan-m"), []);
-  assert.equal(inputs.length, 0);
+  expect(speakers.all("d:chan-m")).toStrictEqual([]);
+  expect(inputs.length).toBe(0);
 });
 
 test("入力の POST が 2xx 以外を返したら、登録した宛先を取り除く", async () => {
@@ -1329,7 +1253,7 @@ test("入力の POST が 2xx 以外を返したら、登録した宛先を取り
   await bridge.send(message({ authorId: "user-7" }));
   await bridge.send(message({ authorId: "user-8" }));
 
-  assert.deepEqual(speakers.all("d:chan-1"), ["user-8"]);
+  expect(speakers.all("d:chan-1")).toStrictEqual(["user-8"]);
 });
 
 test("会話の PUT が 2xx 以外を返したら、入力は送られていないので登録した宛先を取り除く", async () => {
@@ -1337,7 +1261,7 @@ test("会話の PUT が 2xx 以外を返したら、入力は送られていな�
 
   await bridge.send(message({ authorId: "user-7" }));
 
-  assert.deepEqual(speakers.all("d:chan-1"), []);
+  expect(speakers.all("d:chan-1")).toStrictEqual([]);
 });
 
 test("入力の POST が投げても、server が受理したかもしれないので宛先は残す", async () => {
@@ -1347,7 +1271,7 @@ test("入力の POST が投げても、server が受理したかもしれない�
 
   await bridge.send(message({ authorId: "user-7" }));
 
-  assert.deepEqual(speakers.all("d:chan-1"), ["user-7"]);
+  expect(speakers.all("d:chan-1")).toStrictEqual(["user-7"]);
 });
 
 test("reset は宛先を消さない", async () => {
@@ -1357,8 +1281,8 @@ test("reset は宛先を消さない", async () => {
 
   await bridge.reset(channelPlace);
 
-  assert.deepEqual(speakers.all("d:chan-1"), ["user-7"]);
-  assert.deepEqual(speakers.all("d:other"), ["user-1"]);
+  expect(speakers.all("d:chan-1")).toStrictEqual(["user-7"]);
+  expect(speakers.all("d:other")).toStrictEqual(["user-1"]);
 });
 
 test("stop は宛先を消さない", async () => {
@@ -1368,8 +1292,8 @@ test("stop は宛先を消さない", async () => {
 
   await bridge.stop("d:chan-1");
 
-  assert.deepEqual(speakers.all("d:chan-1"), ["user-7"]);
-  assert.deepEqual(speakers.all("d:other"), ["user-1"]);
+  expect(speakers.all("d:chan-1")).toStrictEqual(["user-7"]);
+  expect(speakers.all("d:other")).toStrictEqual(["user-1"]);
 });
 
 // 最初の templateVars の呼び出しを release まで止める。キューの先頭の入力を待たせるために使う。
@@ -1406,10 +1330,10 @@ test("キューで待つ入力は、server へ送るまで宛先を登録しな�
   const first = bridge.send(message({ authorId: "user-7" }));
   const second = bridge.send(message({ authorId: "user-8" }));
   await flush();
-  assert.deepEqual(speakers.all("d:chan-1"), []);
+  expect(speakers.all("d:chan-1")).toStrictEqual([]);
 
   gated.release();
   await Promise.all([first, second]);
 
-  assert.deepEqual(speakers.all("d:chan-1"), ["user-7", "user-8"]);
+  expect(speakers.all("d:chan-1")).toStrictEqual(["user-7", "user-8"]);
 });
