@@ -1,4 +1,4 @@
-import { rename, rm, writeFile } from "node:fs/promises";
+import { rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger } from "./logger.ts";
 import type { ReloadOutcome } from "./reload.ts";
@@ -28,7 +28,10 @@ export async function writeReloadStatus(
   const path = join(configDir, RELOAD_STATUS_FILE);
   const tmp = `${path}.${process.pid}.${counter++}.tmp`;
   try {
-    await writeFile(tmp, `${JSON.stringify(body, null, 2)}\n`);
+    // Bun.write は既定で親ディレクトリを作る。設定ディレクトリが消えていたら失敗させる。
+    await Bun.write(tmp, `${JSON.stringify(body, null, 2)}\n`, {
+      createPath: false,
+    });
     await rename(tmp, path);
   } catch (error) {
     logger.warn("読み直しの結果を書けなかった。", { err: error });

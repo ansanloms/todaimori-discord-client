@@ -1,4 +1,3 @@
-import { unlink } from "node:fs/promises";
 import type { ServerEvent } from "../server/events.ts";
 import type { PlaceLookup } from "../discord/place.ts";
 import type { Place } from "../settings/resolve.ts";
@@ -41,7 +40,7 @@ export type SchedulerBridgeOptions = {
   queue: Pick<SerialQueue, "push">;
   // 会話 ID が定期実行の一時的な会話かを返す。
   isSchedulerConversation(id: string): boolean;
-  // 既定は node:fs/promises の unlink。
+  // 既定は Bun.file(path).delete()。
   removeFile?(path: string): Promise<void>;
   // 一時的な会話の実行 ID。既定は crypto.randomUUID()。
   newRunId?(): string;
@@ -89,7 +88,8 @@ export function createSchedulerBridge(
     "todaimori.conversation.id": id,
     "todaimori.scheduler.trigger": trigger,
   });
-  const removeFile = options.removeFile ?? ((path: string) => unlink(path));
+  const removeFile =
+    options.removeFile ?? ((path: string) => Bun.file(path).delete());
   const newRunId = options.newRunId ?? defaultNewRunId;
   const requestTimeoutMs =
     options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;

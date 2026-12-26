@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { DISCORD_ID_PATTERN } from "./discordId.ts";
 import { parseFrontmatter, splitFrontmatter } from "./frontmatter.ts";
@@ -311,7 +311,7 @@ async function listMarkdownFiles(
 type Parsed = { frontmatter: Record<string, unknown>; body: string };
 
 async function readMarkdown(filePath: string): Promise<Parsed> {
-  const text = await readFile(filePath, "utf8");
+  const text = await Bun.file(filePath).text();
   const { frontmatter, body } = splitFrontmatter(text);
   return { frontmatter: parseFrontmatter(frontmatter), body };
 }
