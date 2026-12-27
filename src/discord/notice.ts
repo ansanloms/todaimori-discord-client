@@ -1,3 +1,4 @@
+import type { DroppedAttachment } from "../bridge/files.ts";
 import { CONTENT_LIMIT, escapeCodeFence, inline, truncate } from "./text.ts";
 
 // 原因の文の上限。
@@ -26,11 +27,7 @@ export type Notice =
     }
   | {
       kind: "dropped";
-      files: {
-        name: string;
-        contentType: string | null;
-        reason: string;
-      }[];
+      files: DroppedAttachment[];
     };
 
 // 見出しと原因から通知の文を組み立てる。全体は CONTENT_LIMIT 以内に収まる。

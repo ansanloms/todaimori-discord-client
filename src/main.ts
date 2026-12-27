@@ -50,6 +50,7 @@ import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
 import { createReloader } from "./reload.ts";
 import { writeReloadStatus } from "./reload-status.ts";
+import { handleSignals } from "./signals.ts";
 import { createAnswerApi } from "./server/answers.ts";
 import {
   createSchedulerApi,
@@ -682,7 +683,7 @@ async function run(config: Config) {
   });
 
   // シグナルでも slash command の再起動でも、接続を閉じて終了する。二重に走らないことと、login の決着を待つことは lifecycle が持つ。
-  // process.exit() は呼ばず、接続が閉じてイベントループが空になるのに任せる。
+  // process.exit() は呼ばず、接続が閉じてイベントループが空になるのに任せる。例外は終了処理の途中でシグナルを受け直した場合 (signals.ts)。
   // 終了処理の失敗は中で受け、未処理の rejection でプロセスを落とさない。
   // function 宣言なので、上の env からも参照できる。
   function shutdown() {
@@ -691,8 +692,7 @@ async function run(config: Config) {
       process.exitCode = 1;
     });
   }
-  process.once("SIGINT", shutdown);
-  process.once("SIGTERM", shutdown);
+  handleSignals({ shutdown, logger });
 
   // 監視は abort (drain) で止まるまで続く。止まったら設定が反映されなくなるので、終了する。
   void watchConfig({
