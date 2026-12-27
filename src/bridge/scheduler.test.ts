@@ -12,7 +12,7 @@ import type {
   SchedulerDefinition,
   Settings,
 } from "../settings/load.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 
 // キーごとに処理を繋ぐ直列キュー。task が失敗しても次を止めない。
 // 本物 (src/discord/queue.ts の createSerialQueue) は使えない。src/bridge/ は src/discord/ を値で import できず、テストにも同じ規則が掛かる。
@@ -127,7 +127,8 @@ function setup(
   const calls: Call[] = [];
   const removed: string[] = [];
   const notices: { id: string; notice: Notice }[] = [];
-  const { logger, logs } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { lines } = logger;
   // 応答を止めている要求。release が先頭から解く。
   const gates: Record<Method, Array<() => void>> = {
     PUT: [],
@@ -250,7 +251,7 @@ function setup(
   return {
     calls,
     bridge,
-    logs,
+    lines,
     removed,
     notices,
     arrived,
@@ -278,14 +279,14 @@ test("ほかの接頭辞の発火は無視する", async () => {
 });
 
 test("定義に無い名前は無視して warn を出す", async () => {
-  const { calls, bridge, logs } = setup();
+  const { calls, bridge, lines } = setup();
 
   bridge.onEvent(triggered("d:missing"));
   await wait();
 
   expect(calls.length).toBe(0);
-  expect(logs().some((log) => log.severityText === "WARN")).toBe(true);
-  expect(logs().some((log) => log.severityText === "ERROR")).toBe(false);
+  expect(lines.some((log) => log.level === "warn")).toBe(true);
+  expect(lines.some((log) => log.level === "error")).toBe(false);
 });
 
 test("一時的な会話は PUT、POST の順で送り、DELETE しない", async () => {
@@ -340,7 +341,7 @@ test("一時的な会話の systemPrompt は guild の変数だけで置き換�
 });
 
 test("model と effort を決められなければ、PUT も POST もせず、その ID を DELETE して error を出す", async () => {
-  const { calls, bridge, logs } = setup({
+  const { calls, bridge, lines } = setup({
     defs: [definition({ name: "a" })],
     general: null,
   });
@@ -351,7 +352,7 @@ test("model と effort を決められなければ、PUT も POST もせず、�
   expect(summary(calls)).toStrictEqual([
     `DELETE /conversations/d:sched:${RUN1}::a`,
   ]);
-  expect(logs().some((log) => log.severityText === "ERROR")).toBe(true);
+  expect(lines.some((log) => log.level === "error")).toBe(true);
 });
 
 test("trigger が manual でも同じ流れで送る", async () => {
@@ -364,7 +365,7 @@ test("trigger が manual でも同じ流れで送る", async () => {
 });
 
 test("実行中に同じ名前の発火が来ても飛ばさず、別の ID で始める", async () => {
-  const { calls, bridge, logs } = setup({ defs: [definition({ name: "a" })] });
+  const { calls, bridge, lines } = setup({ defs: [definition({ name: "a" })] });
 
   bridge.onEvent(triggered("d:a"));
   await wait();
@@ -377,7 +378,7 @@ test("実行中に同じ名前の発火が来ても飛ばさず、別の ID で�
     `PUT /conversations/d:sched:${RUN2}::a`,
     `POST /conversations/d:sched:${RUN2}::a/inputs`,
   ]);
-  expect(logs().some((log) => log.severityText === "WARN")).toBe(false);
+  expect(lines.some((log) => log.level === "warn")).toBe(false);
 });
 
 test("conversation.idle でその ID を DELETE し、ほかの実行の会話は DELETE しない", async () => {
@@ -416,7 +417,7 @@ test("idle が POST の完了より先に届いても、DELETE は POST の後�
 });
 
 test("idle の DELETE が失敗しても error を出すだけで、次の発火は始める", async () => {
-  const { calls, bridge, logs } = setup({
+  const { calls, bridge, lines } = setup({
     defs: [definition({ name: "a" })],
     replies: { DELETE: [status(500)] },
   });
@@ -425,7 +426,7 @@ test("idle の DELETE が失敗しても error を出すだけで、次の発火
   await wait();
   bridge.onEvent(idle(`d:sched:${RUN1}::a`));
   await wait();
-  expect(logs().some((log) => log.severityText === "ERROR")).toBe(true);
+  expect(lines.some((log) => log.level === "error")).toBe(true);
 
   bridge.onEvent(triggered("d:a"));
   await wait();
@@ -474,7 +475,7 @@ test("PUT が失敗しても会話を DELETE する", async () => {
 });
 
 test("失敗の後の DELETE が 500 でも error を出し、次の発火は始める", async () => {
-  const { calls, bridge, logs } = setup({
+  const { calls, bridge, lines } = setup({
     defs: [definition({ name: "a" })],
     replies: { POST: [status(500)], DELETE: [status(500)] },
   });
@@ -482,7 +483,7 @@ test("失敗の後の DELETE が 500 でも error を出し、次の発火は始
   bridge.onEvent(triggered("d:a"));
   await wait();
   expect(calls.length).toBe(3);
-  expect(logs().some((log) => log.severityText === "ERROR")).toBe(true);
+  expect(lines.some((log) => log.level === "error")).toBe(true);
 
   bridge.onEvent(triggered("d:a"));
   await wait();
@@ -632,7 +633,7 @@ test("送り先の channel を取得できなければ通知しない", async ()
 });
 
 test("既存の会話への注入は missing なら送らず error を出す", async () => {
-  const { calls, bridge, logs } = setup({
+  const { calls, bridge, lines } = setup({
     defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     lookup: async () => ({ kind: "missing" }),
   });
@@ -641,11 +642,11 @@ test("既存の会話への注入は missing なら送らず error を出す", a
   await wait();
 
   expect(calls.length).toBe(0);
-  expect(logs().some((log) => log.severityText === "ERROR")).toBe(true);
+  expect(lines.some((log) => log.level === "error")).toBe(true);
 });
 
 test("既存の会話への注入は別ギルドなら送らず error を出す", async () => {
-  const { calls, bridge, logs } = setup({
+  const { calls, bridge, lines } = setup({
     defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     lookup: async () => ({
       kind: "ok",
@@ -658,11 +659,11 @@ test("既存の会話への注入は別ギルドなら送らず error を出す"
   await wait();
 
   expect(calls.length).toBe(0);
-  expect(logs().some((log) => log.severityText === "ERROR")).toBe(true);
+  expect(lines.some((log) => log.level === "error")).toBe(true);
 });
 
 test("既存の会話への注入は lookup が例外なら送らず、名前と会話 ID を載せた error を出す", async () => {
-  const { calls, bridge, logs } = setup({
+  const { calls, bridge, lines } = setup({
     defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     lookup: async () => {
       throw new Error("fetch failed");
@@ -673,15 +674,15 @@ test("既存の会話への注入は lookup が例外なら送らず、名前と
   await wait();
 
   expect(calls.length).toBe(0);
-  const errors = logs().filter((log) => log.severityText === "ERROR");
+  const errors = lines.filter((log) => log.level === "error");
   expect(errors.length).toBe(1);
-  expect(errors[0]?.attributes["todaimori.scheduler.id"]).toBe("d:a");
-  expect(errors[0]?.attributes["todaimori.conversation.id"]).toBe("d:chan-1");
-  expect(errors[0]?.attributes["todaimori.scheduler.trigger"]).toBe("schedule");
+  expect(errors[0]?.context["todaimori.scheduler.id"]).toBe("d:a");
+  expect(errors[0]?.context["todaimori.conversation.id"]).toBe("d:chan-1");
+  expect(errors[0]?.context["todaimori.scheduler.trigger"]).toBe("schedule");
 });
 
 test("既存の会話への注入は送信できない channel なら送らず、名前と会話 ID を載せた error を出す", async () => {
-  const { calls, bridge, logs } = setup({
+  const { calls, bridge, lines } = setup({
     defs: [definition({ name: "a", mode: "conversation", channel: "chan-1" })],
     lookup: async () => ({ kind: "unsendable" }),
   });
@@ -690,10 +691,10 @@ test("既存の会話への注入は送信できない channel なら送らず�
   await wait();
 
   expect(calls.length).toBe(0);
-  const errors = logs().filter((log) => log.severityText === "ERROR");
+  const errors = lines.filter((log) => log.level === "error");
   expect(errors.length).toBe(1);
-  expect(errors[0]?.attributes["todaimori.scheduler.id"]).toBe("d:a");
-  expect(errors[0]?.attributes["todaimori.conversation.id"]).toBe("d:chan-1");
+  expect(errors[0]?.context["todaimori.scheduler.id"]).toBe("d:a");
+  expect(errors[0]?.context["todaimori.conversation.id"]).toBe("d:chan-1");
 });
 
 test("once は schedule の発火で定義のファイルを消す", async () => {
@@ -708,7 +709,7 @@ test("once は schedule の発火で定義のファイルを消す", async () =>
 });
 
 test("once はイベントだけ true なら消さず、双方の値を載せた warn を出す", async () => {
-  const { bridge, removed, logs } = setup({
+  const { bridge, removed, lines } = setup({
     defs: [definition({ name: "a", once: false })],
   });
 
@@ -716,15 +717,15 @@ test("once はイベントだけ true なら消さず、双方の値を載せた
   await wait();
 
   expect(removed).toStrictEqual([]);
-  const warns = logs().filter((log) => log.severityText === "WARN");
+  const warns = lines.filter((log) => log.level === "warn");
   expect(warns.length).toBe(1);
-  expect(warns[0]?.attributes["todaimori.scheduler.id"]).toBe("d:a");
-  expect(warns[0]?.attributes["todaimori.scheduler.once"]).toBe("true");
-  expect(warns[0]?.attributes["todaimori.scheduler.local_once"]).toBe("false");
+  expect(warns[0]?.context["todaimori.scheduler.id"]).toBe("d:a");
+  expect(warns[0]?.context["todaimori.scheduler.once"]).toBe("true");
+  expect(warns[0]?.context["todaimori.scheduler.local_once"]).toBe("false");
 });
 
 test("once は手元だけ true なら消さず、双方の値を載せた warn を出す", async () => {
-  const { bridge, removed, logs } = setup({
+  const { bridge, removed, lines } = setup({
     defs: [definition({ name: "a", once: true })],
   });
 
@@ -732,11 +733,11 @@ test("once は手元だけ true なら消さず、双方の値を載せた warn 
   await wait();
 
   expect(removed).toStrictEqual([]);
-  const warns = logs().filter((log) => log.severityText === "WARN");
+  const warns = lines.filter((log) => log.level === "warn");
   expect(warns.length).toBe(1);
-  expect(warns[0]?.attributes["todaimori.scheduler.id"]).toBe("d:a");
-  expect(warns[0]?.attributes["todaimori.scheduler.once"]).toBe("false");
-  expect(warns[0]?.attributes["todaimori.scheduler.local_once"]).toBe("true");
+  expect(warns[0]?.context["todaimori.scheduler.id"]).toBe("d:a");
+  expect(warns[0]?.context["todaimori.scheduler.once"]).toBe("false");
+  expect(warns[0]?.context["todaimori.scheduler.local_once"]).toBe("true");
 });
 
 test("once は manual の発火では消さない", async () => {
@@ -764,7 +765,7 @@ test("once は送信に失敗した発火でも消す", async () => {
 });
 
 test("once のファイルを消せなくても入力は送る", async () => {
-  const { calls, bridge, logs } = setup({
+  const { calls, bridge, lines } = setup({
     defs: [definition({ name: "a", once: true })],
     removeFile: async () => {
       throw Object.assign(new Error("denied"), { code: "EACCES" });
@@ -775,11 +776,11 @@ test("once のファイルを消せなくても入力は送る", async () => {
   await wait();
 
   expect(calls.length).toBe(2);
-  expect(logs().some((log) => log.severityText === "ERROR")).toBe(true);
+  expect(lines.some((log) => log.level === "error")).toBe(true);
 });
 
 test("once のファイルの削除が同期で throw しても入力は送る", async () => {
-  const { calls, bridge, logs } = setup({
+  const { calls, bridge, lines } = setup({
     defs: [definition({ name: "a", once: true })],
     removeFile: () => {
       throw new Error("sync");
@@ -791,16 +792,16 @@ test("once のファイルの削除が同期で throw しても入力は送る",
 
   expect(calls.length).toBe(2);
   expect(
-    logs().some(
+    lines.some(
       (log) =>
-        log.severityText === "ERROR" &&
+        log.level === "error" &&
         JSON.stringify(log).includes("once の定義ファイルを削除できなかった。"),
     ),
   ).toBe(true);
 });
 
 test("once のファイルが既に無ければ error を出さない", async () => {
-  const { bridge, logs } = setup({
+  const { bridge, lines } = setup({
     defs: [definition({ name: "a", once: true })],
     removeFile: async () => {
       throw Object.assign(new Error("gone"), { code: "ENOENT" });
@@ -810,7 +811,7 @@ test("once のファイルが既に無ければ error を出さない", async ()
   bridge.onEvent(triggered("d:a", "schedule", "朝の入力", true));
   await wait();
 
-  expect(!logs().some((log) => log.severityText === "ERROR")).toBe(true);
+  expect(!lines.some((log) => log.level === "error")).toBe(true);
 });
 
 test("既存の会話への注入で送信より前の処理が例外で落ちたら、処理の失敗の見出しで通知する", async () => {
@@ -964,7 +965,7 @@ test("channel を持つ一時的な会話は、送り先を検査して通らな
     }),
   };
   for (const [label, lookup] of Object.entries(lookups)) {
-    const { calls, bridge, logs, notices } = setup({
+    const { calls, bridge, lines, notices } = setup({
       defs: [ephemeralWithChannel()],
       lookup,
     });
@@ -974,7 +975,7 @@ test("channel を持つ一時的な会話は、送り先を検査して通らな
 
     expect(calls.length, label).toBe(0);
     expect(
-      logs().some((log) => log.severityText === "ERROR"),
+      lines.some((log) => log.level === "error"),
       label,
     ).toBe(true);
     expect(notices, label).toStrictEqual([]);

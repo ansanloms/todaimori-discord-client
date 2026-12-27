@@ -1,6 +1,7 @@
+import { inspect } from "node:util";
 import { expect, jest, mock, onTestFinished, test } from "bun:test";
 import { createLifecycle } from "./lifecycle.ts";
-import { collectingLogger } from "./testing/logs.ts";
+import { recordingLogger } from "./testing/logger.ts";
 import { flushMicrotasks as flush } from "./testing/flush.ts";
 
 function deferred() {
@@ -26,7 +27,8 @@ function setup(
 ) {
   const calls: string[] = [];
   // 出力された行を記録する。
-  const { logger, logs } = collectingLogger();
+  const logger = recordingLogger();
+  const { lines } = logger;
   const loginDeferred = deferred();
   const lifecycle = createLifecycle({
     login: () => {
@@ -55,7 +57,7 @@ function setup(
     logger,
     loginGraceMs,
   });
-  return { calls, logs, loginDeferred, lifecycle };
+  return { calls, lines, loginDeferred, lifecycle };
 }
 
 test("通常は login、subscribe の順に呼び、shutdown で close と destroy を呼ぶ", async () => {
@@ -155,7 +157,7 @@ test("login の最中の shutdown で login が reject しても、start だけ�
   const unhandled = mock();
   process.on("unhandledRejection", unhandled);
   try {
-    const { calls, logs, loginDeferred, lifecycle } = setup();
+    const { calls, lines, loginDeferred, lifecycle } = setup();
     const started = lifecycle.start();
     const startedResult = expect(started).rejects.toThrow(/boom/);
     const stopped = lifecycle.shutdown();
@@ -167,7 +169,7 @@ test("login の最中の shutdown で login が reject しても、start だけ�
     await stopped;
     await flush();
     expect(calls).toStrictEqual(["login", "destroy"]);
-    expect(logs().some((log) => log.severityText === "WARN")).toBe(false);
+    expect(lines.some((log) => log.level === "warn")).toBe(false);
     await nextMacrotask();
     expect(unhandled.mock.calls.length).toBe(0);
   } finally {
@@ -177,7 +179,7 @@ test("login の最中の shutdown で login が reject しても、start だけ�
 
 test("login が同期に throw したら start は reject し、shutdown は待たずに destroy を呼ぶ", async () => {
   const calls: string[] = [];
-  const { logger } = collectingLogger();
+  const logger = recordingLogger();
   const lifecycle = createLifecycle({
     login: () => {
       throw new Error("sync");
@@ -225,7 +227,7 @@ test("start の前の shutdown は destroy だけを呼び、その後の start 
 test("login が上限まで決着しなければ、上限を過ぎてから destroy を呼び、shutdown が解決する", async () => {
   jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => jest.useRealTimers());
-  const { calls, logs, lifecycle } = setup(1000);
+  const { calls, lines, lifecycle } = setup(1000);
   void lifecycle.start();
   const stopped = lifecycle.shutdown();
   await flush();
@@ -236,9 +238,9 @@ test("login が上限まで決着しなければ、上限を過ぎてから dest
   jest.advanceTimersByTime(1);
   await stopped;
   expect(calls).toStrictEqual(["login", "destroy"]);
-  const warns = logs().filter((log) => log.severityText === "WARN");
+  const warns = lines.filter((log) => log.level === "warn");
   expect(warns.length).toBe(1);
-  expect(warns[0]?.body).toBe("login が決着しないまま終了処理を進める。");
+  expect(warns[0]?.msg).toBe("login が決着しないまま終了処理を進める。");
 });
 
 test("上限を過ぎた後に login が resolve しても、subscribe は呼ばれない", async () => {
@@ -282,7 +284,7 @@ test("上限を過ぎた後に login が reject しても、unhandledRejection �
 test("login が上限より先に決着したら、タイマーは残らず警告も出ない", async () => {
   jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => jest.useRealTimers());
-  const { calls, logs, loginDeferred, lifecycle } = setup(1000);
+  const { calls, lines, loginDeferred, lifecycle } = setup(1000);
   const started = lifecycle.start();
   const stopped = lifecycle.shutdown();
   await flush();
@@ -294,13 +296,14 @@ test("login が上限より先に決着したら、タイマーは残らず警�
   jest.advanceTimersByTime(10_000);
   await flush();
   expect(calls).toStrictEqual(["login", "destroy"]);
-  expect(logs().some((log) => log.severityText === "WARN")).toBe(false);
+  expect(lines.some((log) => log.level === "warn")).toBe(false);
 });
 
 test("close と destroy が両方失敗したら、close の例外で reject し、destroy の例外を error ログに残す", async () => {
   const closeError = new Error("close failed");
   const destroyError = new Error("destroy failed");
-  const { logger, logs } = collectingLogger();
+  const logger = recordingLogger();
+  const { lines } = logger;
   const lifecycle = createLifecycle({
     login: async () => {},
     subscribe: () => ({
@@ -321,8 +324,8 @@ test("close と destroy が両方失敗したら、close の例外で reject し
 
   expect(error).toBe(closeError);
 
-  const errors = logs().filter((log) => log.severityText === "ERROR");
+  const errors = lines.filter((log) => log.level === "error");
   expect(errors.length).toBe(1);
-  expect(errors[0]?.body).toBe("終了処理の後続の手順が失敗した。");
-  expect(JSON.stringify(errors[0])).toMatch(/destroy failed/);
+  expect(errors[0]?.msg).toBe("終了処理の後続の手順が失敗した。");
+  expect(inspect(errors[0], { depth: Infinity })).toMatch(/destroy failed/);
 });

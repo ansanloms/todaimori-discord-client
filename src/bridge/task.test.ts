@@ -9,7 +9,7 @@ import type { TemplateVars } from "../discord/template-vars.ts";
 import { createApi } from "../server/api.ts";
 import type { Place } from "../settings/resolve.ts";
 import type { Settings, TaskDefinition } from "../settings/load.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 
 // キーごとに処理を繋ぐ直列キュー。scheduler.test.ts と同じ理由で、本物は使わない。
 const createTestQueue = (): Pick<SerialQueue, "push"> => {
@@ -88,7 +88,8 @@ function setup(
   } = {},
 ) {
   const calls: Call[] = [];
-  const { logger, logs } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { lines } = logger;
   let inflight = 0;
   let runs = 0;
   const fetchFn = (async (
@@ -143,7 +144,7 @@ function setup(
       quiet = inflight === 0 ? quiet + 1 : 0;
     }
   };
-  return { calls, bridge, logs, settled };
+  return { calls, bridge, lines, settled };
 }
 
 const status =
@@ -327,7 +328,7 @@ test("打った場所が見つからない・送れない・別のギルドな�
     [new Error("Unknown Channel"), /Unknown Channel/],
   ];
   for (const [lookup, reason] of cases) {
-    const { calls, bridge, logs } = setup({
+    const { calls, bridge, lines } = setup({
       defs: [definition({ name: "review" })],
       lookup: async () => {
         if (lookup instanceof Error) {
@@ -342,7 +343,7 @@ test("打った場所が見つからない・送れない・別のギルドな�
     expect(result.kind).toBe("place");
     expect((result as { reason: string }).reason).toMatch(reason);
     expect(calls.length).toBe(0);
-    expect(logs().filter((log) => log.severityText === "ERROR").length).toBe(1);
+    expect(lines.filter((log) => log.level === "error").length).toBe(1);
   }
 });
 

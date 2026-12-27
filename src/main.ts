@@ -7,7 +7,7 @@ import { createDiscordOutput, startOrphanSweep } from "./discord/output.ts";
 import { createSpeakers } from "./discord/speakers.ts";
 import { createEventsHandler } from "./eventsHandler.ts";
 import { createLifecycle } from "./lifecycle.ts";
-import { createLogger } from "./logger.ts";
+import { createLogger } from "./logging/logging.ts";
 import { createAnswerApi } from "./server/answers.ts";
 import { createApi } from "./server/api.ts";
 import { subscribeEvents } from "./server/events.ts";
@@ -29,7 +29,10 @@ import { createVoiceWiring } from "./voiceWiring.ts";
 const WATCH_DEBOUNCE_MS = 500;
 
 async function run(config: Config) {
-  const logger = createLogger({ level: config.logLevel });
+  const logger = createLogger({
+    out: process.stdout,
+    level: config.logLevel,
+  });
 
   let initialSettings: Settings;
   try {
@@ -207,10 +210,13 @@ let config: Config | undefined;
 try {
   config = loadConfig(process.env);
 } catch (error) {
-  // 水準が決まる前なので、下限は INFO に固定する。
-  createLogger({ level: "INFO" }).error("設定の読み込みに失敗した。", {
-    err: error,
-  });
+  // ログレベルが決まる前なので、下限は INFO に固定する。
+  createLogger({ out: process.stdout, level: "INFO" }).error(
+    "設定の読み込みに失敗した。",
+    {
+      err: error,
+    },
+  );
   process.exitCode = 1;
 }
 

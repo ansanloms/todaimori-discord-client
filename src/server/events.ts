@@ -1,7 +1,7 @@
 import type { ServerEvent } from "@ansanloms/todaimori-server";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import { messageOf } from "../error-message.ts";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 
 // 他のディレクトリが server の型を使うときは、ここを経由する。
 export type { ServerEvent } from "@ansanloms/todaimori-server";

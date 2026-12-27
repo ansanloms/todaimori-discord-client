@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { MessageFlags } from "discord.js";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 import type { Question } from "../server/state.ts";
 import { createPendingTable } from "./pending.ts";
 import type { OkChannel, Poster } from "./post.ts";
@@ -13,7 +13,7 @@ import {
 } from "./pendingPost.ts";
 import { flush } from "../testing/flush.ts";
 
-const { logger } = collectingLogger();
+const logger = recordingLogger();
 
 const question = { id: "q1" } as unknown as Question;
 

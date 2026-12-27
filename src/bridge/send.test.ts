@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createSender, errorReason } from "./send.ts";
 import { createApi } from "../server/api.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 
 test("errorReason: cause に code があれば code を括弧で添える", () => {
   const error = new TypeError("fetch failed", {
@@ -99,7 +99,7 @@ test("errorReason: cause の情報は TypeError 自体の code より優先す�
 });
 
 test("send: detail が無く title がある失敗応答は、title を原因の文に入れる", async () => {
-  const { logger } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
   const fetchFn = (async () =>
     new Response(JSON.stringify({ title: "Bad Gateway" }), {
       status: 502,
@@ -123,7 +123,7 @@ test("send: detail が無く title がある失敗応答は、title を原因の
 });
 
 test("send: correlationId があれば POST の json に入れ、無ければキーごと送らない", async () => {
-  const { logger } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
   const bodies: Record<string, unknown>[] = [];
   const fetchFn = (async (
     input: string | URL | Request,
@@ -157,7 +157,7 @@ test("send: correlationId があれば POST の json に入れ、無ければキ
 });
 
 test("send: synthetic が true なら POST の json に入れ、無ければキーごと送らない", async () => {
-  const { logger } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
   const bodies: Record<string, unknown>[] = [];
   const fetchFn = (async (
     input: string | URL | Request,
@@ -191,7 +191,7 @@ test("send: synthetic が true なら POST の json に入れ、無ければキ�
 });
 
 test("send: rejected は入力の POST が 2xx 以外の応答のときだけ付く (通信の失敗には付かない)", async () => {
-  const { logger } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
   const request = {
     id: "d:100",
     config: { model: "m", effort: "e" },
@@ -235,7 +235,7 @@ test("send: rejected は入力の POST が 2xx 以外の応答のときだけ付
 });
 
 test("send: permissionMode があれば PUT の config に載せ、無ければキーごと送らない", async () => {
-  const { logger } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
   const configs: unknown[] = [];
   const fetchFn = (async (
     input: string | URL | Request,

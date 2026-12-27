@@ -4,7 +4,7 @@ import type {
   ModalSubmitInteraction,
 } from "discord.js";
 import type { ServerEvent } from "../server/events.ts";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import type { Approval } from "../server/state.ts";
 import type { AnswerApi, ApprovalAnswer } from "../server/answers.ts";
 import {

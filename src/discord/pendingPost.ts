@@ -4,7 +4,7 @@ import type {
   ModalSubmitInteraction,
   StringSelectMenuInteraction,
 } from "discord.js";
-import type { LogAttributes, Logger } from "../logger.ts";
+import type { LogAttributes, Logger } from "../logging/logging.ts";
 import { parseInstant } from "../time.ts";
 import type { PendingEntry, PendingTable } from "./pending.ts";
 import type { ComponentMessage, Poster } from "./post.ts";

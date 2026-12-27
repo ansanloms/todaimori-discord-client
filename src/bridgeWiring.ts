@@ -7,7 +7,7 @@ import type { Config } from "./config.ts";
 import type { DiscordOutput } from "./discord/output.ts";
 import { createSerialQueue } from "./discord/queue.ts";
 import type { Speakers } from "./discord/speakers.ts";
-import type { Logger } from "./logger.ts";
+import type { Logger } from "./logging/logging.ts";
 import type { Api } from "./server/api.ts";
 import type { SettingsStore } from "./settingsSync.ts";
 

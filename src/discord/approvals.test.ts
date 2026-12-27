@@ -1,7 +1,8 @@
+import { inspect } from "node:util";
 import { expect, mock, test } from "bun:test";
 import { MessageFlags } from "discord.js";
 import type { ServerEvent } from "../server/events.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 import type { ApprovalAnswer } from "../server/answers.ts";
 import type { Approval } from "../server/state.ts";
 import { createApprovals } from "./approvals.ts";
@@ -48,7 +49,8 @@ type Setup = {
 };
 
 function setup(options: Setup = {}) {
-  const { logger, logs } = collectingLogger();
+  const logger = recordingLogger();
+  const { lines } = logger;
   const posts: { channelId: string; message: ComponentMessage }[] = [];
   const edits: {
     channelId: string;
@@ -95,7 +97,7 @@ function setup(options: Setup = {}) {
     },
     logger,
   });
-  return { approvals, table, posts, edits, answered, logs, poster };
+  return { approvals, table, posts, edits, answered, lines, poster };
 }
 
 function buttonInteraction(
@@ -209,7 +211,7 @@ test("approval.requested: 投稿先を決められない会話は warn を出し
   );
   await flush();
   expect(s.posts).toStrictEqual([]);
-  expect(s.logs().some((l) => l.severityText === "WARN")).toBe(true);
+  expect(s.lines.some((l) => l.level === "warn")).toBe(true);
 });
 
 test("approval.requested: 投稿に失敗したら項目を消す", async () => {
@@ -222,7 +224,7 @@ test("approval.requested: 投稿に失敗したら項目を消す", async () => 
   await flush();
   expect(s.table.get("k1")).toBe(undefined);
   expect(s.table.findByServerId("approval", "srv-1")).toBe(undefined);
-  expect(s.logs().some((l) => l.severityText === "ERROR")).toBe(true);
+  expect(s.lines.some((l) => l.level === "error")).toBe(true);
 });
 
 test("approval.requested: 別ギルドの channel なら項目を消す", async () => {
@@ -384,7 +386,7 @@ test("送信が 404: 知らせ、無効に書き換えて部品を外すが、�
   );
   expect(s.edits[0]?.message.components).toStrictEqual([]);
   expect(s.table.get("k1") !== undefined).toBe(true);
-  expect(!s.logs().some((l) => l.severityText === "ERROR")).toBe(true);
+  expect(!s.lines.some((l) => l.level === "error")).toBe(true);
 });
 
 test("送信が 404 の後に解決が届くと、結果の表示で上書きして項目を消す", async () => {
@@ -437,10 +439,10 @@ test("送信が 400: 送れなかったと知らせ、部品を残して error �
   );
   expect(s.edits).toStrictEqual([]);
   expect(s.table.get("k1") !== undefined).toBe(true);
-  const error = s.logs().find((l) => l.severityText === "ERROR");
-  expect(error?.attributes["http.response.status_code"]).toBe(400);
-  expect(error?.attributes["todaimori.failure.detail"]).toBe("bad");
-  expect(error?.attributes["todaimori.approval.answer"]).toBe("allowAlways");
+  const error = s.lines.find((l) => l.level === "error");
+  expect(error?.context["http.response.status_code"]).toBe(400);
+  expect(error?.context["todaimori.failure.detail"]).toBe("bad");
+  expect(error?.context["todaimori.approval.answer"]).toBe("allowAlways");
 });
 
 test("送信が 5xx・通信の失敗: もう一度押すよう知らせ、部品を残す", async () => {
@@ -459,7 +461,7 @@ test("送信が 5xx・通信の失敗: もう一度押すよう知らせ、部�
     );
     expect(s.edits).toStrictEqual([]);
     expect(s.table.get("k1") !== undefined).toBe(true);
-    expect(s.logs().some((l) => l.severityText === "ERROR")).toBe(true);
+    expect(s.lines.some((l) => l.level === "error")).toBe(true);
   }
 });
 
@@ -580,9 +582,9 @@ test("対応する処理が無い custom_id は warn を出して何も応答し
   const { interaction, calls } = buttonInteraction("unknown");
   await s.approvals.handle(interaction);
   expect(calls).toStrictEqual([]);
-  const warn = s.logs().find((l) => l.severityText === "WARN");
+  const warn = s.lines.find((l) => l.level === "warn");
   expect(warn).toBeTruthy();
-  expect(!JSON.stringify(warn).includes("unknown")).toBe(true);
+  expect(!inspect(warn, { depth: Infinity }).includes("unknown")).toBe(true);
 });
 
 test("input と comment は debug にだけ載せる", async () => {
@@ -595,17 +597,21 @@ test("input と comment は debug にだけ載せる", async () => {
   );
   await s.approvals.handle(interaction);
   await flush();
-  for (const log of s.logs().filter((l) => l.severityText !== "DEBUG")) {
-    const text = JSON.stringify(log);
+  for (const log of s.lines.filter((l) => l.level !== "debug")) {
+    const text = inspect(log, { depth: Infinity });
     expect(!text.includes("SECRET-INPUT"), text).toBe(true);
     expect(!text.includes("SECRET-COMMENT"), text).toBe(true);
     expect(!text.includes("k1"), text).toBe(true);
   }
-  expect(s.logs().some((l) => JSON.stringify(l).includes("SECRET-INPUT"))).toBe(
-    true,
-  );
   expect(
-    s.logs().some((l) => JSON.stringify(l).includes("SECRET-COMMENT")),
+    s.lines.some((l) =>
+      inspect(l, { depth: Infinity }).includes("SECRET-INPUT"),
+    ),
+  ).toBe(true);
+  expect(
+    s.lines.some((l) =>
+      inspect(l, { depth: Infinity }).includes("SECRET-COMMENT"),
+    ),
   ).toBe(true);
 });
 
@@ -633,13 +639,13 @@ test("expire: 期限 + 60 秒を過ぎた項目を「結果を受け取れなか
     ),
   ).toBe(true);
   expect(!s.edits[0]?.message.content.includes("期限が切れた。")).toBe(true);
-  const warn = s.logs().find((l) => l.severityText === "WARN");
+  const warn = s.lines.find((l) => l.level === "warn");
   expect(warn).toBeTruthy();
   if (!warn) {
     expect.unreachable();
   }
-  expect(warn.attributes["todaimori.approval.id"]).toBe("srv-1");
-  expect(warn.attributes["todaimori.approval.expires_at"]).toBe(
+  expect(warn.context["todaimori.approval.id"]).toBe("srv-1");
+  expect(warn.context["todaimori.approval.expires_at"]).toBe(
     "2030-01-01T00:10:00Z",
   );
   expect(s.table.get("k1")).toBe(undefined);
@@ -714,7 +720,7 @@ test("expire: 書き換えが終わらない間は、見回りを重ねても書
   s.approvals.expire(ORPHAN_AT.add({ milliseconds: 30_001 }));
   await flush();
   expect(editCalls).toBe(1);
-  expect(s.logs().filter((l) => l.severityText === "WARN").length).toBe(1);
+  expect(s.lines.filter((l) => l.level === "warn").length).toBe(1);
   release();
   await flush();
   expect(s.table.get("k1")).toBe(undefined);
@@ -848,7 +854,7 @@ test("approval.requested: 自動で拒否するの送信に失敗しても投げ
     { duplicate: false },
   );
   await flush();
-  expect(s.logs().some((l) => l.severityText === "ERROR")).toBe(true);
+  expect(s.lines.some((l) => l.level === "error")).toBe(true);
 });
 
 test("approval.requested: ID に channel を持つ定期実行の承認はその channel へ投稿する", async () => {

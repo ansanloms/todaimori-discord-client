@@ -1,5 +1,5 @@
 import type { PlaceLookup } from "../discord/place.ts";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import type { Api } from "../server/api.ts";
 import type { PermissionMode } from "../settings/load.ts";
 import type { Place } from "../settings/resolve.ts";

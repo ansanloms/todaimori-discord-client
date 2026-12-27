@@ -136,12 +136,12 @@ test("応答文: restartRequired が真のときだけ注意の行が付く", as
 });
 
 test("ログを 1 行も出さない", async () => {
-  const { handle, logs } = setup(() => base());
+  const { handle, lines } = setup(() => base());
   const { interaction } = fakeInteraction();
 
   await handle(interaction);
 
-  expect(logs()).toStrictEqual([]);
+  expect(lines).toStrictEqual([]);
 });
 
 test("permissionMode があれば effort の次の行に出す", async () => {

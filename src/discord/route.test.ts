@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { channelIdOrSkip, routeConversation } from "./route.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 
 test("routeConversation: 接頭辞が一致して数字の ID なら channel", () => {
   expect(routeConversation("discord", "discord:123456")).toStrictEqual({
@@ -40,7 +40,8 @@ test("routeConversation: 空の残りは invalid", () => {
 });
 
 test("channelIdOrSkip: channel なら ID を返し、ログを出さない", () => {
-  const { logger, lines } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { lines } = logger;
   expect(
     channelIdOrSkip(logger, "discord", "discord:123", {
       dropped: "捨てた",
@@ -51,7 +52,8 @@ test("channelIdOrSkip: channel なら ID を返し、ログを出さない", () 
 });
 
 test("channelIdOrSkip: foreign・scheduler は debug に route 付きで出し、invalid は warn に出す", () => {
-  const { logger, logs } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { lines } = logger;
   const messages = { dropped: "捨てた", invalid: "決められない" };
 
   expect(channelIdOrSkip(logger, "discord", "slack:1", messages)).toBe(
@@ -64,11 +66,9 @@ test("channelIdOrSkip: foreign・scheduler は debug に route 付きで出し�
     undefined,
   );
 
-  expect(
-    logs().map((l) => [l.severityText, l.body, l.attributes]),
-  ).toStrictEqual([
+  expect(lines.map((l) => [l.level, l.msg, l.context])).toStrictEqual([
     [
-      "DEBUG",
+      "debug",
       "捨てた",
       {
         "todaimori.conversation.id": "slack:1",
@@ -76,14 +76,14 @@ test("channelIdOrSkip: foreign・scheduler は debug に route 付きで出し�
       },
     ],
     [
-      "DEBUG",
+      "debug",
       "捨てた",
       {
         "todaimori.conversation.id": "discord:sched:daily",
         "todaimori.conversation.route": "scheduler",
       },
     ],
-    ["WARN", "決められない", { "todaimori.conversation.id": "discord:abc" }],
+    ["warn", "決められない", { "todaimori.conversation.id": "discord:abc" }],
   ]);
 });
 
@@ -130,7 +130,8 @@ test("routeConversation: 旧 ID と channel が数字でない sched: は schedu
 });
 
 test("channelIdOrSkip: ID に channel を持つ sched: はその channel を返す", () => {
-  const { logger, lines } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { lines } = logger;
   expect(
     channelIdOrSkip(
       logger,
@@ -171,7 +172,8 @@ test("routeConversation: 解けない task: の ID は invalid", () => {
 });
 
 test("channelIdOrSkip: ID に場所を持つ task: はその場所を返す", () => {
-  const { logger, lines } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { lines } = logger;
   expect(
     channelIdOrSkip(
       logger,

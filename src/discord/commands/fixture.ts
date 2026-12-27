@@ -2,7 +2,7 @@
 // 本番のコードから import しない。
 import { mock } from "bun:test";
 import { InteractionType, type Interaction } from "discord.js";
-import { collectingLogger } from "../../testing/logs.ts";
+import { recordingLogger } from "../../testing/logger.ts";
 import { todaimori } from "./index.ts";
 import type { Env } from "./env.ts";
 
@@ -42,7 +42,7 @@ export function fakeInteraction(options: FakeInteractionOptions) {
 // Env の既定。Env に項目が増えたらここだけを直す。
 export function fakeEnv(overrides: Partial<Env> = {}): Env {
   return {
-    logger: collectingLogger().logger,
+    logger: recordingLogger(),
     idPrefix: "prefix",
     stopConversation: async () => 204,
     resetConversation: async () => ({ kind: "done", existed: true }),
@@ -61,9 +61,10 @@ export function fakeEnv(overrides: Partial<Env> = {}): Env {
   };
 }
 
-// todaimori の handler を返す。出たログは logs と byLevel で読む。
+// todaimori の handler を返す。出たログは lines と linesOf で読む。
 export function setupCommand(overrides: Partial<Env> = {}) {
-  const { logger, logs, byLevel } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { lines, linesOf } = logger;
   const handle = todaimori.handler(fakeEnv({ ...overrides, logger }));
-  return { handle, logs, byLevel };
+  return { handle, lines, linesOf };
 }

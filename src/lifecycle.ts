@@ -1,4 +1,4 @@
-import type { Logger } from "./logger.ts";
+import type { Logger } from "./logging/logging.ts";
 import { raceTimeout } from "./raceTimeout.ts";
 
 export type LifecycleOptions = {

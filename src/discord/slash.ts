@@ -10,7 +10,7 @@ import type {
 } from "discord.js";
 import { interactionTypeName } from "./interactions.ts";
 import { CONTENT_LIMIT, truncate } from "./text.ts";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import { placeOf } from "../settings/resolve.ts";
 import type { Place } from "../settings/resolve.ts";
 

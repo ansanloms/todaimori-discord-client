@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import { AudioPlayerStatus } from "@discordjs/voice";
 import type { AudioPlayer, VoiceConnection } from "@discordjs/voice";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 import { createVoicePlayer } from "./voiceAdapter.ts";
 
 type Listener = (...args: unknown[]) => void;
 
 function setup(options: { play?: () => void } = {}) {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const listeners = new Map<string, Listener>();
   const stopped: unknown[] = [];
   const subscribed: unknown[] = [];
@@ -39,7 +40,7 @@ function setup(options: { play?: () => void } = {}) {
     fail,
     stopped,
     subscribed,
-    errors: () => byLevel("ERROR").map((log) => log.body),
+    errors: () => linesOf("error").map((log) => log.msg),
   };
 }
 

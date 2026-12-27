@@ -12,7 +12,7 @@ import {
 } from "@discordjs/voice";
 import type { AudioPlayer, VoiceConnection } from "@discordjs/voice";
 import type { Client } from "discord.js";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import { createPlayback } from "./playback.ts";
 import type { VoiceDeps, VoicePlayerLike, VoiceStreamLike } from "./voice.ts";
 

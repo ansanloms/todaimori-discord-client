@@ -1,5 +1,5 @@
 // Discord へ出すもの (投稿・入力中の表示・承認と質問) の組み立て。
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import type { AnswerApi } from "../server/answers.ts";
 import { createApprovals } from "./approvals.ts";
 import type { Approvals } from "./approvals.ts";

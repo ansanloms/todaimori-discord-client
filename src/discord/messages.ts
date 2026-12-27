@@ -1,7 +1,7 @@
 import type { Message } from "discord.js";
 import { authorize } from "./authorize.ts";
 import type { Allowed } from "./authorize.ts";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import { placeOf } from "../settings/resolve.ts";
 import type { Place } from "../settings/resolve.ts";
 

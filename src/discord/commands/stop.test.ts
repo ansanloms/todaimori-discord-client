@@ -23,7 +23,7 @@ test("会話 ID で stopConversation を呼ぶ", async () => {
 });
 
 test("status 204 は止めた旨を返す", async () => {
-  const { handle, byLevel } = setup(async () => 204);
+  const { handle, linesOf } = setup(async () => 204);
   const { interaction, editReply } = fakeInteraction();
 
   await handle(interaction);
@@ -31,11 +31,11 @@ test("status 204 は止めた旨を返す", async () => {
   expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "実行を止めた。",
   });
-  expect(byLevel("ERROR").length).toBe(0);
+  expect(linesOf("error").length).toBe(0);
 });
 
 test("status 404 は会話が無い旨を返す", async () => {
-  const { handle, byLevel } = setup(async () => 404);
+  const { handle, linesOf } = setup(async () => 404);
   const { interaction, editReply } = fakeInteraction();
 
   await handle(interaction);
@@ -43,11 +43,11 @@ test("status 404 は会話が無い旨を返す", async () => {
   expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "この場所の会話はまだ無い。",
   });
-  expect(byLevel("ERROR").length).toBe(0);
+  expect(linesOf("error").length).toBe(0);
 });
 
 test("status 500 は失敗の旨を返し、error を 1 行出す", async () => {
-  const { handle, byLevel } = setup(async () => 500);
+  const { handle, linesOf } = setup(async () => 500);
   const { interaction, editReply } = fakeInteraction();
 
   await handle(interaction);
@@ -55,11 +55,11 @@ test("status 500 は失敗の旨を返し、error を 1 行出す", async () => 
   expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "停止に失敗した (status 500)。",
   });
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
 });
 
 test("stopConversation が reject したら、失敗の旨を返し、error を 1 行出す", async () => {
-  const { handle, byLevel } = setup(async () => {
+  const { handle, linesOf } = setup(async () => {
     throw new Error("timeout");
   });
   const { interaction, editReply } = fakeInteraction();
@@ -69,5 +69,5 @@ test("stopConversation が reject したら、失敗の旨を返し、error を 
   expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "処理に失敗した。",
   });
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
 });

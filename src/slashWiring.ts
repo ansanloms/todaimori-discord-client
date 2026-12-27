@@ -2,7 +2,7 @@
 import type { Bridges } from "./bridgeWiring.ts";
 import type { Config } from "./config.ts";
 import { todaimori } from "./discord/commands/index.ts";
-import type { Logger } from "./logger.ts";
+import type { Logger } from "./logging/logging.ts";
 import { listAllSchedulers, type SchedulerApi } from "./server/schedulers.ts";
 import type { EventState } from "./server/state.ts";
 import { definitionSummaries } from "./settings/load.ts";

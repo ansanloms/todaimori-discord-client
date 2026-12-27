@@ -1,5 +1,5 @@
 // SIGINT・SIGTERM を受けて終了処理を呼ぶ。
-import type { Logger } from "./logger.ts";
+import type { Logger } from "./logging/logging.ts";
 
 // 最初のシグナルからこの時間以内に届いたシグナルは無視する。
 // bun run 経由で起動すると、端末の Ctrl-C 1 回で同じ SIGINT が 2 回届く (端末からの分と bun run が転送する分) ため。

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { discordTemplateVars } from "./template-vars.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 
 // 偽の Client。channels は cache から id で引く。fetch は呼ばれたら失敗させる。
 function fakeClient(
@@ -24,7 +24,8 @@ function fakeClient(
 }
 
 test("channel: guild と channel の変数を返し、type は text", async () => {
-  const { logger, logs } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { lines } = logger;
   const vars = discordTemplateVars(
     fakeClient({ c1: { name: "dev" } }),
     { guildId: "g1" },
@@ -40,11 +41,11 @@ test("channel: guild と channel の変数を返し、type は text", async () =
     "discord.channel.name": "dev",
     "discord.channel.type": "text",
   });
-  expect(logs().length).toBe(0);
+  expect(lines.length).toBe(0);
 });
 
 test("thread (親あり): channel は thread 自身で、親を parent に入れる", async () => {
-  const { logger } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
   const vars = discordTemplateVars(
     fakeClient({ t1: { name: "議論" }, c1: { name: "dev" } }),
     { guildId: "g1" },
@@ -65,7 +66,7 @@ test("thread (親あり): channel は thread 自身で、親を parent に入れ
 });
 
 test("thread (親なし): parent の変数を入れない", async () => {
-  const { logger } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
   const vars = discordTemplateVars(
     fakeClient({ t1: { name: "議論" } }),
     { guildId: "g1" },
@@ -84,7 +85,8 @@ test("thread (親なし): parent の変数を入れない", async () => {
 });
 
 test("cache に無い channel は名前を空にして warn を 1 行出し、fetch しない", async () => {
-  const { logger, byLevel } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { linesOf } = logger;
   const vars = discordTemplateVars(fakeClient({}), { guildId: "g1" }, logger);
 
   const result = await vars.forPlace({
@@ -95,13 +97,14 @@ test("cache に無い channel は名前を空にして warn を 1 行出し、fe
 
   expect(result["discord.channel.name"]).toBe("");
   expect(result["discord.channel.id"]).toBe("c1");
-  const warns = byLevel("WARN");
+  const warns = linesOf("warn");
   expect(warns.length).toBe(1);
-  expect(warns[0].attributes["todaimori.discord.channel.id"]).toBe("c1");
+  expect(warns[0].context["todaimori.discord.channel.id"]).toBe("c1");
 });
 
 test("名前を持たない channel も空にして warn を出す", async () => {
-  const { logger, byLevel } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { linesOf } = logger;
   const vars = discordTemplateVars(
     fakeClient({ c1: { name: null } }),
     { guildId: "g1" },
@@ -115,11 +118,12 @@ test("名前を持たない channel も空にして warn を出す", async () =>
   });
 
   expect(result["discord.channel.name"]).toBe("");
-  expect(byLevel("WARN").length).toBe(1);
+  expect(linesOf("warn").length).toBe(1);
 });
 
 test("thread の親が cache に無ければ parent.name を空にして warn を出す", async () => {
-  const { logger, byLevel } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { linesOf } = logger;
   const vars = discordTemplateVars(
     fakeClient({ t1: { name: "議論" } }),
     { guildId: "g1" },
@@ -135,13 +139,14 @@ test("thread の親が cache に無ければ parent.name を空にして warn �
   expect(result["discord.channel.name"]).toBe("議論");
   expect(result["discord.channel.parent.id"]).toBe("c1");
   expect(result["discord.channel.parent.name"]).toBe("");
-  const warns = byLevel("WARN");
+  const warns = linesOf("warn");
   expect(warns.length).toBe(1);
-  expect(warns[0].attributes["todaimori.discord.channel.id"]).toBe("c1");
+  expect(warns[0].context["todaimori.discord.channel.id"]).toBe("c1");
 });
 
 test("forGuild: guild の変数だけを返す。guild が cache に無ければ名前は空", async () => {
-  const { logger, byLevel } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { linesOf } = logger;
   const known = discordTemplateVars(fakeClient({}), { guildId: "g1" }, logger);
   const unknown = discordTemplateVars(
     fakeClient({}, null),
@@ -153,12 +158,12 @@ test("forGuild: guild の変数だけを返す。guild が cache に無ければ
     "discord.guild.id": "g1",
     "discord.guild.name": "ギルド",
   });
-  expect(byLevel("WARN").length).toBe(0);
+  expect(linesOf("warn").length).toBe(0);
   expect(await unknown.forGuild()).toStrictEqual({
     "discord.guild.id": "g1",
     "discord.guild.name": "",
   });
-  const warns = byLevel("WARN");
+  const warns = linesOf("warn");
   expect(warns.length).toBe(1);
-  expect(warns[0].attributes["todaimori.discord.guild.id"]).toBe("g1");
+  expect(warns[0].context["todaimori.discord.guild.id"]).toBe("g1");
 });

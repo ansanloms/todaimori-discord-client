@@ -1,4 +1,4 @@
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import type { VoicevoxSettings } from "../settings/load.ts";
 
 const TIMEOUT_MS = 30_000;

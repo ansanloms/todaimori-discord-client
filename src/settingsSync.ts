@@ -1,6 +1,6 @@
 // 読み込んだ設定の保持と、読み直し・server との同期。
 import type { Config } from "./config.ts";
-import type { Logger } from "./logger.ts";
+import type { Logger } from "./logging/logging.ts";
 import { createReloader } from "./reload.ts";
 import { writeReloadStatus } from "./reload-status.ts";
 import { type SchedulerApi, syncSchedulers } from "./server/schedulers.ts";

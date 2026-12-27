@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 import { createStt } from "./stt.ts";
 
 function setup(respond: () => Response | Promise<Response>) {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const calls: { url: string; init: RequestInit }[] = [];
   const stt = createStt({
     url: "http://stt.example.com",
@@ -13,7 +14,7 @@ function setup(respond: () => Response | Promise<Response>) {
       return respond();
     }) as unknown as typeof fetch,
   });
-  return { stt, calls, byLevel };
+  return { stt, calls, linesOf };
 }
 
 test("path と field を送り、text を trim して返す", async () => {
@@ -49,7 +50,7 @@ test("path と field を送り、text を trim して返す", async () => {
 });
 
 test("url が / で終わっていても path が重ならない", async () => {
-  const { logger } = collectingLogger();
+  const logger = recordingLogger();
   let requested = "";
   const stt = createStt({
     url: "http://stt.example.com/base/",
@@ -85,19 +86,19 @@ const FAILED = {
 };
 
 test("HTTP の失敗は warn を出して空の結果を返す", async () => {
-  const { stt, byLevel } = setup(() => new Response("x", { status: 500 }));
+  const { stt, linesOf } = setup(() => new Response("x", { status: 500 }));
 
   expect(await stt.transcribe(Buffer.alloc(1), "ja")).toStrictEqual(FAILED);
-  expect(byLevel("WARN").length).toBe(1);
+  expect(linesOf("warn").length).toBe(1);
 });
 
 test("fetch が投げても warn を出して空の結果を返す", async () => {
-  const { stt, byLevel } = setup(() => {
+  const { stt, linesOf } = setup(() => {
     throw new Error("接続できない。");
   });
 
   expect(await stt.transcribe(Buffer.alloc(1), "ja")).toStrictEqual(FAILED);
-  expect(byLevel("WARN").length).toBe(1);
+  expect(linesOf("warn").length).toBe(1);
 });
 
 test("無音は text が空で segment が無い", async () => {

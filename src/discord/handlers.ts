@@ -1,6 +1,6 @@
 // client のイベントの handler の組み立て。
 import type { Interaction, VoiceState } from "discord.js";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import type { Approvals } from "./approvals.ts";
 import { authorize } from "./authorize.ts";
 import type { Allowed } from "./authorize.ts";

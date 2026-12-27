@@ -2,7 +2,7 @@ import type { InputBridge } from "../bridge/input.ts";
 import type { Poster } from "../discord/post.ts";
 import { createSerialQueue } from "../discord/queue.ts";
 import type { Utterance } from "../discord/voice.ts";
-import type { LogAttributes, Logger } from "../logger.ts";
+import type { LogAttributes, Logger } from "../logging/logging.ts";
 import { isBoilerplate } from "./boilerplate.ts";
 import { PCM_CHANNELS, PCM_SAMPLE_RATE } from "./opus.ts";
 import type { Transcript } from "./stt.ts";

@@ -6,7 +6,7 @@ import type { Poster } from "./discord/post.ts";
 import { createVoice } from "./discord/voice.ts";
 import { createVoiceFollow } from "./discord/voice-follow.ts";
 import { discordVoiceAdapter } from "./discord/voiceAdapter.ts";
-import type { Logger } from "./logger.ts";
+import type { Logger } from "./logging/logging.ts";
 import { resolveVoice } from "./settings/resolve.ts";
 import type { SettingsStore } from "./settingsSync.ts";
 import { createListener } from "./voice/listen.ts";

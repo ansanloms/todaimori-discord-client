@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { expect, test } from "bun:test";
 import { createInputBridge } from "./input.ts";
 import { createSender } from "./send.ts";
@@ -6,7 +7,7 @@ import type { IncomingMessage } from "../discord/messages.ts";
 import { createApi } from "../server/api.ts";
 import type { Settings } from "../settings/load.ts";
 import type { Place } from "../settings/resolve.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 
 type Call = { method: string; path: string; body: unknown };
 
@@ -49,7 +50,8 @@ function setup(
   const inputs: { text: string; correlationId?: string }[] = [];
   const rawBodies: string[] = [];
   const signals: (AbortSignal | undefined)[] = [];
-  const { logger, lines, logs } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { lines } = logger;
   const notices: { id: string; notice: Notice }[] = [];
   const fetchFn = (async (
     input: string | URL | Request,
@@ -127,7 +129,6 @@ function setup(
     signals,
     bridge,
     lines,
-    logs,
     notices,
     speakers,
     setConversations,
@@ -155,36 +156,36 @@ test("mention で mention 無しなら何も打たない", async () => {
 });
 
 test("mention で mention 無しなら、DEBUG の行を 1 つ出し、trigger と settings_source を持つ", async () => {
-  const { bridge, logs } = setup();
+  const { bridge, lines } = setup();
 
   await bridge.send(
     message({ place: { kind: "channel", channelId: "chan-m", voice: false } }),
   );
 
-  const lines = logs().filter(
-    (l) => l.body === "mention が無いので送らなかった。",
+  const skipped = lines.filter(
+    (l) => l.msg === "mention が無いので送らなかった。",
   );
-  expect(lines.length).toBe(1);
-  expect(lines[0].severityText).toBe("DEBUG");
-  expect(lines[0].attributes["todaimori.conversation.id"]).toBe("d:chan-m");
-  expect(lines[0].attributes["todaimori.discord.message.id"]).toBe("msg-1");
-  expect(lines[0].attributes["todaimori.conversation.trigger"]).toBe("mention");
-  expect(lines[0].attributes["todaimori.conversation.settings_source"]).toBe(
+  expect(skipped.length).toBe(1);
+  expect(skipped[0].level).toBe("debug");
+  expect(skipped[0].context["todaimori.conversation.id"]).toBe("d:chan-m");
+  expect(skipped[0].context["todaimori.discord.message.id"]).toBe("msg-1");
+  expect(skipped[0].context["todaimori.conversation.trigger"]).toBe("mention");
+  expect(skipped[0].context["todaimori.conversation.settings_source"]).toBe(
     "individual",
   );
-  expect(lines[0].attributes["todaimori.message.text_length"]).toBe(5);
+  expect(skipped[0].context["todaimori.message.text_length"]).toBe(5);
 });
 
 test("「入力を送る。」の INFO の行に trigger と settings_source が載り、PUT の config に source を載せない", async () => {
-  const { bridge, logs, rawBodies } = setup();
+  const { bridge, lines, rawBodies } = setup();
 
   await bridge.send(message());
 
-  const info = logs().find(
-    (l) => l.severityText === "INFO" && l.body === "入力を送る。",
+  const info = lines.find(
+    (l) => l.level === "info" && l.msg === "入力を送る。",
   );
-  expect(info?.attributes["todaimori.conversation.trigger"]).toBe("all");
-  expect(info?.attributes["todaimori.conversation.settings_source"]).toBe(
+  expect(info?.context["todaimori.conversation.trigger"]).toBe("all");
+  expect(info?.context["todaimori.conversation.settings_source"]).toBe(
     "general",
   );
   const put = JSON.parse(rawBodies[0]) as { config: object };
@@ -287,23 +288,23 @@ test("PUT と POST の要求に signal が渡る", async () => {
 });
 
 test("PUT が応答しなくても、打ち切り時間の後に error を出して解決し、POST は打たない", async () => {
-  const { calls, bridge, logs } = setup({ PUT: [hang] }, conversations, 20);
+  const { calls, bridge, lines } = setup({ PUT: [hang] }, conversations, 20);
 
   await bridge.send(message());
 
   expect(calls.map((c) => c.method)).toStrictEqual(["PUT"]);
-  const errors = logs().filter((l) => l.severityText === "ERROR");
+  const errors = lines.filter((l) => l.level === "error");
   expect(errors.length).toBe(1);
-  expect(errors[0]?.body).toBe("server への送信に失敗した。");
+  expect(errors[0]?.msg).toBe("server への送信に失敗した。");
 });
 
 test("POST が応答しなくても打ち切って解決する", async () => {
-  const { calls, bridge, logs } = setup({ POST: [hang] }, conversations, 20);
+  const { calls, bridge, lines } = setup({ POST: [hang] }, conversations, 20);
 
   await bridge.send(message());
 
   expect(calls.map((c) => c.method)).toStrictEqual(["PUT", "POST"]);
-  expect(logs().filter((l) => l.severityText === "ERROR").length).toBe(1);
+  expect(lines.filter((l) => l.level === "error").length).toBe(1);
 });
 
 test("1 件目の PUT が打ち切られても 2 件目が送られる", async () => {
@@ -321,16 +322,16 @@ test("1 件目の PUT が打ち切られても 2 件目が送られる", async (
 });
 
 test("空の本文は送らず、info に出す", async () => {
-  const { calls, bridge, logs } = setup();
+  const { calls, bridge, lines } = setup();
 
   await bridge.send(message({ text: "" }));
 
   expect(calls.length).toBe(0);
-  expect(logs().filter((l) => l.severityText === "INFO").length).toBe(1);
+  expect(lines.filter((l) => l.level === "info").length).toBe(1);
 });
 
 test("PUT が失敗したら POST を打たず、status と detail を error に出す", async () => {
-  const { calls, bridge, logs } = setup({
+  const { calls, bridge, lines } = setup({
     PUT: [
       async () =>
         Response.json(
@@ -343,14 +344,14 @@ test("PUT が失敗したら POST を打たず、status と detail を error に
   await bridge.send(message());
 
   expect(calls.map((c) => c.method)).toStrictEqual(["PUT"]);
-  const errors = logs().filter((l) => l.severityText === "ERROR");
+  const errors = lines.filter((l) => l.level === "error");
   expect(errors.length).toBe(1);
-  expect(errors[0]?.attributes["http.response.status_code"]).toBe(400);
-  expect(errors[0]?.attributes["todaimori.failure.detail"]).toBe("不正");
+  expect(errors[0]?.context["http.response.status_code"]).toBe(400);
+  expect(errors[0]?.context["todaimori.failure.detail"]).toBe("不正");
 });
 
 test("失敗の応答に detail が無く title だけあれば、title を detail として error に出す", async () => {
-  const { bridge, logs } = setup({
+  const { bridge, lines } = setup({
     PUT: [
       async () =>
         Response.json(
@@ -362,21 +363,21 @@ test("失敗の応答に detail が無く title だけあれば、title を deta
 
   await bridge.send(message());
 
-  const errors = logs().filter((l) => l.severityText === "ERROR");
+  const errors = lines.filter((l) => l.level === "error");
   expect(errors.length).toBe(1);
-  expect(errors[0]?.attributes["todaimori.failure.detail"]).toBe("題名");
+  expect(errors[0]?.context["todaimori.failure.detail"]).toBe("題名");
 });
 
 test("失敗の本文が JSON でなくても落ちず、error に出す", async () => {
-  const { bridge, logs } = setup({
+  const { bridge, lines } = setup({
     POST: [async () => new Response("<html>", { status: 503 })],
   });
 
   await bridge.send(message());
 
-  const errors = logs().filter((l) => l.severityText === "ERROR");
+  const errors = lines.filter((l) => l.level === "error");
   expect(errors.length).toBe(1);
-  expect(errors[0]?.attributes["http.response.status_code"]).toBe(503);
+  expect(errors[0]?.context["http.response.status_code"]).toBe(503);
 });
 
 test("PUT が失敗したら、見出しと原因を付けて 1 回通知する", async () => {
@@ -571,28 +572,28 @@ test("本文と system_prompt は DEBUG だけに載り、INFO 以上は text_le
     ...conversations,
     general: { ...conversations.general, body: "秘密の指示" },
   };
-  const { bridge, logs } = setup(
+  const { bridge, lines } = setup(
     { PUT: [async () => new Response("本文を含む失敗", { status: 500 })] },
     conv,
   );
 
   await bridge.send(message({ text: "秘密の本文" }));
 
-  for (const entry of logs()) {
-    const line = JSON.stringify(entry);
-    if (entry.severityText === "DEBUG") {
+  for (const entry of lines) {
+    const line = inspect(entry, { depth: Infinity });
+    if (entry.level === "debug") {
       continue;
     }
     expect(line.includes("秘密の本文"), line).toBe(false);
     expect(line.includes("秘密の指示"), line).toBe(false);
   }
-  const info = logs().find((l) => l.severityText === "INFO");
-  expect(info?.attributes["todaimori.message.text_length"]).toBe(5);
+  const info = lines.find((l) => l.level === "info");
+  expect(info?.context["todaimori.message.text_length"]).toBe(5);
   expect(
-    logs().some(
+    lines.some(
       (l) =>
-        l.severityText === "DEBUG" &&
-        l.attributes["todaimori.message.text"] === "秘密の本文",
+        l.level === "debug" &&
+        l.context["todaimori.message.text"] === "秘密の本文",
     ),
   ).toBe(true);
 });
@@ -628,7 +629,7 @@ const channelPlace = {
 } as const;
 
 test("reset: POST /stop、DELETE、PUT の順に打ち、done (existed) を返す", async () => {
-  const { calls, bridge, logs } = setup();
+  const { calls, bridge, lines } = setup();
 
   const outcome = await bridge.reset(channelPlace);
 
@@ -642,77 +643,79 @@ test("reset: POST /stop、DELETE、PUT の順に打ち、done (existed) を返�
       body: { config: { model: "m", effort: "e" } },
     },
   ]);
-  expect(logs().filter((l) => l.severityText === "WARN").length).toBe(0);
-  expect(logs().filter((l) => l.severityText === "ERROR").length).toBe(0);
+  expect(lines.filter((l) => l.level === "warn").length).toBe(0);
+  expect(lines.filter((l) => l.level === "error").length).toBe(0);
 });
 
 test("reset: stop が 404 なら warn を出さず DELETE へ進む", async () => {
-  const { calls, bridge, logs } = setup({ STOP: [failure(404)] });
+  const { calls, bridge, lines } = setup({ STOP: [failure(404)] });
 
   const outcome = await bridge.reset(channelPlace);
 
   expect(outcome).toStrictEqual({ kind: "done", existed: true });
   expect(calls.map((c) => c.method)).toStrictEqual(["POST", "DELETE", "PUT"]);
-  expect(logs().filter((l) => l.severityText === "WARN").length).toBe(0);
+  expect(lines.filter((l) => l.level === "warn").length).toBe(0);
 });
 
 test("reset: stop が 500 でも DELETE へ進み、warn を 1 行出す", async () => {
-  const { calls, bridge, logs } = setup({ STOP: [failure(500, "壊れた")] });
+  const { calls, bridge, lines } = setup({ STOP: [failure(500, "壊れた")] });
 
   const outcome = await bridge.reset(channelPlace);
 
   expect(outcome).toStrictEqual({ kind: "done", existed: true });
   expect(calls.map((c) => c.method)).toStrictEqual(["POST", "DELETE", "PUT"]);
-  const warns = logs().filter((l) => l.severityText === "WARN");
+  const warns = lines.filter((l) => l.level === "warn");
   expect(warns.length).toBe(1);
-  expect(warns[0]?.attributes["http.response.status_code"]).toBe(500);
+  expect(warns[0]?.context["http.response.status_code"]).toBe(500);
 });
 
 test("reset: stop が応答しなくても DELETE へ進み、warn を 1 行出す", async () => {
-  const { calls, bridge, logs } = setup({ STOP: [hang] }, conversations, 20);
+  const { calls, bridge, lines } = setup({ STOP: [hang] }, conversations, 20);
 
   const outcome = await bridge.reset(channelPlace);
 
   expect(outcome).toStrictEqual({ kind: "done", existed: true });
   expect(calls.map((c) => c.method)).toStrictEqual(["POST", "DELETE", "PUT"]);
-  expect(logs().filter((l) => l.severityText === "WARN").length).toBe(1);
+  expect(lines.filter((l) => l.level === "warn").length).toBe(1);
 });
 
 test("reset: DELETE が 404 でも PUT へ進み、existed は false", async () => {
-  const { calls, bridge, logs } = setup({ DELETE: [failure(404)] });
+  const { calls, bridge, lines } = setup({ DELETE: [failure(404)] });
 
   const outcome = await bridge.reset(channelPlace);
 
   expect(outcome).toStrictEqual({ kind: "done", existed: false });
   expect(calls.map((c) => c.method)).toStrictEqual(["POST", "DELETE", "PUT"]);
-  expect(logs().filter((l) => l.severityText === "ERROR").length).toBe(0);
+  expect(lines.filter((l) => l.level === "error").length).toBe(0);
 });
 
 test("reset: DELETE が 500 なら PUT を打たず delete-failed を返し、detail を error に出す", async () => {
-  const { calls, bridge, logs } = setup({ DELETE: [failure(500, "削除不能")] });
+  const { calls, bridge, lines } = setup({
+    DELETE: [failure(500, "削除不能")],
+  });
 
   const outcome = await bridge.reset(channelPlace);
 
   expect(outcome).toStrictEqual({ kind: "delete-failed", status: 500 });
   expect(calls.map((c) => c.method)).toStrictEqual(["POST", "DELETE"]);
-  const errors = logs().filter((l) => l.severityText === "ERROR");
+  const errors = lines.filter((l) => l.level === "error");
   expect(errors.length).toBe(1);
-  expect(errors[0]?.attributes["http.response.status_code"]).toBe(500);
-  expect(errors[0]?.attributes["todaimori.failure.detail"]).toBe("削除不能");
+  expect(errors[0]?.context["http.response.status_code"]).toBe(500);
+  expect(errors[0]?.context["todaimori.failure.detail"]).toBe("削除不能");
 });
 
 test("reset: DELETE が応答しなければ status 無しの delete-failed", async () => {
-  const { calls, bridge, logs } = setup({ DELETE: [hang] }, conversations, 20);
+  const { calls, bridge, lines } = setup({ DELETE: [hang] }, conversations, 20);
 
   const outcome = await bridge.reset(channelPlace);
 
   expect(outcome).toStrictEqual({ kind: "delete-failed" });
   expect(calls.map((c) => c.method)).toStrictEqual(["POST", "DELETE"]);
-  expect(logs().filter((l) => l.severityText === "ERROR").length).toBe(1);
+  expect(lines.filter((l) => l.level === "error").length).toBe(1);
 });
 
 test("reset: DELETE の後に PUT が 500 なら recreate-failed", async () => {
-  const { bridge, logs } = setup({ PUT: [failure(500, "作れない")] });
+  const { bridge, lines } = setup({ PUT: [failure(500, "作れない")] });
 
   const outcome = await bridge.reset(channelPlace);
 
@@ -721,9 +724,9 @@ test("reset: DELETE の後に PUT が 500 なら recreate-failed", async () => {
     existed: true,
     status: 500,
   });
-  const errors = logs().filter((l) => l.severityText === "ERROR");
+  const errors = lines.filter((l) => l.level === "error");
   expect(errors.length).toBe(1);
-  expect(errors[0]?.attributes["todaimori.failure.detail"]).toBe("作れない");
+  expect(errors[0]?.context["todaimori.failure.detail"]).toBe("作れない");
 });
 
 test("reset: PUT が応答しなければ status 無しの recreate-failed", async () => {
@@ -853,11 +856,9 @@ test("添付ありの発言は POST の body に files を載せ、添付 0 件�
     files: [{ mediaType: "application/pdf", data: "JVBERi0=" }],
   });
   expect(without.rawBodies[1]?.includes("files")).toBe(false);
-  const info = withFiles.logs().find((l) => l.severityText === "INFO");
-  expect(info?.attributes["todaimori.discord.attachment.sent_count"]).toBe(1);
-  expect(info?.attributes["todaimori.discord.attachment.dropped_count"]).toBe(
-    0,
-  );
+  const info = withFiles.lines.find((l) => l.level === "info");
+  expect(info?.context["todaimori.discord.attachment.sent_count"]).toBe(1);
+  expect(info?.context["todaimori.discord.attachment.dropped_count"]).toBe(0);
 });
 
 test("本文が空で添付ありなら、定型文を本文にして送る", async () => {
@@ -874,7 +875,12 @@ test("本文が空で添付ありなら、定型文を本文にして送る", as
 });
 
 test("落とした添付があると、注記が本文の末尾に付き、warn が 1 件ずつ出る", async () => {
-  const { calls, bridge, logs } = setup({}, conversations, undefined, pdfFetch);
+  const { calls, bridge, lines } = setup(
+    {},
+    conversations,
+    undefined,
+    pdfFetch,
+  );
 
   await bridge.send(
     message({
@@ -899,12 +905,12 @@ test("落とした添付があると、注記が本文の末尾に付き、warn 
       "- z (種別不明): 対応していない種別",
     ].join("\n"),
   });
-  const warns = logs().filter((l) => l.severityText === "WARN");
+  const warns = lines.filter((l) => l.level === "warn");
   expect(warns.length).toBe(2);
-  expect(warns[0]?.attributes["todaimori.discord.attachment.drop_reason"]).toBe(
+  expect(warns[0]?.context["todaimori.discord.attachment.drop_reason"]).toBe(
     "対応していない種別",
   );
-  expect(JSON.stringify(warns).includes("m.mp4")).toBe(false);
+  expect(inspect(warns, { depth: Infinity }).includes("m.mp4")).toBe(false);
 });
 
 test("落とした添付だけで本文が空の発言も、定型文と注記で送る", async () => {
@@ -1036,7 +1042,7 @@ test("最初の変数の取得に時間が掛かっても、後の発言が追�
 
 test("変数の取得が reject したら、error を出して失敗を通知し、何も送らず、次の発言は送られる", async () => {
   let count = 0;
-  const { calls, bridge, notices, logs } = setup(
+  const { calls, bridge, notices, lines } = setup(
     {},
     conversations,
     undefined,
@@ -1055,7 +1061,7 @@ test("変数の取得が reject したら、error を出して失敗を通知し
 
   expect(notices.length).toBe(1);
   expect(notices[0]?.notice.kind).toBe("failure");
-  expect(logs().some((l) => l.body === "発言の処理に失敗した。")).toBe(true);
+  expect(lines.some((l) => l.msg === "発言の処理に失敗した。")).toBe(true);
   expect(
     calls.filter((c) => c.method === "POST").map((c) => (c.body as any).text),
   ).toStrictEqual(["2"]);

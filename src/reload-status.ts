@@ -1,6 +1,6 @@
 import { rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { Logger } from "./logger.ts";
+import type { Logger } from "./logging/logging.ts";
 import type { ReloadOutcome } from "./reload.ts";
 
 const RELOAD_STATUS_FILE = ".reload-status.json";

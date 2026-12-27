@@ -3,7 +3,7 @@ import type { PlaceLookup } from "../discord/place.ts";
 import type { Place } from "../settings/resolve.ts";
 import type { SerialQueue } from "../discord/queue.ts";
 import type { TemplateVars } from "../discord/template-vars.ts";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import type { Api } from "../server/api.ts";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "../server/http.ts";
 import type { SchedulerDefinition, Settings } from "../settings/load.ts";

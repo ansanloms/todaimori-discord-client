@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, jest, onTestFinished, test } from "bun:test";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import { watchConfig } from "./watch.ts";
 
 const logger: Logger = {

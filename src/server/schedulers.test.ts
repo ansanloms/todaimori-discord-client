@@ -7,7 +7,7 @@ import {
 import type { SchedulerApi } from "./schedulers.ts";
 import { createApi } from "./api.ts";
 import type { SchedulerDefinition } from "../settings/load.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 
 function def(name: string, schedule = "0 9 * * *"): SchedulerDefinition {
   return {
@@ -249,12 +249,13 @@ function fakeServer(respond: (method: string, url: URL) => Response) {
     calls.push({ method: request.method, url });
     return respond(request.method, url);
   }) as typeof fetch;
-  const { logger, logs, byLevel } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { lines, linesOf } = logger;
   const api = createSchedulerApi(
     createApi("http://server.test", { fetch: fetchFn }),
     { logger },
   );
-  return { api, calls, logs, byLevel };
+  return { api, calls, lines, linesOf };
 }
 
 test("createSchedulerApi.list は limit と offset を query に載せ、input を載せない", async () => {
@@ -312,21 +313,21 @@ test("createSchedulerApi.list は 200 の本文が JSON でなければ、本文
 });
 
 test("createSchedulerApi.list は JSON を読めなかった理由を DEBUG の行にだけ載せる", async () => {
-  const { api, logs, byLevel } = fakeServer(
+  const { api, lines, linesOf } = fakeServer(
     () => new Response("SECRET-SCHEDULER-INPUT", { status: 200 }),
   );
 
   await expect(api.list({ limit: 100, offset: 0 })).rejects.toThrow();
 
-  const debugLogs = byLevel("DEBUG");
+  const debugLogs = linesOf("debug");
   expect(debugLogs.length).toBe(1);
-  expect(debugLogs[0]?.attributes["exception.message"]).toBeTruthy();
-  expect(logs().every((log) => log.severityText === "DEBUG")).toBe(true);
+  expect((debugLogs[0]?.context.err as Error).message).toBeTruthy();
+  expect(lines.every((log) => log.level === "debug")).toBe(true);
 });
 
 test("createSchedulerApi.list は本文の読み取り中の失敗を元の例外のまま reject する", async () => {
   const failure = new TypeError("terminated");
-  const { api, logs } = fakeServer(
+  const { api, lines } = fakeServer(
     () =>
       new Response(
         new ReadableStream({
@@ -345,7 +346,7 @@ test("createSchedulerApi.list は本文の読み取り中の失敗を元の例�
 
   expect(error).toBe(failure);
 
-  expect(logs().length).toBe(0);
+  expect(lines.length).toBe(0);
 });
 
 const putBody = { input: "本文", schedule: "0 9 * * *", once: false };
