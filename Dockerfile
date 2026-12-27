@@ -1,10 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# Bun の版。正本は .bun-version で、既定値は置かない (渡し忘れると build が失敗する)。
-# CI は docker.yml が .bun-version を読んで build-arg で渡す。
-# 手元で build するときは `docker build --build-arg BUN_VERSION="$(cat .bun-version)" .` とする。
-ARG BUN_VERSION
-FROM docker.io/oven/bun:${BUN_VERSION}-slim
+FROM docker.io/oven/bun:1.5-slim
 
 # tzdata: 実行時に渡す TZ (環境変数) を解決するため。
 # tini: PID 1 として孤児 process を回収するため (ENTRYPOINT)。
