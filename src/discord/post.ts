@@ -54,6 +54,8 @@ export type PosterOptions = {
 export type Poster = {
   // 同期で返す。投稿は会話ごとに順に、裏で行う。例外は投げない。
   onEvent(event: ServerEvent): void;
+  // 後で投稿する応答を受け取る。返す関数を呼ぶと、その時点の待ち行列に積む。呼ばなければ投稿せず、mention も使わない。
+  defer(event: ServerEvent): () => void;
   // 会話の直列の待ち行列に task を積み、channel を検査して通れば呼ぶ。
   // task が完了したら true。channel を使えない・task が投げた・積めなかったときは false。reject しない。
   run(
@@ -134,6 +136,8 @@ export function createPoster(options: PosterOptions): Poster {
   const drainMs = options.drainMs ?? 5_000;
   // drain() が上限を過ぎたら立てる。client を破棄した後なので、送信中の応答の残りは送らない。
   let drainTimedOut = false;
+  // 引いた発話者。投稿に使ったら user を消す。後で投稿する応答は idle の後も参照する。
+  const mentions = new Map<string | undefined, { user: string | undefined }>();
 
   // channel を引いて検査し、通れば task を呼ぶ。task が完了したら true。例外は外へ出さない。
   const withChannel = async (
@@ -252,7 +256,9 @@ export function createPoster(options: PosterOptions): Poster {
     }
   };
 
-  const onMessageCreated = (event: MessageCreated) => {
+  // 受け取った時点の処理をして、投稿を待ち行列に積む関数を返す。
+  const onMessageCreated = (event: MessageCreated): (() => void) => {
+    const skip = () => {};
     const conversationId = event.conversation.id;
     const channelId = channelIdOrSkip(
       logger,
@@ -264,10 +270,10 @@ export function createPoster(options: PosterOptions): Poster {
       },
     );
     if (channelId === undefined) {
-      return;
+      return skip;
     }
     const text = event.message.text;
-    let pieces = splitMessage(text, CONTENT_LIMIT);
+    const pieces = splitMessage(text, CONTENT_LIMIT);
     logger.debug("応答を受け取った。", {
       "todaimori.conversation.id": conversationId,
       "todaimori.message.text": text,
@@ -278,17 +284,29 @@ export function createPoster(options: PosterOptions): Poster {
       logger.debug("空白だけの応答なので投稿しない。", {
         "todaimori.conversation.id": conversationId,
       });
-      return;
+      return skip;
     }
     // 発話者は idle で消えるので、非同期の投稿ではなく受け取った時点で引く。
     // 空白だけの応答では引かない (引くと、次の実際の応答に mention が付かない)。
-    const speaker = options.speaker?.(event.correlationId);
-    if (speaker !== undefined) {
-      const prefix = `<@${speaker}>\n`;
-      pieces = splitMessage(text, CONTENT_LIMIT - prefix.length);
-      pieces[0] = prefix + pieces[0];
+    const { correlationId } = event;
+    const taken = options.speaker?.(correlationId);
+    if (taken !== undefined) {
+      mentions.set(correlationId, { user: taken });
     }
-    enqueue(conversationId, channelId, pieces, speaker);
+    const mention = mentions.get(correlationId);
+    return () => {
+      // mention は実際に投稿する最初の応答に付ける。
+      const user = mention?.user;
+      if (mention === undefined || user === undefined) {
+        enqueue(conversationId, channelId, pieces);
+        return;
+      }
+      mention.user = undefined;
+      const prefix = `<@${user}>\n`;
+      const mentioned = splitMessage(text, CONTENT_LIMIT - prefix.length);
+      mentioned[0] = prefix + mentioned[0];
+      enqueue(conversationId, channelId, mentioned, user);
+    };
   };
 
   const onFailure = (event: Failure) => {
@@ -330,13 +348,26 @@ export function createPoster(options: PosterOptions): Poster {
   const onEvent = (event: ServerEvent) => {
     try {
       if (event.type === "message.created") {
-        onMessageCreated(event);
+        onMessageCreated(event)();
       } else if (event.type === "failure") {
         onFailure(event);
+      } else if (event.type === "conversation.idle") {
+        mentions.delete(event.correlationId);
       }
     } catch (error) {
       logger.error("イベントの処理に失敗した。", { err: error });
     }
+  };
+
+  const defer: Poster["defer"] = (event) => {
+    try {
+      if (event.type === "message.created") {
+        return onMessageCreated(event);
+      }
+    } catch (error) {
+      logger.error("イベントの処理に失敗した。", { err: error });
+    }
+    return () => {};
   };
 
   const drain = async () => {
@@ -353,7 +384,7 @@ export function createPoster(options: PosterOptions): Poster {
     }
   };
 
-  return { onEvent, run, drain };
+  return { onEvent, defer, run, drain };
 }
 
 // discord.js の Client を resolveChannel の形に包む。例外はそのまま投げ、呼び出し側の catch に任せる。

@@ -22,12 +22,12 @@ function deferred<T>() {
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 function setup(
-  options: { synthesize?: (text: string) => Promise<Buffer> } = {},
+  options: { synthesize?: (text: string) => Promise<Buffer | null> } = {},
 ) {
   const { logger, byLevel } = collectingLogger();
   const synthesized: string[] = [];
   const voicevoxes: VoicevoxSettings[] = [];
-  const plays: { pcm: string; done: () => void }[] = [];
+  const plays: { pcm: string; done: (played?: boolean) => void }[] = [];
   let halts = 0;
   const speaker = createSpeaker({
     logger,
@@ -39,8 +39,11 @@ function setup(
         : Buffer.from(`pcm:${text}`);
     },
     play: (pcm) => {
-      const gate = deferred<void>();
-      plays.push({ pcm: pcm.toString(), done: () => gate.resolve() });
+      const gate = deferred<boolean>();
+      plays.push({
+        pcm: pcm.toString(),
+        done: (played = true) => gate.resolve(played),
+      });
       return gate.promise;
     },
     halt: () => {
@@ -263,4 +266,61 @@ test("再生中に stop して待たずに積んだ文も再生される", async
   await tick();
 
   expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。", "pcm:二。"]);
+});
+
+test("enqueue は、積んだ文を全部再生したら read で解決する", async () => {
+  const { speaker, plays } = setup();
+
+  const result = speaker.enqueue(["一。", "二。"], VOICEVOX);
+  await tick();
+  plays[0].done();
+  await tick();
+  plays[1].done();
+
+  expect(await result).toBe("read");
+});
+
+test("enqueue は、合成に失敗するか再生できない文があれば failed で解決する", async () => {
+  const unsynthesized = setup({ synthesize: async () => null });
+  expect(await unsynthesized.speaker.enqueue(["一。"], VOICEVOX)).toBe(
+    "failed",
+  );
+
+  const unplayable = setup();
+  const result = unplayable.speaker.enqueue(["一。", "二。"], VOICEVOX);
+  await tick();
+  unplayable.plays[0].done(false);
+  expect(await result).toBe("failed");
+  expect(unplayable.byLevel("WARN").length).toBe(1);
+});
+
+test("enqueue は、合成結果が空の文を飛ばす。全部が空なら silent で解決する", async () => {
+  const synthesize = async (text: string) =>
+    Buffer.from(text === "」" ? "" : text);
+  const silent = setup({ synthesize });
+  expect(await silent.speaker.enqueue(["」"], VOICEVOX)).toBe("silent");
+
+  const mixed = setup({ synthesize });
+  const result = mixed.speaker.enqueue(["一。", "」"], VOICEVOX);
+  await tick();
+  mixed.plays[0].done();
+  expect(await result).toBe("read");
+});
+
+test("enqueue は、stop されたら渡した扱いで解決する。合成や再生の完了は待たない", async () => {
+  const synthesizing = setup({ synthesize: () => new Promise(() => {}) });
+  const first = synthesizing.speaker.enqueue(["一。"], VOICEVOX);
+  const second = synthesizing.speaker.enqueue(["二。"], VOICEVOX);
+  await tick();
+  synthesizing.speaker.stop();
+  expect(await Promise.all([first, second])).toStrictEqual([
+    "stopped",
+    "stopped",
+  ]);
+
+  const playing = setup();
+  const result = playing.speaker.enqueue(["一。"], VOICEVOX);
+  await tick();
+  playing.speaker.stop("failed");
+  expect(await result).toBe("failed");
 });

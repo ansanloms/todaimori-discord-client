@@ -7,8 +7,8 @@ const TIMEOUT_MS = 30_000;
 const SAMPLING_RATE = 48_000;
 
 export type Tts = {
-  // 48 kHz・2ch・s16le の PCM を返す。失敗したときは warn を出して空の Buffer を返す。投げない。
-  synthesize(text: string, voicevox: VoicevoxSettings): Promise<Buffer>;
+  // 48 kHz・2ch・s16le の PCM を返す。発音するものが無ければ空の Buffer。失敗したときは warn を出して null を返す。投げない。
+  synthesize(text: string, voicevox: VoicevoxSettings): Promise<Buffer | null>;
 };
 
 export type TtsOptions = {
@@ -64,7 +64,7 @@ export function createTts(options: TtsOptions): Tts {
           logger.warn("TTS の audio_query が失敗を返した。", {
             "http.response.status_code": queryResponse.status,
           });
-          return Buffer.alloc(0);
+          return null;
         }
         const query = (await queryResponse.json()) as Record<string, unknown>;
         if (voicevox.speedScale !== null) {
@@ -92,18 +92,17 @@ export function createTts(options: TtsOptions): Tts {
           logger.warn("TTS の synthesis が失敗を返した。", {
             "http.response.status_code": synthesisResponse.status,
           });
-          return Buffer.alloc(0);
+          return null;
         }
         const wav = Buffer.from(await synthesisResponse.arrayBuffer());
         const pcm = extractPcm(wav);
         if (pcm === null) {
           logger.warn("TTS の応答から data チャンクを取り出せなかった。");
-          return Buffer.alloc(0);
         }
         return pcm;
       } catch (error) {
         logger.warn("TTS の呼び出しに失敗した。", { err: error });
-        return Buffer.alloc(0);
+        return null;
       }
     },
   };

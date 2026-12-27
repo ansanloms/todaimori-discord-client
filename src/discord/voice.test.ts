@@ -45,7 +45,7 @@ function setup(options: {
   waitReady?: (connection: FakeConnection) => Promise<void>;
   waitReconnect?: (connection: FakeConnection) => Promise<void>;
   connect?: (channelId: string) => void;
-  onEnded?: () => void;
+  onEnded?: (ready: boolean) => void;
 }) {
   const { logger, byLevel } = collectingLogger();
   const connections: FakeConnection[] = [];
@@ -62,13 +62,14 @@ function setup(options: {
       return stream as unknown as VoiceStreamLike;
     },
     onUtterance: (utterance) => utterances.push(utterance),
-    onPlaybackEnded: () => {
+    onPlaybackEnded: (ready) => {
       endedCount += 1;
-      options.onEnded?.();
+      options.onEnded?.(ready);
     },
     createPlayer: (connection): VoicePlayerLike => ({
       play: async (pcm) => {
         played.push(pcm);
+        return true;
       },
       halt: () => {
         halts.push(connection as unknown as FakeConnection);
@@ -469,7 +470,7 @@ test("接続している間は play が PCM を再生の口へ渡し、halt が�
 test("VC にいなければ play はすぐ解決し、halt は何もしない", async () => {
   const { voice, played, halts } = setup({});
 
-  await voice.play(Buffer.from([1]));
+  expect(await voice.play(Buffer.from([1]))).toBe(false);
   voice.halt();
 
   expect(played.length).toBe(0);
@@ -535,4 +536,18 @@ test("通知の中から halt を呼ばれても、壊れた接続を拾い直�
   expect(endedCount()).toBe(1);
   voice.halt();
   expect(endedCount()).toBe(1);
+});
+
+test("Ready になる前に接続が失敗したら、onPlaybackEnded に ready = false を渡す", async () => {
+  const ended: boolean[] = [];
+  const { voice } = setup({
+    channels: { u1: "vc-1" },
+    onEnded: (ready) => ended.push(ready),
+    waitReady: async () => {
+      throw new Error("timeout");
+    },
+  });
+
+  expect(await voice.join("u1")).toBe("failed");
+  expect(ended).toStrictEqual([false]);
 });

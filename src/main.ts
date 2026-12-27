@@ -24,6 +24,7 @@ import type { Notice } from "./discord/notice.ts";
 import { createPendingTable } from "./discord/pending.ts";
 import { discordPlaces } from "./discord/place.ts";
 import { discordTemplateVars } from "./discord/template-vars.ts";
+import { createPlayback } from "./discord/playback.ts";
 import { createPoster, discordChannels } from "./discord/post.ts";
 import { createSerialQueue } from "./discord/queue.ts";
 import { createSpeakers } from "./discord/speakers.ts";
@@ -35,7 +36,12 @@ import type { VoiceStreamLike } from "./discord/voice.ts";
 import { createListener } from "./voice/listen.ts";
 import { decodeOpus } from "./voice/opus.ts";
 import { createSpeaker } from "./voice/speak.ts";
-import { createResponder, type SpokenDecision } from "./voice/respond.ts";
+import {
+  createResponder,
+  endReading,
+  readAloudAndPost,
+  type SpokenDecision,
+} from "./voice/respond.ts";
 import { createStt } from "./voice/stt.ts";
 import { createTts } from "./voice/tts.ts";
 import { createVoiceFollow } from "./discord/voice-follow.ts";
@@ -239,46 +245,40 @@ async function run(config: Config) {
     // poster は後で作るので遅延参照する。
     onUtterance: (utterance) => onUtterance(utterance),
     // speaker は後で作るので遅延参照する。
-    onPlaybackEnded: () => {
-      speaker?.stop();
-      responder.stopped();
-    },
+    onPlaybackEnded: (ready) => endReading(speaker, responder, ready),
     // 再生の口は接続の Ready の後に 1 回だけ作る。接続の subscription は再接続の遷移で残る。
     createPlayer: (connection) => {
       const player = createAudioPlayer();
+      const playback = createPlayback();
       player.on("error", (error) => {
+        playback.fail();
         logger.error("VC の再生でエラーが起きた。", { err: error });
       });
       (connection as VoiceConnection).subscribe(player);
-      // 再生中の音声の解決。Idle になる (終わるか止められる) と解決する。
-      let release: (() => void) | null = null;
+      // 再生中の音声は、Idle になる (終わるか止められる) と解決する。
       player.on("stateChange", (_previous, next) => {
-        if (next.status === AudioPlayerStatus.Idle) {
-          release?.();
+        if (next.status === AudioPlayerStatus.Playing) {
+          playback.playing();
+        } else if (next.status === AudioPlayerStatus.Idle) {
+          playback.idle();
         }
       });
       return {
-        play: (pcm) =>
-          new Promise<void>((resolve) => {
-            release?.();
-            release = () => {
-              release = null;
-              resolve();
-            };
-            try {
-              player.play(
-                createAudioResource(
-                  Readable.from([pcm], { objectMode: false }),
-                  {
-                    inputType: StreamType.Raw,
-                  },
-                ),
-              );
-            } catch (error) {
-              logger.error("VC の再生を始められなかった。", { err: error });
-              release();
-            }
-          }),
+        play: (pcm) => {
+          const played = playback.begin();
+          try {
+            player.play(
+              createAudioResource(Readable.from([pcm], { objectMode: false }), {
+                inputType: StreamType.Raw,
+              }),
+            );
+          } catch (error) {
+            logger.error("VC の再生を始められなかった。", { err: error });
+            playback.fail();
+            playback.idle();
+          }
+          return played;
+        },
         halt: () => {
           player.stop(true);
         },
@@ -605,6 +605,7 @@ async function run(config: Config) {
               voicevox: null,
               started: false,
               skipPost: false,
+              results: [],
             };
             // bot のいる VC とその設定は 1 回だけ引き、判定と読み上げで使い回す。
             try {
@@ -629,36 +630,7 @@ async function run(config: Config) {
                 "todaimori.event.type": event.type,
               });
             }
-            if (decision.skipPost) {
-              logger.debug(
-                "読み上げる応答なので、VC のチャットへの投稿を省いた。",
-                {
-                  "todaimori.conversation.id":
-                    event.type === "message.created"
-                      ? event.conversation.id
-                      : undefined,
-                },
-              );
-            } else {
-              poster.onEvent(event);
-            }
-            try {
-              if (decision.voicevox !== null) {
-                if (decision.started) {
-                  logger.info("VC で応答の読み上げを始めた。", {
-                    "todaimori.voice.sentence_count": decision.sentences.length,
-                  });
-                }
-                // message の最初の delta の時点で引いた設定で、その message の全部の文を合成する。
-                speaker?.enqueue(decision.sentences, decision.voicevox);
-              }
-            } catch (error) {
-              // 読み上げの失敗で投稿を止めない。
-              logger.error("イベントを読み上げへ渡せなかった。", {
-                err: error,
-                "todaimori.event.type": event.type,
-              });
-            }
+            readAloudAndPost({ logger, speaker, poster }, event, decision);
             speakers.onEvent(event);
             approvals.onEvent(event, { duplicate });
             questions.onEvent(event, { duplicate });
