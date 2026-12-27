@@ -1,102 +1,45 @@
-import { Readable } from "node:stream";
-import {
-  AudioPlayerStatus,
-  createAudioPlayer,
-  createAudioResource,
-  EndBehaviorType,
-  entersState,
-  generateDependencyReport,
-  joinVoiceChannel,
-  StreamType,
-  VoiceConnectionStatus,
-} from "@discordjs/voice";
-import type { VoiceConnection } from "@discordjs/voice";
-import { createInputBridge } from "./bridge/input.ts";
-import { createSchedulerBridge } from "./bridge/scheduler.ts";
-import { createTaskBridge } from "./bridge/task.ts";
-import { createSender } from "./bridge/send.ts";
-import { createApi } from "./server/api.ts";
-import { createBot, loginAndWaitReady, onceReady } from "./discord/bot.ts";
-import { createApprovals } from "./discord/approvals.ts";
-import { parseCustomId } from "./discord/customId.ts";
-import { formatNotice } from "./discord/notice.ts";
-import type { Notice } from "./discord/notice.ts";
-import { createPendingTable } from "./discord/pending.ts";
-import { discordPlaces } from "./discord/place.ts";
-import { discordTemplateVars } from "./discord/template-vars.ts";
-import { createPlayback } from "./discord/playback.ts";
-import { createPoster, discordChannels } from "./discord/post.ts";
-import { createSerialQueue } from "./discord/queue.ts";
-import { createSpeakers } from "./discord/speakers.ts";
-import { routeConversation } from "./discord/route.ts";
-import { createQuestions } from "./discord/questions.ts";
-import { createTyping } from "./discord/typing.ts";
-import { createVoice } from "./discord/voice.ts";
-import type { VoiceStreamLike } from "./discord/voice.ts";
-import { createListener } from "./voice/listen.ts";
-import { decodeOpus } from "./voice/opus.ts";
-import { createSpeaker } from "./voice/speak.ts";
-import {
-  createResponder,
-  endReading,
-  readAloudAndPost,
-  type SpokenDecision,
-} from "./voice/respond.ts";
-import { createStt } from "./voice/stt.ts";
-import { createTts } from "./voice/tts.ts";
-import { createVoiceFollow } from "./discord/voice-follow.ts";
+import { generateDependencyReport } from "@discordjs/voice";
+import { createBridges } from "./bridgeWiring.ts";
 import { type Config, loadConfig } from "./config.ts";
-import { subscribeEvents } from "./server/events.ts";
-import { createInteractionEntry } from "./discord/interactions.ts";
-import { todaimori } from "./discord/commands/index.ts";
-import { registerCommands } from "./discord/slash.ts";
-import { authorize } from "./discord/authorize.ts";
-import { createMessageEntry } from "./discord/messages.ts";
+import { createBot, loginAndWaitReady } from "./discord/bot.ts";
+import { createBotHandlers, setUpOnReady } from "./discord/handlers.ts";
+import { createDiscordOutput, startOrphanSweep } from "./discord/output.ts";
+import { createSpeakers } from "./discord/speakers.ts";
+import { createEventsHandler } from "./eventsHandler.ts";
 import { createLifecycle } from "./lifecycle.ts";
 import { createLogger } from "./logger.ts";
-import { createReloader } from "./reload.ts";
-import { writeReloadStatus } from "./reload-status.ts";
-import { handleSignals } from "./signals.ts";
 import { createAnswerApi } from "./server/answers.ts";
-import {
-  createSchedulerApi,
-  listAllSchedulers,
-  syncSchedulers,
-} from "./server/schedulers.ts";
+import { createApi } from "./server/api.ts";
+import { subscribeEvents } from "./server/events.ts";
+import { createSchedulerApi } from "./server/schedulers.ts";
 import { createEventState } from "./server/state.ts";
-import { definitionSummaries, loadSettings } from "./settings/load.ts";
-import { watchConfig } from "./settings/watch.ts";
+import { loadSettings } from "./settings/load.ts";
 import type { Settings } from "./settings/load.ts";
-import { resolveVoice, usesTriggerAll } from "./settings/resolve.ts";
-import { conversationStatus } from "./status.ts";
+import { watchConfig } from "./settings/watch.ts";
+import {
+  createSettingsStore,
+  createSettingsSync,
+  logSettings,
+} from "./settingsSync.ts";
+import { handleSignals } from "./signals.ts";
+import { createSlash } from "./slashWiring.ts";
+import { createVoiceWiring } from "./voiceWiring.ts";
 
 // 設定ディレクトリの変更を読み直すまでに待つ時間。連続した書き込みを 1 回にまとめる。
 const WATCH_DEBOUNCE_MS = 500;
-// 期限を過ぎた承認・質問の投稿を見回る間隔。
-const ORPHAN_SWEEP_MS = 30_000;
 
 async function run(config: Config) {
   const logger = createLogger({ level: config.logLevel });
 
-  // 読み込んだ設定の件数をログに出す。起動時と読み直しで文言だけが違う。
-  const logSettings = (message: string, loaded: Settings) => {
-    logger.info(message, {
-      "todaimori.settings.channel_count": loaded.conversations.channels.size,
-      "todaimori.settings.thread_count": loaded.conversations.threads.size,
-      "todaimori.settings.scheduler_count": loaded.schedulers.definitions.size,
-      "todaimori.settings.task_count": loaded.tasks.definitions.size,
-    });
-  };
-
-  let settings: Settings;
+  let initialSettings: Settings;
   try {
-    settings = await loadSettings(config.configDir, config.idPrefix);
+    initialSettings = await loadSettings(config.configDir, config.idPrefix);
   } catch (error) {
     logger.error("設定ディレクトリの読み込みに失敗した。", { err: error });
     process.exitCode = 1;
     return;
   }
-  for (const warning of settings.warnings) {
+  for (const warning of initialSettings.warnings) {
     logger.warn("設定の読み込みで警告が出た。", {
       "todaimori.warning.message": warning,
     });
@@ -104,7 +47,7 @@ async function run(config: Config) {
   logger.info("音声の依存を調べた。", {
     "todaimori.voice.dependency_report": generateDependencyReport(),
   });
-  logSettings("設定を読み込んだ。", settings);
+  logSettings(logger, "設定を読み込んだ。", initialSettings);
 
   const api = createApi(config.serverUrl);
   // path の prefix まで含めて出す。userinfo と query は秘密を含みうるので出さない。
@@ -112,434 +55,80 @@ async function run(config: Config) {
   logger.info("イベントの購読先を決めた。", {
     "url.full": `${eventsUrl.origin}${eventsUrl.pathname}`,
   });
-  // 本文を受け取る intent は Client を作る時点で決まる。ファイル監視の読み直しでは付け直せない。
-  const messageContent = usesTriggerAll(settings.conversations);
-  // trigger: all の設定があるのに、起動時に本文を受け取る設定になっていない。反映には再起動が要る。
-  const needsRestart = (conversations: Settings["conversations"]) =>
-    usesTriggerAll(conversations) && !messageContent;
+  const store = createSettingsStore(initialSettings);
   const schedulerApi = createSchedulerApi(api, { logger });
-  const reloader = createReloader({
-    load: () => loadSettings(config.configDir, config.idPrefix),
-    apply: (next) => {
-      settings = next;
-      // VC ごとの autoJoin が変わりうるので、再読込のたびに揃える。sync は状況が同じなら何もしない。
-      // voiceFollow は後で作るので遅延参照する。
-      syncVoice();
-      if (needsRestart(next.conversations)) {
-        const notice =
-          "trigger: all の設定が入ったが、発言の本文を受け取る設定は起動時に決まる。反映には再起動が要る。";
-        logger.warn(notice);
-        return [notice];
-      }
-      return [];
-    },
-    current: () => settings,
-    sync: (target) =>
-      syncSchedulers({
-        api: schedulerApi,
-        idPrefix: config.idPrefix,
-        definitions: target.schedulers.definitions,
-      }),
+  const settingsSync = createSettingsSync({
+    config,
+    logger,
+    schedulerApi,
+    store,
+    // voiceWiring は後で作るので遅延参照する。
+    syncVoice: () => voiceWiring.syncVoice(),
   });
-  const syncVoice = () => {
-    voiceFollow.sync().catch((error: unknown) => {
-      logger.error("VC への出入りを揃えられなかった。", { err: error });
-    });
-  };
-  const logSync = (
-    label: string,
-    result: { registered: number; removed: number; errors: string[] },
-  ) => {
-    logger.info(label, {
-      "todaimori.scheduler.sync.registered_count": result.registered,
-      "todaimori.scheduler.sync.removed_count": result.removed,
-      "todaimori.scheduler.sync.error_count": result.errors.length,
-    });
-    for (const detail of result.errors) {
-      logger.error("定期実行の同期でエラーが出た。", {
-        "todaimori.error.message": detail,
-      });
-    }
-  };
-  // 手元の設定を server と揃える。待たず、失敗しても動き続ける。
-  const syncToServer = () => {
-    reloader.sync().then(
-      (result) => logSync("定期実行を server と揃えた。", result),
-      (error: unknown) => {
-        logger.error("定期実行を server と揃えられなかった。", { err: error });
-      },
-    );
-  };
   // 起動時に 1 回揃える。購読は login の後に始まるので、login が失敗または停滞しても揃うようにする。
-  syncToServer();
-  // 読み直し。設定ディレクトリの変更を監視して呼ぶ。種類ごとのログを出し、結果を status ファイルへ書く。
-  const runReload = async () => {
-    const outcome = await reloader.reload();
-    switch (outcome.kind) {
-      case "load-failed":
-        logger.error("設定の読み直しに失敗した。", {
-          "todaimori.error.message": outcome.message,
-        });
-        break;
-      case "sync-failed":
-        logger.error("定期実行を server と揃えられなかった。", {
-          "todaimori.error.message": outcome.message,
-        });
-        break;
-      case "done":
-        for (const warning of outcome.settings.warnings) {
-          logger.warn("設定の読み込みで警告が出た。", {
-            "todaimori.warning.message": warning,
-          });
-        }
-        logSettings("設定を読み直した。", outcome.settings);
-        logSync("定期実行を server と揃えた。", outcome.sync);
-        break;
-    }
-    await writeReloadStatus(
-      config.configDir,
-      outcome,
-      Temporal.Now.instant(),
-      logger,
-    );
-  };
-  // 発言と定期実行の送信は、同じ会話への入力が並行に走らないよう 1 本の待ち行列に通す。
-  const sender = createSender({ api, logger });
-  // 失敗の通知。その会話の channel へ、poster の直列キューに載せて投稿する。poster は後で作るので遅延参照する。
-  // 投稿先が channel でない会話 (foreign・scheduler・invalid) には通知しない。投稿の失敗は poster がログに残す。
-  const notifyFailure = (conversationId: string, notice: Notice): void => {
-    const route = routeConversation(config.idPrefix, conversationId);
-    if (route.kind !== "channel") {
-      return;
-    }
-    void poster.run(
-      conversationId,
-      route.channelId,
-      (channel) => channel.send(formatNotice(notice)),
-      "失敗の通知の投稿に失敗した。",
-    );
-  };
-  const speakers = createSpeakers();
-  const bridge = createInputBridge({
-    api,
-    idPrefix: config.idPrefix,
-    conversations: () => settings.conversations,
-    logger,
-    sender,
-    speakers,
-    notify: (id, notice) => notifyFailure(id, notice),
-    // client は後で作るので遅延参照する。
-    templateVars: (place) => templateVars.forPlace(place),
-  });
-  // 応答の読み上げの、message ごとの状態。止めたことを伝える先でもあるので、voice より先に作る。
-  const responder = createResponder();
-  // VC への出入り。client は後で作るので遅延参照する。
-  const voice = createVoice({
-    logger,
-    userIds: config.userIds,
-    // 800 ms の無音で stream が終わる。
-    subscribe: (connection, userId) =>
-      (connection as VoiceConnection).receiver.subscribe(userId, {
-        end: { behavior: EndBehaviorType.AfterSilence, duration: 800 },
-      }) as unknown as VoiceStreamLike,
-    // poster は後で作るので遅延参照する。
-    onUtterance: (utterance) => onUtterance(utterance),
-    // speaker は後で作るので遅延参照する。
-    onPlaybackEnded: (ready) => endReading(speaker, responder, ready),
-    // 再生の口は接続の Ready の後に 1 回だけ作る。接続の subscription は再接続の遷移で残る。
-    createPlayer: (connection) => {
-      const player = createAudioPlayer();
-      const playback = createPlayback();
-      player.on("error", (error) => {
-        playback.fail();
-        logger.error("VC の再生でエラーが起きた。", { err: error });
-      });
-      (connection as VoiceConnection).subscribe(player);
-      // 再生中の音声は、Idle になる (終わるか止められる) と解決する。
-      player.on("stateChange", (_previous, next) => {
-        if (next.status === AudioPlayerStatus.Playing) {
-          playback.playing();
-        } else if (next.status === AudioPlayerStatus.Idle) {
-          playback.idle();
-        }
-      });
-      return {
-        play: (pcm) => {
-          const played = playback.begin();
-          try {
-            player.play(
-              createAudioResource(Readable.from([pcm], { objectMode: false }), {
-                inputType: StreamType.Raw,
-              }),
-            );
-          } catch (error) {
-            logger.error("VC の再生を始められなかった。", { err: error });
-            playback.fail();
-            playback.idle();
-          }
-          return played;
-        },
-        halt: () => {
-          player.stop(true);
-        },
-      };
-    },
-    userChannel: (userId) => userChannel(userId),
-    connect: (channelId) => {
-      const guild = client.guilds.cache.get(config.guildId);
-      if (guild === undefined) {
-        throw new Error("ギルドが cache に無い。");
-      }
-      return joinVoiceChannel({
-        channelId,
-        guildId: guild.id,
-        adapterCreator: guild.voiceAdapterCreator,
-        selfMute: false,
-        selfDeaf: false,
-        debug: true,
-      });
-    },
-    waitReady: async (connection) => {
-      await entersState(
-        connection as VoiceConnection,
-        VoiceConnectionStatus.Ready,
-        30_000,
-      );
-    },
-    waitReconnect: async (connection) => {
-      await Promise.race([
-        entersState(
-          connection as VoiceConnection,
-          VoiceConnectionStatus.Signalling,
-          5_000,
-        ),
-        entersState(
-          connection as VoiceConnection,
-          VoiceConnectionStatus.Connecting,
-          5_000,
-        ),
-      ]);
-    },
-  });
-  const userChannel = (userId: string) =>
-    client.guilds.cache.get(config.guildId)?.voiceStates.cache.get(userId)
-      ?.channelId ?? null;
-  const voiceFollow = createVoiceFollow({
-    logger,
-    autoJoin: (channelId) =>
-      resolveVoice(settings.conversations, channelId).autoJoin,
-    userIds: config.userIds,
-    userChannel,
-    botChannel: () =>
-      client.guilds.cache.get(config.guildId)?.members.me?.voice.channelId ??
-      null,
-    join: (userId) => voice.join(userId),
-    leave: () => voice.leave(),
-  });
-  // slash command の処理。
-  const slash = todaimori.handler({
-    logger,
-    idPrefix: config.idPrefix,
-    stopConversation: (id) => bridge.stop(id),
-    resetConversation: (place) => bridge.reset(place),
-    conversationStatus: (place) =>
-      conversationStatus(
-        {
-          idPrefix: config.idPrefix,
-          configDir: config.configDir,
-          conversations: settings.conversations,
-          state,
-          restartRequired: needsRestart(settings.conversations),
-        },
-        place,
-      ),
-    listSchedulers: () => listAllSchedulers(schedulerApi),
-    triggerScheduler: async (id) => (await schedulerApi.trigger(id)).status,
-    // taskBridge は後で作るので遅延参照する。
-    runTask: (name, place) => taskBridge.run(name, place),
-    listTasks: () => taskBridge.list(),
-    // 再読み込みで settings が差し替わるので、呼ぶたびに読む。
-    listLocalSchedulers: () =>
-      definitionSummaries(settings.schedulers.definitions),
-    joinVoice: (userId) => voice.join(userId),
-    leaveVoice: () => voice.leave(),
-    // lifecycle は後で作るので遅延参照する。応答の送信を試みた後 (送信に失敗した場合も含む) にだけ呼ばれ、その時には作り終えている。
-    restart: () => {
-      logger.info("slash command で再起動する。");
-      process.exitCode = 1;
-      shutdown();
-    },
-  });
-  // 部品と modal の submit は custom_id の種別で承認か質問の処理へ、それ以外は slash command へ渡す。
-  // approvals と questions は poster と client の後に作るので、遅延参照する。
-  const allowed = { guildId: config.guildId, userIds: config.userIds };
-  const onInteraction = createInteractionEntry({
-    allowed,
-    logger,
-    handle: (interaction) => {
-      if (interaction.isMessageComponent() || interaction.isModalSubmit()) {
-        // 解釈できない custom_id は承認の処理が warn を出して捨てる。
-        return parseCustomId(interaction.customId)?.kind === "qs"
-          ? questions.handle(interaction)
-          : approvals.handle(interaction);
-      }
-      return slash(interaction);
-    },
-  });
-  const onMessage = createMessageEntry({
-    allowed,
-    logger,
-    handle: bridge.send,
-  });
+  settingsSync.syncToServer();
+
+  // handler の組み立てに client が要るので、遅延参照する。
   const client = createBot(logger, {
-    onInteraction,
-    onMessage,
-    // bot 自身と許可しないユーザの変化は無視する。
-    onVoiceStateUpdate: async (oldState, newState) => {
-      if (newState.id === client.user?.id) {
-        return;
-      }
-      // ミュートや配信の切り替えでも届く。入室・退室・移動のときだけ揃える。
-      if (oldState.channelId === newState.channelId) {
-        return;
-      }
-      const denial = authorize(
-        { guildId: config.guildId, userIds: config.userIds },
-        { userId: newState.id, guildId: newState.guild.id },
-      );
-      if (denial !== null) {
-        return;
-      }
-      await voiceFollow.sync();
-    },
-    messageContent,
+    onInteraction: (interaction) => handlers.onInteraction(interaction),
+    onMessage: (message) => handlers.onMessage(message),
+    onVoiceStateUpdate: (oldState, newState) =>
+      handlers.onVoiceStateUpdate(oldState, newState),
+    messageContent: store.messageContent,
   });
-  const templateVars = discordTemplateVars(
+  const speakers = createSpeakers();
+  const output = createDiscordOutput({
     client,
-    { guildId: config.guildId },
-    logger,
-  );
-  // 登録の失敗では起動を止めない。command が古いまま動くだけで、再起動すれば直せる。
-  onceReady(client, (readyClient) => {
-    syncVoice();
-    registerCommands(readyClient, config.guildId, [todaimori.definition]).then(
-      () => {
-        logger.info("slash command を登録した。");
-      },
-      (error: unknown) => {
-        logger.error("slash command の登録に失敗した。", { err: error });
-      },
-    );
-  });
-  const resolveChannel = discordChannels(client);
-  const lookupPlace = discordPlaces(client);
-  const poster = createPoster({
     idPrefix: config.idPrefix,
     guildId: config.guildId,
-    resolveChannel,
     logger,
-    speaker: (correlationId) => speakers.take(correlationId),
-  });
-  // STT の URL が無ければ、発話を受信のログだけで捨てる。
-  const onUtterance =
-    config.sttUrl === null
-      ? () => {}
-      : createListener({
-          logger,
-          idPrefix: config.idPrefix,
-          decode: decodeOpus,
-          transcribe: createStt({
-            url: config.sttUrl,
-            fetch: globalThis.fetch,
-            logger,
-          }).transcribe,
-          voiceSettings: (channelId) => {
-            const { stt, chat } = resolveVoice(
-              settings.conversations,
-              channelId,
-            );
-            return { ...stt, postTranscript: chat.transcript };
-          },
-          poster,
-          bridge,
-          // 聞き取れた発話で読み上げを止める。speaker は後で作るので遅延参照する。
-          onHeard: () => {
-            speaker?.stop();
-            responder.stopped();
-          },
-        });
-  // TTS の URL が無ければ、応答を読み上げない。
-  const speaker =
-    config.ttsUrl === null
-      ? null
-      : (() => {
-          const tts = createTts({
-            url: config.ttsUrl,
-            fetch: globalThis.fetch,
-            logger,
-          });
-          return createSpeaker({
-            logger,
-            synthesize: (text, voicevox) => tts.synthesize(text, voicevox),
-            play: (pcm) => voice.play(pcm),
-            halt: () => voice.halt(),
-          });
-        })();
-  const typing = createTyping({
-    idPrefix: config.idPrefix,
-    guildId: config.guildId,
-    resolveChannel,
-    logger,
-  });
-  const pendingTable = createPendingTable();
-  const answerApi = createAnswerApi(api);
-  const approvals = createApprovals({
-    idPrefix: config.idPrefix,
-    poster,
-    table: pendingTable,
-    answers: answerApi,
-    logger,
-  });
-  const questions = createQuestions({
-    idPrefix: config.idPrefix,
-    poster,
-    table: pendingTable,
-    answers: answerApi,
-    logger,
-  });
-  // 期限を過ぎても終了のイベントが届かない投稿を閉じる見回り。server の再起動と、SSE の切断中の解決がこれに当たる。
-  const orphanTimer = setInterval(() => {
-    const now = Temporal.Now.instant();
-    approvals.expire(now);
-    questions.expire(now);
-  }, ORPHAN_SWEEP_MS);
-  orphanTimer.unref();
-  const state = createEventState();
-  const schedulerBridge = createSchedulerBridge({
-    api,
-    idPrefix: config.idPrefix,
-    guildId: config.guildId,
-    schedulers: () => settings.schedulers,
-    conversations: () => settings.conversations,
-    sender,
-    lookupPlace,
-    queue: createSerialQueue(),
-    notify: (id, notice) => notifyFailure(id, notice),
-    logger,
-    templateVars,
+    answers: createAnswerApi(api),
     speakers,
   });
-  const taskBridge = createTaskBridge({
-    api,
-    idPrefix: config.idPrefix,
-    guildId: config.guildId,
-    tasks: () => settings.tasks,
-    sender,
-    lookupPlace,
-    queue: createSerialQueue(),
+  const { poster, typing, approvals, questions } = output;
+  const bridges = createBridges({
+    config,
     logger,
-    templateVars,
+    api,
+    store,
+    speakers,
+    output,
   });
+  const voiceWiring = createVoiceWiring({
+    config,
+    logger,
+    client,
+    store,
+    poster,
+    bridge: bridges.input,
+  });
+  const { voice, speaker } = voiceWiring;
+  const state = createEventState();
+  const handlers = createBotHandlers({
+    allowed: { guildId: config.guildId, userIds: config.userIds },
+    logger,
+    client,
+    slash: createSlash({
+      config,
+      logger,
+      store,
+      state,
+      schedulerApi,
+      bridges,
+      voice,
+      // lifecycle は後で作る。shutdown は function 宣言なので参照できる。
+      restart: () => {
+        logger.info("slash command で再起動する。");
+        process.exitCode = 1;
+        shutdown();
+      },
+    }),
+    pending: output,
+    send: bridges.input.send,
+    voiceFollow: voiceWiring.voiceFollow,
+  });
+  setUpOnReady(client, config.guildId, logger, voiceWiring.syncVoice);
+  const orphanTimer = startOrphanSweep(approvals, questions);
 
   const watchAbort = new AbortController();
 
@@ -550,92 +139,17 @@ async function run(config: Config) {
       subscribeEvents({
         url: eventsUrl.toString(),
         logger,
-        handler: {
-          onOpen: () => {
-            // 待っている状態は接続ごとに捨てる。server が接続の直後に流し直す。
-            state.reset();
-            // 再接続のたびにも、手元の設定を server と揃え直す (起動時の 1 回とは別)。
-            syncToServer();
-            logger.info("イベントを購読した。");
-          },
-          onClose: () => typing.stopAll(),
-          onEvent: (event) => {
-            logger.debug("イベントを受け取った。", {
-              "todaimori.event.type": event.type,
-            });
-            let duplicate = false;
-            try {
-              ({ duplicate } = state.apply(event));
-              if (duplicate) {
-                // input と答えは載せない。種別と ID だけを出す。
-                logger.debug("再現のイベントを重複として扱った。", {
-                  "todaimori.event.type": event.type,
-                  "todaimori.approval.id":
-                    event.type === "approval.requested"
-                      ? event.approval.id
-                      : undefined,
-                  "todaimori.question.id":
-                    event.type === "question.requested"
-                      ? event.question.id
-                      : undefined,
-                });
-              }
-            } catch (error) {
-              // 状態の更新の失敗で投稿を止めない。
-              logger.error("イベントを状態へ反映できなかった。", {
-                err: error,
-                "todaimori.event.type": event.type,
-              });
-            }
-            try {
-              typing.onEvent(event);
-            } catch (error) {
-              // 入力中の表示の失敗で投稿を止めない。
-              logger.error("イベントを入力中の表示へ反映できなかった。", {
-                err: error,
-                "todaimori.event.type": event.type,
-              });
-            }
-            // 状態に idle を当ててから bridge に渡す。
-            schedulerBridge.onEvent(event);
-            taskBridge.onEvent(event);
-            // bot のいる VC の会話の応答だけを読み上げる。
-            let decision: SpokenDecision = {
-              sentences: [],
-              voicevox: null,
-              started: false,
-              skipPost: false,
-              results: [],
-            };
-            // bot のいる VC とその設定は 1 回だけ引き、判定と読み上げで使い回す。
-            try {
-              const voiceChannelId = voice.currentChannelId();
-              const voiceSettings =
-                voiceChannelId === null
-                  ? null
-                  : resolveVoice(settings.conversations, voiceChannelId);
-              decision = responder.onEvent({
-                event,
-                ttsEnabled: speaker !== null,
-                channelId: voiceChannelId,
-                idPrefix: config.idPrefix,
-                // VC にいなければ何も読まないので、値は使われない。
-                response: voiceSettings?.chat.response ?? true,
-                voicevox: voiceSettings?.voicevox ?? null,
-              });
-            } catch (error) {
-              // 読み上げの判定の失敗で投稿を止めない。
-              logger.error("イベントを読み上げへ渡せなかった。", {
-                err: error,
-                "todaimori.event.type": event.type,
-              });
-            }
-            readAloudAndPost({ logger, speaker, poster }, event, decision);
-            speakers.onEvent(event);
-            approvals.onEvent(event, { duplicate });
-            questions.onEvent(event, { duplicate });
-          },
-        },
+        handler: createEventsHandler({
+          logger,
+          idPrefix: config.idPrefix,
+          store,
+          state,
+          speakers,
+          bridges,
+          voice: voiceWiring,
+          output,
+          syncToServer: settingsSync.syncToServer,
+        }),
       }),
     drain: () => {
       clearInterval(orphanTimer);
@@ -668,7 +182,7 @@ async function run(config: Config) {
     dir: config.configDir,
     signal: watchAbort.signal,
     debounceMs: WATCH_DEBOUNCE_MS,
-    onChange: runReload,
+    onChange: settingsSync.runReload,
     logger,
   }).then((stopped) => {
     if (stopped === undefined) {
