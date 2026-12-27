@@ -58,6 +58,24 @@ export function createVoicePlayer(
   };
 }
 
+// entersState を、ms の上限と signal の両方で打ち切れるようにする。entersState が受けるのは片方だけである。
+// AbortSignal.timeout() は timer を消せないので使わない。
+async function withTimeout(
+  ms: number,
+  signal: AbortSignal,
+  wait: (signal: AbortSignal) => Promise<unknown>,
+): Promise<void> {
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), ms);
+  try {
+    await wait(AbortSignal.any([signal, timeout.signal]));
+  } finally {
+    clearTimeout(timer);
+    // race で負けた側の待ちの listener を外す。
+    timeout.abort();
+  }
+}
+
 export function discordVoiceAdapter(
   client: Client,
   guildId: string,
@@ -103,26 +121,28 @@ export function discordVoiceAdapter(
         debug: true,
       });
     },
-    waitReady: async (connection) => {
-      await entersState(
-        connection as VoiceConnection,
-        VoiceConnectionStatus.Ready,
-        30_000,
-      );
-    },
-    waitReconnect: async (connection) => {
-      await Promise.race([
+    waitReady: (connection, signal) =>
+      withTimeout(30_000, signal, (aborted) =>
         entersState(
           connection as VoiceConnection,
-          VoiceConnectionStatus.Signalling,
-          5_000,
+          VoiceConnectionStatus.Ready,
+          aborted,
         ),
-        entersState(
-          connection as VoiceConnection,
-          VoiceConnectionStatus.Connecting,
-          5_000,
-        ),
-      ]);
-    },
+      ),
+    waitReconnect: (connection, signal) =>
+      withTimeout(5_000, signal, (aborted) =>
+        Promise.race([
+          entersState(
+            connection as VoiceConnection,
+            VoiceConnectionStatus.Signalling,
+            aborted,
+          ),
+          entersState(
+            connection as VoiceConnection,
+            VoiceConnectionStatus.Connecting,
+            aborted,
+          ),
+        ]),
+      ),
   };
 }

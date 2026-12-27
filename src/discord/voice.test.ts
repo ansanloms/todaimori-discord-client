@@ -42,8 +42,14 @@ class FakeConnection extends EventEmitter {
 
 function setup(options: {
   channels?: Record<string, string>;
-  waitReady?: (connection: FakeConnection) => Promise<void>;
-  waitReconnect?: (connection: FakeConnection) => Promise<void>;
+  waitReady?: (
+    connection: FakeConnection,
+    signal: AbortSignal,
+  ) => Promise<void>;
+  waitReconnect?: (
+    connection: FakeConnection,
+    signal: AbortSignal,
+  ) => Promise<void>;
   connect?: (channelId: string) => void;
   onEnded?: (ready: boolean) => void;
 }) {
@@ -83,14 +89,16 @@ function setup(options: {
       connections.push(connection);
       return connection as VoiceConnectionLike;
     },
-    waitReady: async (connection) => {
+    waitReady: async (connection, signal) => {
       await (options.waitReady ?? (async () => {}))(
         connection as unknown as FakeConnection,
+        signal,
       );
     },
-    waitReconnect: async (connection) => {
+    waitReconnect: async (connection, signal) => {
       await (options.waitReconnect ?? (async () => {}))(
         connection as unknown as FakeConnection,
+        signal,
       );
     },
   });
@@ -296,10 +304,92 @@ test("error は listener が受け、error ログを出す", async () => {
   expect(linesOf("error").length).toBe(1);
 });
 
-test("destroy は接続を閉じる。接続が無ければ何もしない", async () => {
+test.each([
+  {
+    later: "解決",
+    settle: (ready: PromiseWithResolvers<void>) => ready.resolve(),
+  },
+  {
+    later: "失敗",
+    settle: (ready: PromiseWithResolvers<void>) =>
+      ready.reject(new Error("timeout")),
+  },
+])(
+  "destroy は join の Ready 待ちを打ち切る。join は Ready 待ちが後で$laterしても解決せず、error ログを出さない",
+  async ({ settle }) => {
+    const ready = Promise.withResolvers<void>();
+    const { voice, connections, linesOf } = setup({
+      channels: { u1: "vc-1" },
+      waitReady: () => ready.promise,
+    });
+    const results: unknown[] = [];
+    void voice.join("u1").then((result) => results.push(result));
+    // join の後ろに並んだ join も解決しない。
+    void voice.join("u1").then((result) => results.push(result));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    await voice.destroy();
+    expect(connections[0].destroyCount).toBe(1);
+
+    settle(ready);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(results).toStrictEqual([]);
+    expect(connections.length).toBe(1);
+    expect(linesOf("error")).toStrictEqual([]);
+    expect(voice.currentChannelId()).toBe(null);
+  },
+);
+
+test("destroy の後の join は接続せず、解決しない", async () => {
   const { voice, connections } = setup({ channels: { u1: "vc-1" } });
   await voice.destroy();
+  const results: unknown[] = [];
+  void voice.join("u1").then((result) => results.push(result));
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(connections.length).toBe(0);
+  expect(results).toStrictEqual([]);
+});
+
+test("打ち切った join の後ろに並んだ leave は解決しない", async () => {
+  const { voice } = setup({
+    channels: { u1: "vc-1" },
+    waitReady: (_connection, signal) =>
+      new Promise<void>((_, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("aborted")));
+      }),
+  });
+  const results: unknown[] = [];
+  void voice.join("u1").then((result) => results.push(result));
+  void voice.leave().then((result) => results.push(result));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  await voice.destroy();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(results).toStrictEqual([]);
+});
+
+test("destroy は waitReady と waitReconnect に渡した signal を abort する", async () => {
+  const signals: AbortSignal[] = [];
+  const keep = async (_connection: unknown, signal: AbortSignal) => {
+    signals.push(signal);
+  };
+  const { voice, connections } = setup({
+    channels: { u1: "vc-1" },
+    waitReady: keep,
+    waitReconnect: keep,
+  });
   await voice.join("u1");
+  connections[0].emit("disconnected");
+  expect(signals.map((signal) => signal.aborted)).toStrictEqual([false, false]);
+
+  await voice.destroy();
+  expect(signals.map((signal) => signal.aborted)).toStrictEqual([true, true]);
+});
+
+test("destroy は接続を閉じる。接続が無ければ何もしない", async () => {
+  const { voice, connections } = setup({ channels: { u1: "vc-1" } });
+  await voice.join("u1");
+  await voice.destroy();
   await voice.destroy();
   expect(connections[0].destroyCount).toBe(1);
 });
