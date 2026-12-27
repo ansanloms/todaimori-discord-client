@@ -39,7 +39,7 @@ function delta(text: string) {
   } as unknown as ServerEvent;
 }
 
-// main.ts と同じく、判定の結果を readAloudAndPost に渡す。
+// eventsHandler.ts と同じく、判定の結果を readAloudAndPost に渡す。
 function setup(
   options: {
     synthesize?: (text: string) => Promise<Buffer | null>;

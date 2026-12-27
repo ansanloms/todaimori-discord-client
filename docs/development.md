@@ -9,7 +9,7 @@
 - 規則 3: `src/server/` は `src/discord/` と `src/bridge/` を import しない。
 - 規則 4: `src/discord/` が `src/server/` と `src/bridge/` を import してよいのは `import type` だけ。
 - 規則 5: `src/bridge/` が `src/discord/` を import してよいのは `import type` だけ。
-- 規則 6: `src/main.ts` は全ディレクトリを配線する。規則 1・2 は `src/main.ts` にも掛かる。
+- 規則 6: `src/` 直下のファイル (`main.ts`、`*Wiring.ts` 等) は全ディレクトリを配線する。規則 1・2 は `src/` 直下にも掛かる。
 - 規則 7: `src/settings/` は `src/discord/`・`src/server/`・`src/bridge/` を import しない。
 
 動的な `import()` は `no-restricted-imports` が検査できないため、`src/` 全体で禁止している。
