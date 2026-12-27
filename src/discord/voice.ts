@@ -67,10 +67,16 @@ export type VoiceDeps = {
   // 実行者がいる VC の ID。いなければ null。
   userChannel: (userId: string) => string | null;
   connect: (channelId: string) => VoiceConnectionLike;
-  // Ready になるまで待つ。ならなければ reject する。
-  waitReady: (connection: VoiceConnectionLike) => Promise<void>;
-  // Signalling か Connecting へ遷移するまで待つ。遷移しなければ reject する。
-  waitReconnect: (connection: VoiceConnectionLike) => Promise<void>;
+  // Ready になるまで待つ。ならないか、signal が abort されれば reject する。
+  waitReady: (
+    connection: VoiceConnectionLike,
+    signal: AbortSignal,
+  ) => Promise<void>;
+  // Signalling か Connecting へ遷移するまで待つ。遷移しないか、signal が abort されれば reject する。
+  waitReconnect: (
+    connection: VoiceConnectionLike,
+    signal: AbortSignal,
+  ) => Promise<void>;
 };
 
 export type Voice = {
@@ -82,7 +88,7 @@ export type Voice = {
   halt: () => void;
   // bot が今いる VC の ID。いなければ null。
   currentChannelId: () => string | null;
-  // 終了処理用。接続があれば閉じる。
+  // 終了処理用。進行中の join を待たずに、接続があれば閉じる。以後の join は接続せず、進行中の join とともに解決しない。
   destroy: () => Promise<void>;
 };
 
@@ -94,6 +100,10 @@ export function createVoice(deps: VoiceDeps): Voice {
   const serial = createSerial();
   // Ready になった接続の再生の口。
   const players = new WeakMap<VoiceConnectionLike, VoicePlayerLike>();
+  // destroy() で abort し、接続の遷移の待ちを打ち切る。待ちの timer が残ると、process の終了が遅れる。
+  const closing = new AbortController();
+  // 終了で打ち切った join が返す。結果を返すと、呼び出し元が Discord への返信やログに失敗として出すので、解決しない。
+  const abandoned = new Promise<never>(() => {});
 
   // 許可ユーザの発話を stream 1 本ごとに貯め、終わったら 1 発話として渡す。
   // 受信の行の数が 0 は、届いたが復号できなかった発話を表す (DAVE の復号の失敗は stream に流れない)。
@@ -197,6 +207,9 @@ export function createVoice(deps: VoiceDeps): Voice {
   };
 
   const join = async (userId: string): Promise<JoinResult> => {
+    if (closing.signal.aborted) {
+      return abandoned;
+    }
     const channelId = deps.userChannel(userId);
     if (channelId === null) {
       return "not_in_voice";
@@ -239,7 +252,7 @@ export function createVoice(deps: VoiceDeps): Voice {
     // Disconnected は 4014 のほか、bot の移動や voice server の入れ替えでも起きる。
     // 移動と入れ替えは待てば再接続へ遷移するので、遷移しなかったときだけ閉じる。
     connection.on("disconnected", () => {
-      deps.waitReconnect(connection).catch(() => {
+      deps.waitReconnect(connection, closing.signal).catch(() => {
         // 待つ間に leave や join で destroy されていれば、何もしない。
         if (connection.state.status === "destroyed") {
           return;
@@ -256,8 +269,11 @@ export function createVoice(deps: VoiceDeps): Voice {
     });
     current = { channelId, connection };
     try {
-      await deps.waitReady(connection);
+      await deps.waitReady(connection, closing.signal);
     } catch (error) {
+      if (closing.signal.aborted) {
+        return abandoned;
+      }
       if (current?.connection === connection) {
         current = null;
       }
@@ -267,6 +283,9 @@ export function createVoice(deps: VoiceDeps): Voice {
         "todaimori.discord.channel.id": channelId,
       });
       return "failed";
+    }
+    if (closing.signal.aborted) {
+      return abandoned;
     }
     players.set(connection, deps.createPlayer(connection));
     receive(connection, channelId);
@@ -288,7 +307,9 @@ export function createVoice(deps: VoiceDeps): Voice {
     return "left";
   };
 
+  // 直列の待ち行列に並ばない。並ぶと、join の Ready 待ち (最大 30 秒) が終わるまで終了できない。
   const destroy = async (): Promise<void> => {
+    closing.abort();
     if (current === null) {
       return;
     }
@@ -313,6 +334,6 @@ export function createVoice(deps: VoiceDeps): Voice {
     },
     join: (userId) => serial(() => join(userId)),
     leave: () => serial(leave),
-    destroy: () => serial(destroy),
+    destroy,
   };
 }

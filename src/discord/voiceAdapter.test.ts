@@ -1,8 +1,10 @@
-import { expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
+import { expect, jest, onTestFinished, test } from "bun:test";
 import { AudioPlayerStatus } from "@discordjs/voice";
 import type { AudioPlayer, VoiceConnection } from "@discordjs/voice";
+import type { Client } from "discord.js";
 import { recordingLogger } from "../testing/logger.ts";
-import { createVoicePlayer } from "./voiceAdapter.ts";
+import { createVoicePlayer, discordVoiceAdapter } from "./voiceAdapter.ts";
 
 type Listener = (...args: unknown[]) => void;
 
@@ -93,3 +95,62 @@ test("halt は player を強制で止める", () => {
   voicePlayer.halt();
   expect(stopped).toStrictEqual([true]);
 });
+
+// 遷移しない接続に対する待ち。timer は偽の時計に置く。
+function waiting(name: "waitReady" | "waitReconnect") {
+  jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void jest.useRealTimers());
+  const adapter = discordVoiceAdapter(
+    {} as Client,
+    "guild-1",
+    recordingLogger(),
+  );
+  const connection = Object.assign(new EventEmitter(), {
+    state: { status: "connecting-not-yet" },
+    joinConfig: { channelId: null },
+    receiver: { speaking: new EventEmitter() },
+    destroy() {},
+  });
+  const closing = new AbortController();
+  const result = adapter[name](connection, closing.signal).then(
+    () => "resolved",
+    () => "rejected",
+  );
+  return { connection, closing, result };
+}
+
+test("waitReconnect は片方の状態へ遷移したら、もう片方の待ちの listener を残さない", async () => {
+  const { connection, result } = waiting("waitReconnect");
+  connection.emit("signalling");
+  expect(await result).toBe("resolved");
+  expect(connection.listenerCount("connecting")).toBe(0);
+});
+
+test.each([
+  { name: "waitReady", ms: 30_000 },
+  { name: "waitReconnect", ms: 5_000 },
+] as const)("$name は $ms ms で reject する", async ({ name, ms }) => {
+  const { result } = waiting(name);
+  let settled = false;
+  void result.then(() => {
+    settled = true;
+  });
+  jest.advanceTimersByTime(ms - 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(settled).toBe(false);
+
+  jest.advanceTimersByTime(1);
+  expect(await result).toBe("rejected");
+});
+
+test.each(["waitReady", "waitReconnect"] as const)(
+  "%s は signal の abort で reject し、timer を残さない",
+  async (name) => {
+    const { closing, result } = waiting(name);
+    expect(jest.getTimerCount()).toBe(1);
+
+    closing.abort();
+    expect(await result).toBe("rejected");
+    expect(jest.getTimerCount()).toBe(0);
+  },
+);
