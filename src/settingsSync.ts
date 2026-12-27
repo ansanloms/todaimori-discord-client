@@ -2,7 +2,7 @@
 import type { Config } from "./config.ts";
 import type { Logger } from "./logging/logging.ts";
 import { createReloader } from "./reload.ts";
-import { writeReloadStatus } from "./reload-status.ts";
+import { writeReloadStatus } from "./reloadStatus.ts";
 import { type SchedulerApi, syncSchedulers } from "./server/schedulers.ts";
 import { loadSettings } from "./settings/load.ts";
 import type { Settings } from "./settings/load.ts";

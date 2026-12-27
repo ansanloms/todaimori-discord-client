@@ -13,7 +13,7 @@ import { createQuestions } from "./questions.ts";
 import type { Questions } from "./questions.ts";
 import { routeConversation } from "./route.ts";
 import type { Speakers } from "./speakers.ts";
-import { discordTemplateVars } from "./template-vars.ts";
+import { discordTemplateVars } from "./templateVars.ts";
 import { createTyping } from "./typing.ts";
 
 // 期限を過ぎた承認・質問の投稿を見回る間隔。

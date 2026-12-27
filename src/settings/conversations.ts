@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { messageOf } from "../error-message.ts";
+import { messageOf } from "../errorMessage.ts";
 import { Checker } from "./checker.ts";
 import { DISCORD_ID_PATTERN } from "./discordId.ts";
 import { EXTENSION, GENERAL_FILE_NAME, readMarkdown } from "./files.ts";

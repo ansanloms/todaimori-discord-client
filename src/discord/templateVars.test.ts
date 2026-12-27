@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { discordTemplateVars } from "./template-vars.ts";
+import { discordTemplateVars } from "./templateVars.ts";
 import { recordingLogger } from "../testing/logger.ts";
 
 // 偽の Client。channels は cache から id で引く。fetch は呼ばれたら失敗させる。

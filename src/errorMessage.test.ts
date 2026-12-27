@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { messageOf } from "./error-message.ts";
+import { messageOf } from "./errorMessage.ts";
 
 test("Error は message を返す", () => {
   expect(messageOf(new Error("失敗"))).toBe("失敗");

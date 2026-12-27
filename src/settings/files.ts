@@ -1,6 +1,6 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { messageOf } from "../error-message.ts";
+import { messageOf } from "../errorMessage.ts";
 import { parseFrontmatter, splitFrontmatter } from "./frontmatter.ts";
 
 export const EXTENSION = ".md";

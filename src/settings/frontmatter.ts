@@ -1,5 +1,5 @@
 import { parse } from "yaml";
-import { messageOf } from "../error-message.ts";
+import { messageOf } from "../errorMessage.ts";
 
 export type SplitResult = { frontmatter: string | null; body: string };
 

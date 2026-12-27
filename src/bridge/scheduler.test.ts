@@ -5,7 +5,7 @@ import { createSender } from "./send.ts";
 import type { Notice } from "../discord/notice.ts";
 import type { PlaceLookup } from "../discord/place.ts";
 import type { SerialQueue } from "../discord/queue.ts";
-import type { TemplateVars } from "../discord/template-vars.ts";
+import type { TemplateVars } from "../discord/templateVars.ts";
 import { createApi } from "../server/api.ts";
 import type {
   PermissionMode,
