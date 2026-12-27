@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import type { Approval, Question } from "../server/state.ts";
 
 // 質問ごとの入力中の答え。添字は `options` の位置。`text` は空文字が「無し」。
@@ -50,7 +49,9 @@ function serverId(entry: PendingEntry | NewPendingEntry): string {
 export function createPendingTable(
   options: PendingTableOptions = {},
 ): PendingTable {
-  const randomKey = options.randomKey ?? (() => randomBytes(4).toString("hex"));
+  const randomKey =
+    options.randomKey ??
+    (() => crypto.getRandomValues(new Uint8Array(4)).toHex());
   const entries = new Map<string, PendingEntry>();
   // 種別ごとに分ける。承認と質問で server の id の名前空間が別なため。
   const serverIds = new Map<PendingEntry["kind"], Map<string, string>>();

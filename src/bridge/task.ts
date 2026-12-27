@@ -162,16 +162,9 @@ export function createTaskBridge(options: TaskBridgeOptions): TaskBridge {
       }
     };
     return new Promise<TaskRunResult>((resolve) => {
-      const accepted = queue.push(id, async () => {
+      queue.push(id, async () => {
         resolve(await execute());
       });
-      if (!accepted) {
-        logger.error("task を受け付けられなかった。", {
-          ...attributes,
-          "todaimori.conversation.id": id,
-        });
-        resolve({ kind: "send", reason: "終了処理中のため送れない。" });
-      }
     });
   };
 

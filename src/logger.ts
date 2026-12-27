@@ -7,7 +7,7 @@
 // - todaimori.exception.properties には、許可した名前 (code・status・errno・syscall・method) の string か有限の number だけを載せる。
 //   discord.js の DiscordAPIError のように、要求の body や URL (interaction の token を含む) を property に持つ例外が在り、本文を DEBUG 以外に出さない規約に反するため。
 // - Error でない値 (cause・errors の要素・err・段数や個数の上限を超えた分) は、中身を開かず String(value) にする。object が持つ header や body を出さないため。
-// - 直列化・emit・初期化が失敗したら、行を捨てずに、失敗の理由 (todaimori.log.failure_message) だけを持つ ERROR の行を代わりに出す。旧実装が logError の行を出していた性質を保つため。
+// - 直列化・emit・初期化が失敗したら、行を捨てずに、失敗の理由 (todaimori.log.failure_message) だけを持つ ERROR の行を代わりに出す。失敗が起きたことを出力に残すため。
 //
 // 注意: @opentelemetry/otlp-transformer は README に internal use only・experimental と明記されている。0.x の更新で壊れうる。
 // JS には、OTLP の JSON を stdout へ出す公式の exporter がまだ無い (open-telemetry/opentelemetry-js#7228 が追加を提案している)。

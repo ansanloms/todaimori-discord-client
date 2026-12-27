@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { DISCORD_ID_PATTERN } from "./discordId.ts";
 
 const SCHEDULER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_:-]*$/;
@@ -17,7 +16,7 @@ const RUN_ID_PATTERN =
 
 // 一時的な会話 (定期実行と task) の、1 回の実行を区別する ID の部品。
 export function newRunId(): string {
-  return randomUUID();
+  return crypto.randomUUID();
 }
 
 // 一時的な会話の ID `<接頭辞>:<tag>:<runId>:<channel>:<名前>` の組み立て。定期実行 (sched) と task が共有する。

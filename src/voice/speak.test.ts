@@ -61,13 +61,13 @@ function setup(
   };
 }
 
-test("応答の全部の文を、speak に渡した voicevox で合成する", async () => {
+test("積んだ文は、enqueue に渡した voicevox で合成する", async () => {
   const { speaker, voicevoxes, plays } = setup();
   const first = { ...VOICEVOX, speaker: 8 };
   const second = { ...VOICEVOX, speaker: 1 };
 
-  speaker.speak("一。二。", first);
-  speaker.speak("三。", second);
+  speaker.enqueue(["一。", "二。"], first);
+  speaker.enqueue(["三。"], second);
   await tick();
   plays[0].done();
   await tick();
@@ -80,7 +80,7 @@ test("応答の全部の文を、speak に渡した voicevox で合成する", a
 test("文ごとに元の順で再生し、次の文は再生中に合成を始める", async () => {
   const { speaker, synthesized, plays } = setup();
 
-  speaker.speak("一。二。三。", VOICEVOX);
+  speaker.enqueue(["一。", "二。", "三。"], VOICEVOX);
   await tick();
   expect(synthesized).toStrictEqual(["一。", "二。"]);
   expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。"]);
@@ -107,7 +107,7 @@ test("合成の結果が空の文は飛ばす", async () => {
       text === "二。" ? Buffer.alloc(0) : Buffer.from(text),
   });
 
-  speaker.speak("一。二。三。", VOICEVOX);
+  speaker.enqueue(["一。", "二。", "三。"], VOICEVOX);
   await tick();
   plays[0].done();
   await tick();
@@ -115,38 +115,25 @@ test("合成の結果が空の文は飛ばす", async () => {
   expect(plays.map((p) => p.pcm)).toStrictEqual(["一。", "三。"]);
 });
 
-test("重ねて呼ばれた speak は前の分の後ろに並ぶ", async () => {
-  const { speaker, plays } = setup();
-
-  speaker.speak("一。", VOICEVOX);
-  speaker.speak("二。", VOICEVOX);
-  await tick();
-  expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。"]);
-
-  plays[0].done();
-  await tick();
-  expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。", "pcm:二。"]);
-});
-
 test("stop は halt を呼び、残りと並んでいる分を再生しない", async () => {
   const { speaker, plays, halts, byLevel } = setup();
 
-  speaker.speak("一。二。", VOICEVOX);
-  speaker.speak("三。", VOICEVOX);
+  speaker.enqueue(["一。", "二。"], VOICEVOX);
+  speaker.enqueue(["三。"], VOICEVOX);
   await tick();
   speaker.stop();
   await tick();
 
   expect(halts()).toBe(1);
   expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。"]);
-  expect(byLevel("INFO").length).toBe(3);
+  expect(byLevel("INFO").length).toBe(1);
 });
 
 test("stop の前に始まった合成が終わっても再生しない", async () => {
   const gate = deferred<Buffer>();
   const { speaker, plays } = setup({ synthesize: () => gate.promise });
 
-  speaker.speak("一。", VOICEVOX);
+  speaker.enqueue(["一。"], VOICEVOX);
   await tick();
   speaker.stop();
   gate.resolve(Buffer.from("遅れた"));
@@ -155,27 +142,20 @@ test("stop の前に始まった合成が終わっても再生しない", async 
   expect(plays.length).toBe(0);
 });
 
-test("stop の後の speak は再生される", async () => {
-  const { speaker, plays } = setup();
-
-  speaker.speak("一。", VOICEVOX);
-  await tick();
-  speaker.stop();
-  speaker.speak("二。", VOICEVOX);
-  await tick();
-
-  expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。", "pcm:二。"]);
-});
-
 test("止めるものが無い stop は止めたログを出さない。文そのものはログに出さない", async () => {
   const { speaker, plays, byLevel } = setup();
 
   speaker.stop();
   expect(byLevel("INFO").length).toBe(0);
 
-  speaker.speak("秘密の文。", VOICEVOX);
+  speaker.enqueue(["秘密の文。"], VOICEVOX);
   await tick();
   plays[0].done();
+  await tick();
+  speaker.stop();
+  expect(byLevel("INFO").length).toBe(0);
+
+  speaker.enqueue(["秘密の文。"], VOICEVOX);
   await tick();
   speaker.stop();
 
@@ -184,27 +164,27 @@ test("止めるものが無い stop は止めたログを出さない。文そ�
   expect(!JSON.stringify(infos).includes("秘密")).toBe(true);
 });
 
-test("読む文が無ければ何もしない", async () => {
+test("空の配列を積んでも何もしない", async () => {
   const { speaker, synthesized, byLevel } = setup();
 
-  speaker.speak("https://example.com", VOICEVOX);
+  speaker.enqueue([], VOICEVOX);
   await tick();
 
   expect(synthesized.length).toBe(0);
   expect(byLevel("INFO").length).toBe(0);
 });
 
-test("合成が返らないまま stop しても、次の speak は古い合成の完了を待たずに始まる", async () => {
+test("合成が返らないまま stop しても、次の enqueue は古い合成の完了を待たずに始まる", async () => {
   const stuck = deferred<Buffer>();
   const { speaker, synthesized, plays } = setup({
     synthesize: (text) =>
       text === "古い。" ? stuck.promise : Promise.resolve(Buffer.from(text)),
   });
 
-  speaker.speak("古い。", VOICEVOX);
+  speaker.enqueue(["古い。"], VOICEVOX);
   await tick();
   speaker.stop();
-  speaker.speak("新しい。", VOICEVOX);
+  speaker.enqueue(["新しい。"], VOICEVOX);
   await tick();
   expect(synthesized).toStrictEqual(["古い。", "新しい。"]);
   expect(plays.map((p) => p.pcm)).toStrictEqual(["新しい。"]);
@@ -271,4 +251,16 @@ test("enqueue の後の stop は待ちを捨て、その後に積んだ文は再
   speaker.enqueue(["三。"], VOICEVOX);
   await tick();
   expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。", "pcm:三。"]);
+});
+
+test("再生中に stop して待たずに積んだ文も再生される", async () => {
+  const { speaker, plays } = setup();
+
+  speaker.enqueue(["一。"], VOICEVOX);
+  await tick();
+  speaker.stop();
+  speaker.enqueue(["二。"], VOICEVOX);
+  await tick();
+
+  expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。", "pcm:二。"]);
 });
