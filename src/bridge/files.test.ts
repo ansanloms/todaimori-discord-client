@@ -43,7 +43,7 @@ const image = (
       background: { r: 200, g: 30, b: 30 },
     },
   })
-    [format]()
+    .toFormat(format)
     .toBuffer();
 
 const ok = (bytes: Uint8Array) => () => new Response(bytes, { status: 200 });

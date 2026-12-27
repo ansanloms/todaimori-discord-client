@@ -66,7 +66,6 @@ export async function watchConfig(
   } finally {
     if (timer !== undefined) {
       clearTimeout(timer);
-      timer = undefined;
     }
   }
   return signal.aborted ? undefined : { stopped: true };

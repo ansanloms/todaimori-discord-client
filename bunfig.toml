@@ -5,3 +5,82 @@ env = false
 exact = true
 ignoreScripts = true
 minimumReleaseAge = 604800
+
+[fmt]
+printWidth = 80
+ignorePatterns = [".claude/"]
+sortPackageJson = true
+
+[lint]
+ignorePatterns = [".claude/"]
+
+[lint.rules]
+curly = "error"
+no-console = "error"
+prefer-const = "error"
+"@typescript-eslint/no-unused-vars" = "error"
+"@typescript-eslint/no-explicit-any" = "error"
+no-restricted-globals = [
+  "error",
+  { name = "Date", message = "Date は使わない。時刻は Temporal を使う。" },
+]
+no-restricted-properties = [
+  "error",
+  { object = "globalThis", property = "Date", message = "Date は使わない。時刻は Temporal を使う。" },
+]
+"@typescript-eslint/no-restricted-types" = [
+  "error",
+  { types = { Date = { message = "Date は使わない。時刻は Temporal を使う。" } } },
+]
+no-restricted-imports = [
+  "error",
+  { paths = [{ name = "discord.js", message = "規則 1 違反。discord.js を import してよいのは src/discord/ だけ。docs/development.md を見る。" }, { name = "@ansanloms/todaimori-server", message = "規則 2 違反。@ansanloms/todaimori-server を import してよいのは src/server/ だけ。型は src/server/events.ts 経由で使う。docs/development.md を見る。" }], patterns = [{ regex = '^(@ansanloms/todaimori-server|discord\.js)/', message = "規則 1・2 違反。discord.js は src/discord/、@ansanloms/todaimori-server は src/server/ だけが import してよい。docs/development.md を見る。" }] },
+]
+no-restricted-syntax = [
+  "error",
+  { selector = "ImportExpression", message = "動的な import() は使わない。層ごとの import 規則 (no-restricted-imports) が検査できないため。docs/development.md を見る。" },
+]
+
+[[lint.overrides]]
+files = ["**/*.test.ts"]
+
+[lint.overrides.rules]
+"@typescript-eslint/no-explicit-any" = "off"
+
+[[lint.overrides]]
+files = ["src/discord/**"]
+
+[lint.overrides.rules]
+"@typescript-eslint/no-import-type-side-effects" = "error"
+no-restricted-imports = [
+  "error",
+  { paths = [{ name = "@ansanloms/todaimori-server", message = "規則 2 違反。@ansanloms/todaimori-server を import してよいのは src/server/ だけ。型は src/server/events.ts 経由で使う。docs/development.md を見る。" }], patterns = [{ regex = "^@ansanloms/todaimori-server/", message = "規則 2 違反。型は src/server/events.ts 経由で使う。docs/development.md を見る。" }, { regex = '^(\.\./)+server/', message = "規則 4 違反。src/discord/ が src/server/ を import してよいのは import type だけ。docs/development.md を見る。", allowTypeImports = true }, { regex = '^(\.\./)+bridge/', message = "規則 4 違反。src/discord/ が src/bridge/ を import してよいのは import type だけ。docs/development.md を見る。", allowTypeImports = true }] },
+]
+
+[[lint.overrides]]
+files = ["src/server/**"]
+
+[lint.overrides.rules]
+no-restricted-imports = [
+  "error",
+  { paths = [{ name = "discord.js", message = "規則 1 違反。discord.js を import してよいのは src/discord/ だけ。docs/development.md を見る。" }], patterns = [{ regex = '^discord\.js/', message = "規則 1 違反。discord.js を import してよいのは src/discord/ だけ。docs/development.md を見る。" }, { regex = '^(\.\./)+discord/', message = "規則 3 違反。src/server/ は src/discord/ を import しない。docs/development.md を見る。" }, { regex = '^(\.\./)+bridge/', message = "規則 3 違反。src/server/ は src/bridge/ を import しない。docs/development.md を見る。" }] },
+]
+
+[[lint.overrides]]
+files = ["src/bridge/**"]
+
+[lint.overrides.rules]
+"@typescript-eslint/no-import-type-side-effects" = "error"
+no-restricted-imports = [
+  "error",
+  { paths = [{ name = "discord.js", message = "規則 1 違反。discord.js を import してよいのは src/discord/ だけ。docs/development.md を見る。" }, { name = "@ansanloms/todaimori-server", message = "規則 2 違反。@ansanloms/todaimori-server を import してよいのは src/server/ だけ。型は src/server/events.ts 経由で使う。docs/development.md を見る。" }], patterns = [{ regex = '^(@ansanloms/todaimori-server|discord\.js)/', message = "規則 1・2 違反。docs/development.md を見る。" }, { regex = '^(\.\./)+discord/', message = "規則 5 違反。src/bridge/ が src/discord/ を import してよいのは import type だけ。docs/development.md を見る。", allowTypeImports = true }] },
+]
+
+[[lint.overrides]]
+files = ["src/settings/**"]
+
+[lint.overrides.rules]
+no-restricted-imports = [
+  "error",
+  { paths = [{ name = "discord.js", message = "規則 1 違反。discord.js を import してよいのは src/discord/ だけ。docs/development.md を見る。" }, { name = "@ansanloms/todaimori-server", message = "規則 2 違反。@ansanloms/todaimori-server を import してよいのは src/server/ だけ。型は src/server/events.ts 経由で使う。docs/development.md を見る。" }], patterns = [{ regex = '^(@ansanloms/todaimori-server|discord\.js)/', message = "規則 1・2 違反。discord.js は src/discord/、@ansanloms/todaimori-server は src/server/ だけが import してよい。docs/development.md を見る。" }, { regex = '^(\.\./)+(discord|server|bridge)/', message = "規則 7 違反。src/settings/ は src/discord/・src/server/・src/bridge/ を import しない。docs/development.md を見る。" }] },
+]
