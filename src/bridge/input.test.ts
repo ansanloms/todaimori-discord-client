@@ -455,7 +455,7 @@ test("落とした添付の一部があれば、落とした分だけの添付�
 
   expect(notices.length).toBe(1);
   expect(notices[0]?.id).toBe("d:chan-1");
-  expect(notices[0]?.notice).toStrictEqual<unknown>({
+  expect(notices[0]?.notice).toStrictEqual({
     kind: "dropped",
     files: [
       {

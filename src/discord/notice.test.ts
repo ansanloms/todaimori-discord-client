@@ -56,9 +56,10 @@ test("formatDropped: 名前をインラインコードにし、種別が無け�
       {
         name: "a`b.mp4",
         contentType: "video/mp4",
+        size: 1,
         reason: "対応していない種別",
       },
-      { name: "z", contentType: null, reason: "大きすぎる" },
+      { name: "z", contentType: null, size: 1, reason: "大きすぎる" },
     ]),
   ).toBe(
     "次の添付ファイルは送れなかった。\n- `a'b.mp4` (`video/mp4`): 対応していない種別\n- `z` (種別不明): 大きすぎる",
@@ -68,8 +69,8 @@ test("formatDropped: 名前をインラインコードにし、種別が無け�
 test("formatDropped: 種別が空文字や空白だけなら種別不明と書く", () => {
   expect(
     formatDropped([
-      { name: "a", contentType: "", reason: "r1" },
-      { name: "b", contentType: "  ", reason: "r2" },
+      { name: "a", contentType: "", size: 1, reason: "r1" },
+      { name: "b", contentType: "  ", size: 1, reason: "r2" },
     ]),
   ).toBe(
     "次の添付ファイルは送れなかった。\n- `a` (種別不明): r1\n- `b` (種別不明): r2",
@@ -80,6 +81,7 @@ test("formatDropped: 2000 文字を超えるなら載る件数だけを載せ、
   const files = Array.from({ length: 100 }, (_, i) => ({
     name: `file-${i}`,
     contentType: null,
+    size: 1,
     reason: "あ".repeat(100),
   }));
   const text = formatDropped(files);
@@ -97,6 +99,7 @@ test("formatDropped: 合計が 2000 文字以内に収まるなら、予備を�
   const files = Array.from({ length: 6 }, () => ({
     name: "f",
     contentType: null,
+    size: 1,
     reason: "あ".repeat(314),
   }));
   const text = formatDropped(files);
@@ -107,7 +110,12 @@ test("formatDropped: 合計が 2000 文字以内に収まるなら、予備を�
 
 test("formatDropped: 種別もインラインコードにし、100 文字で切る", () => {
   const text = formatDropped([
-    { name: "a", contentType: "x`y\n*_~" + "z".repeat(200), reason: "r" },
+    {
+      name: "a",
+      contentType: "x`y\n*_~" + "z".repeat(200),
+      size: 1,
+      reason: "r",
+    },
   ]);
   const line = text.split("\n")[1] ?? "";
   expect(line.startsWith("- `a` (`x'y")).toBe(true);
