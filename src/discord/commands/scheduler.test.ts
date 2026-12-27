@@ -1,6 +1,5 @@
 import { expect, mock, test } from "bun:test";
 import { InteractionType } from "discord.js";
-import { scheduler } from "./scheduler.ts";
 import {
   fakeInteraction as fakeInteractionOf,
   setupCommand,
@@ -9,14 +8,14 @@ import type { DefinitionSummary } from "../../settings/load.ts";
 import type { SchedulerItem } from "../../server/schedulers.ts";
 
 const fakeInteraction = (subcommand: string, name?: string) =>
-  fakeInteractionOf({ subcommand, name });
+  fakeInteractionOf({ group: "scheduler", subcommand, name });
 
 function setup(env: {
   listSchedulers?: () => Promise<{ status: number; items: SchedulerItem[] }>;
   triggerScheduler?: (id: string) => Promise<number>;
   listLocalSchedulers?: () => DefinitionSummary[];
 }) {
-  return setupCommand(scheduler, env);
+  return setupCommand(env);
 }
 
 const item = (id: string, schedule = "0 9 * * *", once = false) => ({
@@ -213,7 +212,7 @@ test("trigger の autocomplete は listLocalSchedulers の名前を返し (説�
     isAutocomplete: () => true,
     responded: false,
     options: {
-      getSubcommandGroup: () => null,
+      getSubcommandGroup: () => "scheduler",
       getSubcommand: () => "trigger",
       getFocused: () => ({ name: "name", value: "" }),
     },

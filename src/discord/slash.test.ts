@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { InteractionType, MessageFlags } from "discord.js";
-import { Commands, slashCommand } from "./slash.ts";
-import type { Candidate } from "./slash.ts";
+import { slashCommand } from "./slash.ts";
+import type { Candidate, Command, Commands } from "./slash.ts";
 import { collectingLogger } from "../testing/logs.ts";
 import type { Logger } from "../logger.ts";
 
@@ -41,85 +41,87 @@ function fakeInteraction(options: FakeOptions = {}) {
   return { interaction, deferReply, editReply };
 }
 
-function setup(app: Commands<Env>) {
+const build = (commands: Commands<Env>, groups: Record<string, string> = {}) =>
+  slashCommand("test", "テスト用。", [commands], groups);
+
+function setup(commands: Commands<Env>) {
   const { logger, byLevel } = collectingLogger();
-  const handle = slashCommand("test", "テスト用。", app).handler({
+  const handle = build(commands, { grp: "グループ" }).handler({
     logger,
     label: "env-1",
   });
   return { handle, byLevel };
 }
 
-const pong = new Commands<Env>().command(
-  "ping",
-  "疎通を確かめる。",
-  async (c) => c.text("pong"),
-);
+// ping だけを持つ表。
+const ping = (
+  handler: (
+    c: Parameters<Command<Env>["handler"]>[0],
+  ) => ReturnType<Command<Env>["handler"]>,
+): Commands<Env> => ({ ping: { description: "疎通", handler } });
 
-test("definition に宣言したサブコマンドの名前と説明が出る", () => {
-  const app = new Commands<Env>()
-    .command("a", "説明 a", async (c) => c.text("a"))
-    .route(
-      new Commands<Env>().command("b", "説明 b", async (c) => c.text("b")),
-    );
+const pong = ping(async (c) => c.text("pong"));
 
-  const { options } = slashCommand("test", "テスト用。", app).definition;
+test("definition に表のサブコマンドとグループが表の順で出る", () => {
+  const command = (description: string): Command<Env> => ({
+    description,
+    handler: async (c) => c.text("x"),
+  });
 
-  expect(options?.map((o) => [o.name, o.description])).toStrictEqual([
-    ["a", "説明 a"],
-    ["b", "説明 b"],
+  const { options } = build(
+    {
+      a: command("説明 a"),
+      "grp b": command("説明 b"),
+      c: command("説明 c"),
+      "grp d": command("説明 d"),
+    },
+    { grp: "グループ説明" },
+  ).definition;
+
+  type Node = { name: string; description: string; options?: Node[] };
+  const pick = (nodes: Node[]): unknown[] =>
+    nodes.map((n) => [n.name, n.description, pick(n.options ?? [])]);
+  expect(pick(options as unknown as Node[])).toStrictEqual([
+    ["a", "説明 a", []],
+    [
+      "grp",
+      "グループ説明",
+      [
+        ["b", "説明 b", []],
+        ["d", "説明 d", []],
+      ],
+    ],
+    ["c", "説明 c", []],
   ]);
 });
 
-test("definition にグループの名前・説明・配下のサブコマンドが出る", () => {
-  const app = new Commands<Env>().route(
-    "grp",
-    "グループ説明",
-    new Commands<Env>().command("inner", "内側", async (c) => c.text("x")),
-  );
+const plain: Command<Env> = {
+  description: "説明",
+  handler: async (c) => c.text("x"),
+};
 
-  const { options } = slashCommand("test", "テスト用。", app).definition;
-
-  expect(options?.length).toBe(1);
-  const group = options?.[0] as {
-    name: string;
-    description: string;
-    options: { name: string; description: string }[];
-  };
-  expect(group.name).toBe("grp");
-  expect(group.description).toBe("グループ説明");
-  expect(group.options.map((o) => [o.name, o.description])).toStrictEqual([
-    ["inner", "内側"],
-  ]);
+test("説明の無いグループがあれば slashCommand が throw する", () => {
+  expect(() => build({ "grp a": plain })).toThrow("グループの説明が無い: grp");
 });
 
-test("同じ階層に同じ名前を 2 度宣言すると throw する", () => {
-  const dup = () =>
-    new Commands<Env>().command("a", "x", async (c) => c.text("a"));
-  expect(() => dup().command("a", "y", async (c) => c.text("a"))).toThrow(/a/);
-  expect(() => dup().route(dup())).toThrow(/a/);
-  expect(() => dup().route("a", "グループ", dup())).toThrow(/a/);
+test("複数の表が同じ鍵を宣言すると slashCommand が throw する", () => {
+  expect(() =>
+    slashCommand("test", "テスト用。", [{ a: plain }, { a: plain }], {}),
+  ).toThrow("同じ鍵が 2 度宣言されている: a");
 });
 
-test("グループに説明か定義のどちらかが欠けていれば throw する", () => {
-  const sub = new Commands<Env>().command("b", "b", async (c) => c.text("b"));
-  expect(() => new Commands<Env>().route("a", "x", undefined as never)).toThrow(
-    /説明と定義/,
-  );
-  expect(() => new Commands<Env>().route("a", undefined as never, sub)).toThrow(
-    /説明と定義/,
-  );
+test("コマンドとグループが同じ名前だと、宣言の順によらず slashCommand が throw する", () => {
+  const message = "コマンドとグループが同じ名前である: grp";
+  const groups = { grp: "グループ" };
+
+  expect(() => build({ grp: plain, "grp a": plain }, groups)).toThrow(message);
+  expect(() => build({ "grp a": plain, grp: plain }, groups)).toThrow(message);
 });
 
-test("グループの中にグループを掛けた宣言は slashCommand が throw する", () => {
-  const inner = new Commands<Env>().route(
-    "deep",
-    "深い",
-    new Commands<Env>().command("x", "x", async (c) => c.text("x")),
+test("鍵が 3 語以上あれば slashCommand が throw する", () => {
+  expect(() => build({ "grp a b": plain }, { grp: "グループ" })).toThrow(
+    "鍵が 3 語以上ある: grp a b",
   );
-  const app = new Commands<Env>().route("grp", "外側", inner);
-
-  expect(() => slashCommand("test", "テスト用。", app)).toThrow(/deep/);
 });
 
 test("slash command 以外は defer も応答もせず、警告を 1 行出す", async () => {
@@ -150,7 +152,7 @@ test("別名の command は defer も応答もせず、警告を 1 行出す", a
 
 test("一致したサブコマンドの処理が c.env を受けて呼ばれる", async () => {
   const seen: unknown[] = [];
-  const app = new Commands<Env>().command("ping", "疎通", async (c) => {
+  const app = ping(async (c) => {
     seen.push(c.env.label);
     return c.text("pong");
   });
@@ -163,11 +165,12 @@ test("一致したサブコマンドの処理が c.env を受けて呼ばれる"
 });
 
 test("グループの下のサブコマンドも呼ばれる", async () => {
-  const app = new Commands<Env>().route(
-    "grp",
-    "グループ",
-    new Commands<Env>().command("inner", "内側", async (c) => c.text("inner!")),
-  );
+  const app: Commands<Env> = {
+    "grp inner": {
+      description: "内側",
+      handler: async (c) => c.text("inner!"),
+    },
+  };
   const { handle } = setup(app);
   const { interaction, editReply } = fakeInteraction({
     group: "grp",
@@ -194,7 +197,7 @@ test("ephemeral で defer し、処理の応答を editReply で返す", async (
 });
 
 test("処理が reject しても、失敗の応答を返し、error を 1 行出して外へ漏らさない", async () => {
-  const app = new Commands<Env>().command("ping", "疎通", async () => {
+  const app = ping(async () => {
     throw new Error("接続できない");
   });
   const { handle, byLevel } = setup(app);
@@ -222,9 +225,7 @@ test("宣言に無いサブコマンドは未対応の旨を返す", async () =>
 });
 
 test("2000 文字を超える応答は上限に収め、末尾に省いた旨を付ける", async () => {
-  const app = new Commands<Env>().command("ping", "疎通", async (c) =>
-    c.text("あ".repeat(2001)),
-  );
+  const app = ping(async (c) => c.text("あ".repeat(2001)));
   const { handle } = setup(app);
   const { interaction, editReply } = fakeInteraction();
 
@@ -242,9 +243,7 @@ test("切れ目がサロゲートペアの途中に当たる応答は 1 つ手�
   const cut = 2000 - notice.length;
   // 絵文字の上位サロゲートがちょうど切れ目の直前に来る。
   const text = "a".repeat(cut - 1) + "😀" + "a".repeat(100);
-  const app = new Commands<Env>().command("ping", "疎通", async (c) =>
-    c.text(text),
-  );
+  const app = ping(async (c) => c.text(text));
   const { handle } = setup(app);
   const { interaction, editReply } = fakeInteraction();
 
@@ -263,9 +262,7 @@ test("切れ目の直前が上位サロゲートの両端の値でも 1 つ手�
   const cut = 2000 - notice.length;
   for (const char of ["\u{10000}", "\u{10FFFF}"]) {
     const text = "a".repeat(cut - 1) + char + "a".repeat(100);
-    const app = new Commands<Env>().command("ping", "疎通", async (c) =>
-      c.text(text),
-    );
+    const app = ping(async (c) => c.text(text));
     const { handle } = setup(app);
     const { interaction, editReply } = fakeInteraction();
 
@@ -284,9 +281,7 @@ test("切れ目の直前が上位サロゲートの両端の値でも 1 つ手�
 
 test("2000 文字ちょうどの応答は切り詰めない", async () => {
   const text = "あ".repeat(2000);
-  const app = new Commands<Env>().command("ping", "疎通", async (c) =>
-    c.text(text),
-  );
+  const app = ping(async (c) => c.text(text));
   const { handle } = setup(app);
   const { interaction, editReply } = fakeInteraction();
 
@@ -295,13 +290,22 @@ test("2000 文字ちょうどの応答は切り詰めない", async () => {
   expect(editReply.mock.calls[0][0]).toStrictEqual({ content: text });
 });
 
+// name を引数に持つ ping だけの表。
+const echo = (
+  handler: Extract<Command<Env>, { option: object }>["handler"] = async (
+    c,
+    name,
+  ) => c.text(`got ${name}`),
+): Commands<Env> => ({
+  ping: {
+    description: "疎通",
+    option: { name: "name", description: "名前", candidates: () => [] },
+    handler,
+  },
+});
+
 test("getSubcommandGroup は必須にせずに呼び、getString は必須で呼ぶ", async () => {
-  const app = new Commands<Env>().command(
-    "ping",
-    "疎通",
-    [{ name: "name", description: "名前" }],
-    async (c) => c.text(c.option("name")),
-  );
+  const app = echo();
   const { handle } = setup(app);
   const { interaction } = fakeInteraction();
   const getSubcommandGroup = mock((_required: boolean) => null);
@@ -315,65 +319,34 @@ test("getSubcommandGroup は必須にせずに呼び、getString は必須で呼
   expect(getString.mock.calls[0]).toStrictEqual(["name", true]);
 });
 
-// toJSON は未設定の項目を undefined で持つので、見る項目だけ取り出す。
-const pickOptions = (options: unknown[]) =>
-  (
-    options as {
-      name: string;
-      description: string;
-      type: number;
-      required: boolean;
-    }[]
-  ).map(({ name, description, type, required }) => ({
-    name,
-    description,
-    type,
-    required,
-  }));
+test("option は、階層を問わず必須の文字列の autocomplete として定義に出る", () => {
+  const command: Command<Env> = {
+    description: "説明",
+    option: { name: "name", description: "名前", candidates: () => [] },
+    handler: async (c, name) => c.text(name),
+  };
 
-const withOption = [{ name: "name", description: "名前" }];
+  const { options } = build(
+    { a: command, "grp inner": command },
+    { grp: "グループ" },
+  ).definition;
 
-test("引数を宣言すると、トップの階層のサブコマンドに必須の文字列として出る", () => {
-  const app = new Commands<Env>().command(
-    "a",
-    "説明 a",
-    withOption,
-    async (c) => c.text("a"),
-  );
-
-  const { options } = slashCommand("test", "テスト用。", app).definition;
-
-  const sub = options?.[0] as { options: unknown[] };
-  expect(pickOptions(sub.options)).toStrictEqual([
-    { name: "name", description: "名前", type: 3, required: true },
-  ]);
+  type Node = { options: Record<string, unknown>[] };
+  const [top, group] = options as unknown as [Node, { options: [Node] }];
+  for (const sub of [top, group.options[0]]) {
+    expect(sub.options).toHaveLength(1);
+    expect(sub.options[0]).toMatchObject({
+      name: "name",
+      description: "名前",
+      type: 3,
+      required: true,
+      autocomplete: true,
+    });
+  }
 });
 
-test("引数を宣言すると、グループの中のサブコマンドにも出る", () => {
-  const app = new Commands<Env>().route(
-    "grp",
-    "グループ",
-    new Commands<Env>().command("inner", "内側", withOption, async (c) =>
-      c.text("x"),
-    ),
-  );
-
-  const { options } = slashCommand("test", "テスト用。", app).definition;
-
-  const group = options?.[0] as { options: { options: unknown[] }[] };
-  expect(pickOptions(group.options[0]?.options ?? [])).toStrictEqual([
-    { name: "name", description: "名前", type: 3, required: true },
-  ]);
-});
-
-test("c.option は getString の値を返す", async () => {
-  const app = new Commands<Env>().command(
-    "ping",
-    "疎通",
-    withOption,
-    async (c) => c.text(`got ${c.option("name")}`),
-  );
-  const { handle } = setup(app);
+test("handler の第 2 引数に getString の値が渡る", async () => {
+  const { handle } = setup(echo());
   const { interaction, editReply } = fakeInteraction({
     strings: { name: " v " },
   });
@@ -385,20 +358,17 @@ test("c.option は getString の値を返す", async () => {
   });
 });
 
-test("宣言に無い名前を読むと失敗の応答を返し、error を 1 行出す", async () => {
-  const app = new Commands<Env>().command(
-    "ping",
-    "疎通",
-    withOption,
-    async (c) => c.text(c.option("other")),
-  );
-  const { handle, byLevel } = setup(app);
-  const { interaction, editReply } = fakeInteraction({
-    strings: { name: "v" },
-  });
+test("getString が throw したら handler を呼ばずに失敗の応答を返し、error を 1 行出す", async () => {
+  const handler = mock(async () => ({ content: "x" }));
+  const { handle, byLevel } = setup(echo(handler));
+  const { interaction, editReply } = fakeInteraction();
+  interaction.options.getString = () => {
+    throw new Error("引数が無い");
+  };
 
   await handle(interaction);
 
+  expect(handler.mock.calls.length).toBe(0);
   expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "処理に失敗した。",
   });
@@ -417,19 +387,20 @@ test("引数を持たないコマンドでは getString を呼ばない", async 
 });
 
 test("大文字の引数名を宣言すると slashCommand が throw する", () => {
-  const app = new Commands<Env>().command(
-    "a",
-    "説明",
-    [{ name: "Name", description: "名前" }],
-    async (c) => c.text("a"),
-  );
+  const app: Commands<Env> = {
+    a: {
+      description: "説明",
+      option: { name: "Name", description: "名前", candidates: () => [] },
+      handler: async (c, name) => c.text(name),
+    },
+  };
 
-  expect(() => slashCommand("test", "テスト用。", app)).toThrow();
+  expect(() => build(app)).toThrow();
 });
 
 test("c.place: channel なら channel、thread なら親付きの thread、channel が null なら channel", async () => {
   const seen: unknown[] = [];
-  const app = new Commands<Env>().command("ping", "疎通", async (c) => {
+  const app = ping(async (c) => {
     seen.push(c.place);
     return c.text("pong");
   });
@@ -458,7 +429,7 @@ test("c.place: channel なら channel、thread なら親付きの thread、chann
 
 test("after は editReply の後に 1 回だけ呼ばれる", async () => {
   const order: string[] = [];
-  const app = new Commands<Env>().command("ping", "疎通", async (c) =>
+  const app = ping(async (c) =>
     c.text("pong", { after: () => order.push("after") }),
   );
   const { handle } = setup(app);
@@ -474,9 +445,7 @@ test("after は editReply の後に 1 回だけ呼ばれる", async () => {
 
 test("editReply が reject しても after は 1 回呼ばれる", async () => {
   const after = mock(() => {});
-  const app = new Commands<Env>().command("ping", "疎通", async (c) =>
-    c.text("pong", { after }),
-  );
+  const app = ping(async (c) => c.text("pong", { after }));
   const { handle } = setup(app);
   const { interaction, editReply } = fakeInteraction();
   editReply.mockImplementation(async () => {
@@ -490,7 +459,7 @@ test("editReply が reject しても after は 1 回呼ばれる", async () => {
 
 test("処理が reject したら after は呼ばれない", async () => {
   const after = mock(() => {});
-  const app = new Commands<Env>().command("ping", "疎通", async (c) => {
+  const app = ping(async (c) => {
     c.text("pong", { after });
     throw new Error("失敗");
   });
@@ -503,7 +472,7 @@ test("処理が reject したら after は呼ばれない", async () => {
 });
 
 test("after が throw したら error を 1 行出し、外へ漏らさない", async () => {
-  const app = new Commands<Env>().command("ping", "疎通", async (c) =>
+  const app = ping(async (c) =>
     c.text("pong", {
       after: () => {
         throw new Error("after の失敗");
@@ -547,13 +516,17 @@ function fakeAutocomplete(options: FakeAutocompleteOptions = {}) {
   return { interaction, respond, deferReply };
 }
 
-function candidateApp(candidates: (env: Env) => readonly Candidate[]) {
-  return new Commands<Env>().command(
-    "find",
-    "探す。",
-    [{ name: "name", description: "名前。", candidates }],
-    async (c) => c.text("found"),
-  );
+function candidateApp(
+  candidates: (env: Env) => readonly Candidate[],
+  key = "find",
+): Commands<Env> {
+  return {
+    [key]: {
+      description: "探す。",
+      option: { name: "name", description: "名前。", candidates },
+      handler: async (c, name) => c.text(name),
+    },
+  };
 }
 
 const values = (...names: string[]): Candidate[] =>
@@ -561,28 +534,6 @@ const values = (...names: string[]): Candidate[] =>
 
 const choicesOf = (respond: { mock: { calls: unknown[][] } }) =>
   respond.mock.calls[0][0];
-
-test("candidates を持つ option の定義に autocomplete が出て、持たない option には出ない", () => {
-  const app = new Commands<Env>().command(
-    "find",
-    "探す。",
-    [
-      { name: "with", description: "あり。", candidates: () => [] },
-      { name: "without", description: "なし。" },
-    ],
-    async (c) => c.text("found"),
-  );
-  const definition = slashCommand("test", "テスト用。", app).definition;
-  const options = (
-    (definition.options ?? [])[0] as unknown as {
-      options: { name: string; autocomplete?: boolean }[];
-    }
-  ).options;
-  expect(options.find((o) => o.name === "with")?.autocomplete).toBe(true);
-  expect(options.find((o) => o.name === "without")?.autocomplete).toBe(
-    undefined,
-  );
-});
 
 test("autocomplete は入力値に部分一致する候補だけを返す (大文字小文字を区別しない)", async () => {
   const { handle } = setup(
@@ -677,12 +628,7 @@ test("autocomplete は表示名が 100 文字を超えたら 100 文字に収め
 });
 
 test("autocomplete はグループ配下のサブコマンドでも解決する", async () => {
-  const app = new Commands<Env>().route(
-    "grp",
-    "グループ。",
-    candidateApp(() => values("x")),
-  );
-  const { handle } = setup(app);
+  const { handle } = setup(candidateApp(() => values("x"), "grp find"));
   const { interaction, respond } = fakeAutocomplete({ group: "grp" });
 
   await handle(interaction);
@@ -699,15 +645,9 @@ test("autocomplete は表に無いサブコマンドでは空を返す", async (
   expect(choicesOf(respond)).toStrictEqual([]);
 });
 
-test("autocomplete は candidates を持たない option では空を返す", async () => {
-  const app = new Commands<Env>().command(
-    "find",
-    "探す。",
-    [{ name: "name", description: "名前。" }],
-    async (c) => c.text("found"),
-  );
-  const { handle } = setup(app);
-  const { interaction, respond } = fakeAutocomplete();
+test("autocomplete は option を持たないサブコマンドでは空を返す", async () => {
+  const { handle } = setup(pong);
+  const { interaction, respond } = fakeAutocomplete({ subcommand: "ping" });
 
   await handle(interaction);
 

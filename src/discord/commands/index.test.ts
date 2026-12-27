@@ -36,6 +36,16 @@ test("task グループの配下は list と run である", () => {
   ]);
 });
 
+test("voice グループの配下は join と leave である", () => {
+  const group = todaimori.definition.options?.find(
+    (option) => option.name === "voice",
+  ) as { options: { name: string }[] };
+  expect(group.options.map((option) => option.name)).toStrictEqual([
+    "join",
+    "leave",
+  ]);
+});
+
 test("task run と scheduler trigger の name は autocomplete である", () => {
   type Sub = {
     name: string;
