@@ -399,7 +399,7 @@ async function joined() {
     channels: { u1: "c1" },
   });
   await voice.join("u1");
-  return { connection: connections[0], linesOf, utterances };
+  return { voice, connection: connections[0], linesOf, utterances };
 }
 
 function emitPackets(stream: FakeStream, count: number) {
@@ -466,6 +466,26 @@ test("1500 パケットに達したら stream を閉じ、そこまでを 1 発�
   expect(
     linesOf("info").filter((log) => log.msg === "VC の発話を受信した。").length,
   ).toBe(1);
+});
+
+test("発話の途中で destroy したら、onUtterance に渡さない", async () => {
+  const { voice, connection, utterances } = await joined();
+  connection.speaking.emit("start", "s1");
+  emitPackets(connection.subscribed[0], 25);
+  await voice.destroy();
+  connection.subscribed[0].emit("close");
+
+  expect(utterances.length).toBe(0);
+});
+
+test("発話の途中で leave したら、そこまでを onUtterance に渡す", async () => {
+  const { voice, connection, utterances } = await joined();
+  connection.speaking.emit("start", "s1");
+  emitPackets(connection.subscribed[0], 25);
+  await voice.leave();
+  connection.subscribed[0].emit("close");
+
+  expect(utterances.length).toBe(1);
 });
 
 test("許可ユーザ以外の発話は購読もしない", async () => {
