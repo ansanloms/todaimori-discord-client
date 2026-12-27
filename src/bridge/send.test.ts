@@ -39,6 +39,65 @@ test("errorReason: 使える情報が無い cause は無視する", () => {
   expect(errorReason(new Error("boom", { cause: { code: 1 } }))).toBe("boom");
 });
 
+test("errorReason: cause が無く TypeError が code を持てば fetch failed (code) にする", () => {
+  const error = Object.assign(
+    new TypeError(
+      "ECONNREFUSED: Unable to connect. Is the computer able to access the url?",
+    ),
+    { code: "ECONNREFUSED" },
+  );
+  expect(errorReason(error)).toBe("fetch failed (ECONNREFUSED)");
+});
+
+test("errorReason: TypeError でない例外や、使える code が無い TypeError は例外の文だけにする", () => {
+  const fileError = Object.assign(new Error("ENOENT: no such file"), {
+    code: "ENOENT",
+  });
+  expect(errorReason(fileError)).toBe("ENOENT: no such file");
+  expect(errorReason(Object.assign(new TypeError("boom"), { code: 1 }))).toBe(
+    "boom",
+  );
+  expect(errorReason(Object.assign(new TypeError("boom"), { code: "" }))).toBe(
+    "boom",
+  );
+  const throwing = new TypeError("boom");
+  Object.defineProperty(throwing, "code", {
+    get() {
+      throw new Error("getter");
+    },
+  });
+  expect(errorReason(throwing)).toBe("boom");
+});
+
+test("errorReason: TypeError の code が errno の形なら fetch failed (code) にする", () => {
+  const error = Object.assign(new TypeError("boom"), { code: "ETIMEDOUT" });
+  expect(errorReason(error)).toBe("fetch failed (ETIMEDOUT)");
+});
+
+test("errorReason: TypeError の code が errno の形でなければ例外の文だけにする", () => {
+  const cases = [
+    [
+      "ERR_INVALID_ARG_TYPE",
+      "The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received type number (123)",
+    ],
+    ["ERR_INVALID_URL", "fetch() URL is invalid"],
+    ["DEPTH_ZERO_SELF_SIGNED_CERT", "self signed certificate"],
+    ["ConnectionRefused", "boom"],
+  ] as const;
+  for (const [code, message] of cases) {
+    const error = Object.assign(new TypeError(message), { code });
+    expect(errorReason(error)).toBe(message);
+  }
+});
+
+test("errorReason: cause の情報は TypeError 自体の code より優先する", () => {
+  const error = Object.assign(
+    new TypeError("fetch failed", { cause: { code: "ECONNRESET" } }),
+    { code: "ECONNREFUSED" },
+  );
+  expect(errorReason(error)).toBe("fetch failed (ECONNRESET)");
+});
+
 test("send: detail が無く title がある失敗応答は、title を原因の文に入れる", async () => {
   const { logger } = collectingLogger("DEBUG");
   const fetchFn = (async () =>

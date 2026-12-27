@@ -133,11 +133,36 @@ function causeInfo(error: unknown): string | undefined {
   return undefined;
 }
 
+// fetch の通信の失敗の code (TypeError が自分で持つ errno の形の文字列) を取り出す。取り出しで投げない。
+// Bun は fetch と関係ない TypeError にも ERR_ で始まる code を付けるので、errno の形に限る。
+function fetchFailureCode(error: unknown): string | undefined {
+  try {
+    if (error instanceof TypeError && "code" in error) {
+      const { code } = error;
+      if (
+        typeof code === "string" &&
+        /^E[A-Z0-9_]+$/.test(code) &&
+        !code.startsWith("ERR_")
+      ) {
+        return code;
+      }
+    }
+  } catch {
+    // getter が投げる等。code 無しとして扱う。
+  }
+  return undefined;
+}
+
 // 通信の失敗・打ち切りの原因の文。cause に本当の理由があれば、括弧で添える。
+// Bun の fetch は、接続・名前解決・TLS ハンドシェイク・切断の失敗では cause を持たず、code と英語の説明を TypeError 自体に入れる。code が errno の形なら、Node の fetch のときと同じ `fetch failed (code)` に揃える。
 export function errorReason(error: unknown): string {
   const base = error instanceof Error ? error.message : String(error);
   const info = causeInfo(error);
-  return info === undefined ? base : `${base} (${info})`;
+  if (info !== undefined) {
+    return `${base} (${info})`;
+  }
+  const code = fetchFailureCode(error);
+  return code === undefined ? base : `fetch failed (${code})`;
 }
 
 // 会話の作成 (PUT) と入力の送信 (POST) を 1 本の直列キューに通す送り手を作る。
