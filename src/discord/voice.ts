@@ -139,7 +139,11 @@ export function createVoice(deps: VoiceDeps): Voice {
           "todaimori.voice.error_count": errors,
           "todaimori.voice.speaking_ms": durationMs,
         });
-        if (packets.length >= MIN_UTTERANCE_PACKETS) {
+        // 終了で接続を閉じると発話が途中で切れるので、入力にしない。
+        if (
+          !closing.signal.aborted &&
+          packets.length >= MIN_UTTERANCE_PACKETS
+        ) {
           deps.onUtterance({
             userId: speakerId,
             channelId,
