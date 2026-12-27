@@ -9,6 +9,7 @@ import { DEFAULT_REQUEST_TIMEOUT_MS } from "../server/http.ts";
 import type { SchedulerDefinition, Settings } from "../settings/load.ts";
 import { resolveConversation, schedulerId } from "../settings/resolve.ts";
 import {
+  isSchedulerConversationId,
   newRunId as defaultNewRunId,
   schedulerConversationId,
 } from "../settings/schedulerId.ts";
@@ -28,18 +29,16 @@ export type SchedulerBridgeOptions = {
   schedulers: () => Settings["schedulers"];
   conversations: () => Settings["conversations"];
   sender: Sender;
-  // 定期実行の応答の宛先にするユーザを会話ごとに覚える。省くと mention を付けない。
-  speakers?: {
+  // 定期実行の応答の宛先にするユーザを会話ごとに覚える。
+  speakers: {
     register(conversationId: string, userId: string): string;
     cancel(correlationId: string): void;
   };
-  // channel を持つ定期実行の失敗を、その channel へ通知する。省くと通知しない。
-  notify?: Notify;
+  // channel を持つ定期実行の失敗を、その channel へ通知する。
+  notify: Notify;
   lookupPlace(channelId: string): Promise<PlaceLookup>;
   // 同じ一時的な会話に対する処理 (発火の流れと、idle の後の DELETE) を届いた順に 1 つずつ走らせる。
   queue: Pick<SerialQueue, "push">;
-  // 会話 ID が定期実行の一時的な会話かを返す。
-  isSchedulerConversation(id: string): boolean;
   // 既定は Bun.file(path).delete()。
   removeFile?(path: string): Promise<void>;
   // 一時的な会話の実行 ID。既定は crypto.randomUUID()。
@@ -72,9 +71,9 @@ export function createSchedulerBridge(
     schedulers,
     conversations,
     sender,
+    speakers,
     lookupPlace,
     queue,
-    isSchedulerConversation,
     logger,
     templateVars,
   } = options;
@@ -114,7 +113,8 @@ export function createSchedulerBridge(
   };
 
   const removeOnceFile = (definition: SchedulerDefinition): void => {
-    background("定期実行の定義ファイルの削除に失敗した。", async () => {
+    // removeFile の同期の throw も捕まえる。呼び出し元へ抜けると入力が送られない。
+    const remove = async (): Promise<void> => {
       try {
         await removeFile(definition.path);
       } catch (error) {
@@ -130,7 +130,8 @@ export function createSchedulerBridge(
           },
         );
       }
-    });
+    };
+    void remove();
   };
 
   // 送り先の channel を検査する。通れば場所を返す。通らなければ error のログを出して undefined を返す。
@@ -175,8 +176,7 @@ export function createSchedulerBridge(
     userId: string | undefined,
     cancelOnFailure: boolean,
   ): Promise<SendResult> => {
-    const { speakers } = options;
-    if (userId === undefined || speakers === undefined) {
+    if (userId === undefined) {
       return sender.send(request);
     }
     const correlationId = speakers.register(request.id, userId);
@@ -195,7 +195,7 @@ export function createSchedulerBridge(
   ): ((stage: "send" | "process", cause: string) => void) => {
     return (stage, cause) => {
       try {
-        options.notify?.(id, {
+        options.notify(id, {
           kind: "scheduler-failure",
           name: definition.name,
           stage,
@@ -323,7 +323,7 @@ export function createSchedulerBridge(
   };
 
   const onIdle = (id: string): void => {
-    if (!isSchedulerConversation(id)) {
+    if (!isSchedulerConversationId(idPrefix, id)) {
       return;
     }
     // idle を受けた時点で消す。旧形式の ID の残骸も、idle が来れば消す。

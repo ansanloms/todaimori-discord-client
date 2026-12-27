@@ -154,7 +154,7 @@ function fetchFailureCode(error: unknown): string | undefined {
 }
 
 // 通信の失敗・打ち切りの原因の文。cause に本当の理由があれば、括弧で添える。
-// Bun の fetch は、接続・名前解決・TLS ハンドシェイク・切断の失敗では cause を持たず、code と英語の説明を TypeError 自体に入れる。code が errno の形なら、Node の fetch のときと同じ `fetch failed (code)` に揃える。
+// Bun の fetch は、接続・名前解決・TLS ハンドシェイク・切断の失敗では cause を持たず、code と英語の説明を TypeError 自体に入れる。code が errno の形なら、英語の説明は使わず `fetch failed (code)` にする。
 export function errorReason(error: unknown): string {
   const base = error instanceof Error ? error.message : String(error);
   const info = causeInfo(error);

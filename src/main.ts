@@ -62,7 +62,6 @@ import { definitionSummaries, loadSettings } from "./settings/load.ts";
 import { watchConfig } from "./settings/watch.ts";
 import type { Settings } from "./settings/load.ts";
 import { resolveVoice, usesTriggerAll } from "./settings/resolve.ts";
-import { isSchedulerConversationId } from "./settings/schedulerId.ts";
 import { conversationStatus } from "./status.ts";
 
 // 設定ディレクトリの変更を読み直すまでに待つ時間。連続した書き込みを 1 回にまとめる。
@@ -226,9 +225,9 @@ async function run(config: Config) {
     // client は後で作るので遅延参照する。
     templateVars: (place) => templateVars.forPlace(place),
   });
-  // VC への出入り。client は後で作るので遅延参照する。
   // 応答の読み上げの、message ごとの状態。止めたことを伝える先でもあるので、voice より先に作る。
   const responder = createResponder();
+  // VC への出入り。client は後で作るので遅延参照する。
   const voice = createVoice({
     logger,
     userIds: config.userIds,
@@ -526,8 +525,6 @@ async function run(config: Config) {
     lookupPlace,
     queue: createSerialQueue(),
     notify: (id, notice) => notifyFailure(id, notice),
-    isSchedulerConversation: (id) =>
-      isSchedulerConversationId(config.idPrefix, id),
     logger,
     templateVars,
     speakers,
@@ -685,7 +682,7 @@ async function run(config: Config) {
   // シグナルでも slash command の再起動でも、接続を閉じて終了する。二重に走らないことと、login の決着を待つことは lifecycle が持つ。
   // process.exit() は呼ばず、接続が閉じてイベントループが空になるのに任せる。例外は終了処理の途中でシグナルを受け直した場合 (signals.ts)。
   // 終了処理の失敗は中で受け、未処理の rejection でプロセスを落とさない。
-  // function 宣言なので、上の env からも参照できる。
+  // function 宣言なので、上の slash の restart からも参照できる。
   function shutdown() {
     lifecycle.shutdown().catch((error: unknown) => {
       logger.error("終了処理に失敗した。", { err: error });

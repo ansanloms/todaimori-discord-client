@@ -122,7 +122,6 @@ function setup(
     general?: Settings["schedulers"]["general"];
     conversations?: () => Settings["conversations"];
     templateVars?: TemplateVars;
-    speakers?: boolean;
   } = {},
 ) {
   const calls: Call[] = [];
@@ -211,7 +210,6 @@ function setup(
       notices.push({ id, notice });
     },
     queue: createTestQueue(),
-    isSchedulerConversation: (id) => id.startsWith("d:sched:"),
     lookupPlace:
       options.lookup ??
       (async () => ({
@@ -229,7 +227,7 @@ function setup(
       forPlace: async () => ({}),
       forGuild: async () => ({}),
     },
-    ...(options.speakers === true ? { speakers } : {}),
+    speakers,
   });
   // 止めた要求が来るまで待つ。
   const arrived = async (method: Method): Promise<void> => {
@@ -780,6 +778,27 @@ test("once のファイルを消せなくても入力は送る", async () => {
   expect(logs().some((log) => log.severityText === "ERROR")).toBe(true);
 });
 
+test("once のファイルの削除が同期で throw しても入力は送る", async () => {
+  const { calls, bridge, logs } = setup({
+    defs: [definition({ name: "a", once: true })],
+    removeFile: () => {
+      throw new Error("sync");
+    },
+  });
+
+  bridge.onEvent(triggered("d:a", "schedule", "朝の入力", true));
+  await wait();
+
+  expect(calls.length).toBe(2);
+  expect(
+    logs().some(
+      (log) =>
+        log.severityText === "ERROR" &&
+        JSON.stringify(log).includes("once の定義ファイルを削除できなかった。"),
+    ),
+  ).toBe(true);
+});
+
 test("once のファイルが既に無ければ error を出さない", async () => {
   const { bridge, logs } = setup({
     defs: [definition({ name: "a", once: true })],
@@ -1123,7 +1142,6 @@ const injection = (mention?: string | false) =>
 test("mention の ID がある一時的な会話は、その ID を登録して correlationId を載せる", async () => {
   const { calls, bridge, speakers } = setup({
     defs: [{ ...ephemeralWithChannel(), mention: "111" }],
-    speakers: true,
   });
 
   bridge.onEvent(triggered("d:a"));
@@ -1140,7 +1158,6 @@ test("mention の ID がある一時的な会話は、その ID を登録して 
 test("mention が無い一時的な会話は登録せず、correlationId を載せない", async () => {
   const { calls, bridge, speakers } = setup({
     defs: [ephemeralWithChannel()],
-    speakers: true,
   });
 
   bridge.onEvent(triggered("d:a"));
@@ -1154,7 +1171,6 @@ test("既存の会話への注入は、schedulers/ の ID を使う (会話が t
   const { calls, bridge, speakers } = setup({
     defs: [injection("111")],
     conversations: () => MENTION_CONVERSATIONS(true),
-    speakers: true,
   });
 
   bridge.onEvent(triggered("d:a"));
@@ -1172,7 +1188,6 @@ test("既存の会話への注入は、schedulers/ に無ければ会話の ID �
   const { bridge, speakers } = setup({
     defs: [injection()],
     conversations: () => MENTION_CONVERSATIONS("222"),
-    speakers: true,
   });
 
   bridge.onEvent(triggered("d:a"));
@@ -1185,7 +1200,6 @@ test("既存の会話への注入は、schedulers/ が false なら会話が ID 
   const { calls, bridge, speakers } = setup({
     defs: [injection(false)],
     conversations: () => MENTION_CONVERSATIONS("222"),
-    speakers: true,
   });
 
   bridge.onEvent(triggered("d:a"));
@@ -1200,7 +1214,6 @@ test("既存の会話への注入は、schedulers/ に無く会話が true か�
     const { bridge, speakers } = setup({
       defs: [injection()],
       conversations: () => MENTION_CONVERSATIONS(mention),
-      speakers: true,
     });
 
     bridge.onEvent(triggered("d:a"));
@@ -1214,7 +1227,6 @@ test("server が入力を拒否したら登録を取り除く", async () => {
   const { bridge, speakers } = setup({
     defs: [injection("111")],
     replies: { POST: [status(500)] },
-    speakers: true,
   });
 
   bridge.onEvent(triggered("d:a"));
@@ -1240,7 +1252,6 @@ test("mode が ephemeral の通信が失敗したら登録を取り除く", asyn
         },
       ],
     },
-    speakers: true,
   });
 
   bridge.onEvent(triggered("d:a"));
@@ -1259,7 +1270,6 @@ test("mode が conversation の通信が失敗しても登録は取り除かな�
         },
       ],
     },
-    speakers: true,
   });
 
   bridge.onEvent(triggered("d:a"));

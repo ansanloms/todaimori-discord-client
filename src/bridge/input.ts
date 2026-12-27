@@ -34,10 +34,10 @@ export type InputBridgeOptions = {
   fetch?: typeof fetch;
   // 会話の PUT と入力の POST を担い、その直列キューを持つ。呼び出し側が作って渡す。定期実行と同じ sender を渡せば、キューを共有する。
   sender: Sender;
-  // 失敗を channel へ通知する。省くと通知しない。
-  notify?: Notify;
-  // 返信の宛先にする発話者を会話ごとに覚える。省くと覚えない。
-  speakers?: {
+  // 失敗を channel へ通知する。
+  notify: Notify;
+  // 返信の宛先にする発話者を会話ごとに覚える。
+  speakers: {
     register(conversationId: string, userId: string): string;
     cancel(correlationId: string): void;
   };
@@ -95,7 +95,7 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
   // 通知の失敗で送信の流れを止めない。
   const notify = (id: string, notice: Parameters<Notify>[1]): void => {
     try {
-      options.notify?.(id, notice);
+      options.notify(id, notice);
     } catch (error) {
       logger.warn("失敗の通知に失敗した。", {
         "todaimori.conversation.id": id,
@@ -169,7 +169,7 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
       const correlationId =
         speakerId === undefined
           ? undefined
-          : options.speakers?.register(id, speakerId);
+          : options.speakers.register(id, speakerId);
       // 投げたとき (通信の失敗・打ち切り) は取り除かない。server が受理しているかもしれず、宛先が無いと返信の mention が付かない。
       const result = await sender.deliver({
         id,
@@ -182,7 +182,7 @@ export function createInputBridge(options: InputBridgeOptions): InputBridge {
       if (!result.ok) {
         // server が入力を拒否したと確定した (POST が 2xx 以外) ときだけ、登録した宛先を取り除く。
         if (result.rejected === true && correlationId !== undefined) {
-          options.speakers?.cancel(correlationId);
+          options.speakers.cancel(correlationId);
         }
         notify(id, {
           kind: "failure",

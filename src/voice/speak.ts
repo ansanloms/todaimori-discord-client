@@ -1,10 +1,7 @@
 import type { Logger } from "../logger.ts";
 import type { VoicevoxSettings } from "../settings/load.ts";
-import { splitForSpeech } from "./speech.ts";
 
 export type Speaker = {
-  // 応答を文ごとに合成して順に再生する。重ねて呼ばれたら、前の分の後ろに並べる。voicevox はこの応答の全部の文に使う。
-  speak(text: string, voicevox: VoicevoxSettings): void;
   // 完成した文を、待ちの末尾に積む。voicevox は積んだ文に使う。ログは出さない。
   enqueue(sentences: string[], voicevox: VoicevoxSettings): void;
   // 再生を止め、待ちを捨てる。
@@ -102,16 +99,6 @@ export function createSpeaker(deps: SpeakerDeps): Speaker {
   };
 
   return {
-    speak: (text, voicevox) => {
-      const sentences = splitForSpeech(text);
-      if (sentences.length === 0) {
-        return;
-      }
-      logger.info("VC で応答の読み上げを始めた。", {
-        "todaimori.voice.sentence_count": sentences.length,
-      });
-      enqueue(sentences, voicevox);
-    },
     enqueue,
     stop: () => {
       const stopped = pumping || queue.length > 0;
