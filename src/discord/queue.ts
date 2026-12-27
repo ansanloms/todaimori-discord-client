@@ -1,3 +1,5 @@
+import { raceTimeout } from "../raceTimeout.ts";
+
 export type SerialQueue = {
   // 受け付けたら true。close() の後は受け付けず false を返す。
   push(key: string, task: () => Promise<void>): boolean;
@@ -40,14 +42,10 @@ export function createSerialQueue(): SerialQueue {
 
   const close = async (timeoutMs: number) => {
     closed = true;
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(true), timeoutMs);
-    });
-    const drained = Promise.all(tails.values()).then(() => false);
-    const timedOut = await Promise.race([drained, timeout]);
-    clearTimeout(timer);
-    if (timedOut) {
+    const drained = await raceTimeout(timeoutMs, () =>
+      Promise.all(tails.values()),
+    );
+    if (drained === "timeout") {
       // 実行中の task の完了は待たない。まだ始まっていない task は以後も走らせない。
       const remaining = pending;
       abandoned = true;

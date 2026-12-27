@@ -1,5 +1,6 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
+import { messageOf } from "../error-message.ts";
 import { parseFrontmatter, splitFrontmatter } from "./frontmatter.ts";
 
 export const EXTENSION = ".md";
@@ -25,7 +26,7 @@ async function listMarkdownFiles(
         entries.push({ fileName, filePath });
       }
     } catch (error) {
-      errors.push(`${filePath}: ${describeError(error)}`);
+      errors.push(`${filePath}: ${messageOf(error)}`);
     }
   }
   return entries;
@@ -39,10 +40,6 @@ export async function readMarkdown(filePath: string): Promise<Parsed> {
   return { frontmatter: parseFrontmatter(frontmatter), body };
 }
 
-export function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 // 存在しないときだけ無いものとして扱い、空の一覧を返す。それ以外の失敗は errors に積む。
 export async function listOptionalDir(
   dir: string,
@@ -52,9 +49,7 @@ export async function listOptionalDir(
     return await listMarkdownFiles(dir, errors);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      errors.push(
-        `設定ディレクトリ ${dir} が読めない: ${describeError(error)}`,
-      );
+      errors.push(`設定ディレクトリ ${dir} が読めない: ${messageOf(error)}`);
     }
     return [];
   }
@@ -68,7 +63,7 @@ export async function listRequiredDir(
   try {
     return await listMarkdownFiles(dir, errors);
   } catch (error) {
-    errors.push(`設定ディレクトリ ${dir} が読めない: ${describeError(error)}`);
+    errors.push(`設定ディレクトリ ${dir} が読めない: ${messageOf(error)}`);
     return null;
   }
 }

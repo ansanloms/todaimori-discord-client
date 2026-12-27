@@ -1,6 +1,8 @@
 import type { InferRequestType } from "hono/client";
 import type { Notice } from "../discord/notice.ts";
+import { messageOf } from "../error-message.ts";
 import type { Logger, LogAttributes } from "../logger.ts";
+import { createSerial } from "../serial.ts";
 import type { Api } from "../server/api.ts";
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
@@ -156,7 +158,7 @@ function fetchFailureCode(error: unknown): string | undefined {
 // 通信の失敗・打ち切りの原因の文。cause に本当の理由があれば、括弧で添える。
 // Bun の fetch は、接続・名前解決・TLS ハンドシェイク・切断の失敗では cause を持たず、code と英語の説明を TypeError 自体に入れる。code が errno の形なら、英語の説明は使わず `fetch failed (code)` にする。
 export function errorReason(error: unknown): string {
-  const base = error instanceof Error ? error.message : String(error);
+  const base = messageOf(error);
   const info = causeInfo(error);
   if (info !== undefined) {
     return `${base} (${info})`;
@@ -173,16 +175,7 @@ export function createSender(options: SenderOptions): Sender {
 
   // 送信は 1 本の直列キューに通す。PUT と POST が入れ違うと、server に届く順が要求の順と変わる。
   // 利用者は 1 人なので、会話ごとには分けない。
-  let queue: Promise<void> = Promise.resolve();
-  const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
-    const run = queue.then(task);
-    // task が reject してもキューを止めない。
-    queue = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  };
+  const enqueue = createSerial();
 
   // 同じ内容の PUT は何も変えない。送るたびに打つ。
   const putConversation = (id: string, config: ConversationConfig) =>
