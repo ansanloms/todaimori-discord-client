@@ -38,16 +38,12 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Read Bun version
-        id: bun
-        run: echo "version=$(cat .bun-version)" >> "$GITHUB_OUTPUT"
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v4.4.1
       - name: Build image
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
-          build-args: BUN_VERSION=${{ steps.bun.outputs.version }}
           platforms: linux/amd64
           push: false
   # main への push のたびに、GHCR へ latest だけを push する。版タグは付けない。
@@ -65,9 +61,6 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Read Bun version
-        id: bun
-        run: echo "version=$(cat .bun-version)" >> "$GITHUB_OUTPUT"
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v4.4.1
       - name: Login to GHCR
@@ -88,7 +81,6 @@ jobs:
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
-          build-args: BUN_VERSION=${{ steps.bun.outputs.version }}
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
