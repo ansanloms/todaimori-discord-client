@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createVoiceFollow } from "./voice-follow.ts";
+import { createVoiceFollow } from "./voiceFollow.ts";
 import type { JoinResult, LeaveResult } from "./voice.ts";
 import { recordingLogger } from "../testing/logger.ts";
 

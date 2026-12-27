@@ -1,5 +1,5 @@
 import path from "node:path";
-import { messageOf } from "../error-message.ts";
+import { messageOf } from "../errorMessage.ts";
 import { Checker } from "./checker.ts";
 import { GENERAL_FILE_NAME, readMarkdown } from "./files.ts";
 import type { Entry, Parsed } from "./files.ts";

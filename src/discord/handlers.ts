@@ -12,7 +12,7 @@ import { createInteractionEntry } from "./interactions.ts";
 import { createMessageEntry } from "./messages.ts";
 import type { Questions } from "./questions.ts";
 import { registerCommands } from "./slash.ts";
-import type { VoiceFollow } from "./voice-follow.ts";
+import type { VoiceFollow } from "./voiceFollow.ts";
 
 export function createBotHandlers(options: {
   allowed: Allowed;

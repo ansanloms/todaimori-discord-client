@@ -4,7 +4,7 @@ import type { Config } from "./config.ts";
 import type { createBot } from "./discord/bot.ts";
 import type { Poster } from "./discord/post.ts";
 import { createVoice } from "./discord/voice.ts";
-import { createVoiceFollow } from "./discord/voice-follow.ts";
+import { createVoiceFollow } from "./discord/voiceFollow.ts";
 import { discordVoiceAdapter } from "./discord/voiceAdapter.ts";
 import type { Logger } from "./logging/logging.ts";
 import { resolveVoice } from "./settings/resolve.ts";

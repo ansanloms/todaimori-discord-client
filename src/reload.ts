@@ -1,4 +1,4 @@
-import { messageOf } from "./error-message.ts";
+import { messageOf } from "./errorMessage.ts";
 import type { SyncResult } from "./server/schedulers.ts";
 import type { Settings } from "./settings/load.ts";
 

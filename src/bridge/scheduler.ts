@@ -2,7 +2,7 @@ import type { ServerEvent } from "../server/events.ts";
 import type { PlaceLookup } from "../discord/place.ts";
 import type { Place } from "../settings/resolve.ts";
 import type { SerialQueue } from "../discord/queue.ts";
-import type { TemplateVars } from "../discord/template-vars.ts";
+import type { TemplateVars } from "../discord/templateVars.ts";
 import type { Logger } from "../logging/logging.ts";
 import type { Api } from "../server/api.ts";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "../server/http.ts";

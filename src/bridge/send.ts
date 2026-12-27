@@ -1,6 +1,6 @@
 import type { InferRequestType } from "hono/client";
 import type { Notice } from "../discord/notice.ts";
-import { messageOf } from "../error-message.ts";
+import { messageOf } from "../errorMessage.ts";
 import type { Logger, LogAttributes } from "../logging/logging.ts";
 import { createSerial } from "../serial.ts";
 import type { Api } from "../server/api.ts";
