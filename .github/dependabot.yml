@@ -10,10 +10,14 @@ updates:
       default-days: 7
     commit-message:
       prefix: "build"
+    # major は 1 件ずつ別の PR にする。まとめると、major の 1 件が CI を壊したときに残りも入らない。
     groups:
       bun:
         patterns:
           - "*"
+        update-types:
+          - "minor"
+          - "patch"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
