@@ -23,9 +23,7 @@ export const NO_CHANNEL_QUESTION_COMMENT =
   "投稿先の無い定期実行なので、自動で断った。";
 
 export type ComponentInteraction =
-  | ButtonInteraction
-  | StringSelectMenuInteraction
-  | ModalSubmitInteraction;
+  ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction;
 
 export function ephemeral(content: string) {
   return { content, flags: MessageFlags.Ephemeral as const };

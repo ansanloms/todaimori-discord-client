@@ -4,9 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit",
-    "lint": "oxlint --disable-nested-config && oxfmt --check --disable-nested-config",
-    "fix": "oxlint --disable-nested-config --fix && oxfmt --disable-nested-config",
+    "lint": "bun lint --no-script && bun fmt --check && bun check",
+    "fix": "bun lint --no-script --fix && bun fmt",
     "test": "bun test",
     "dev": "bun --watch --env-file=.env src/main.ts",
     "start": "bun --env-file=.env src/main.ts"
@@ -26,10 +25,7 @@
   },
   "devDependencies": {
     "@ansanloms/todaimori-server": "github:ansanloms/todaimori-server#main",
-    "@types/bun": "1.5.0",
-    "oxfmt": "0.82.0",
-    "oxlint": "1.97.0",
-    "typescript": "7.0.2"
+    "@types/bun": "1.5.0"
   },
   "engines": {
     "bun": ">=1.5"

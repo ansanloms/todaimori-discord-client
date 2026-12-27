@@ -50,7 +50,7 @@ type ServerPermissionMode = NonNullable<
 >;
 
 // client の permissionMode の一覧が server の型と合っているかを型検査で確かめる。
-// 一覧に server が受けない値があれば satisfies が、server に一覧に無い値が増えれば下の satisfies が tsc で落ちる。
+// 一覧に server が受けない値があれば satisfies が、server に一覧に無い値が増えれば下の satisfies が型検査で落ちる。
 PERMISSION_MODES satisfies readonly ServerPermissionMode[];
 true satisfies [ServerPermissionMode] extends [PermissionMode] ? true : never;
 
@@ -72,8 +72,7 @@ export type SendRequest = {
 // rejected は、会話の PUT か入力の POST が 2xx 以外の応答を返した (server が入力を受け取っていないと確定した) ときだけ true になる。
 // 通信の失敗・打ち切りでは付かない。server が受理したかを判断できないため。
 export type SendResult =
-  | { ok: true }
-  | { ok: false; reason: string; rejected?: true };
+  { ok: true } | { ok: false; reason: string; rejected?: true };
 
 export type Sender = {
   // 直列キューに通して送る。server が入力を受理 (202) したら ok を返す。失敗はログに残して ok: false を返し、reject しない。

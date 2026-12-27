@@ -2,7 +2,7 @@
 
 ## import 規則
 
-`.oxlintrc.json` の `no-restricted-imports` が層をまたぐ import を `bun run lint` で止める。違反のメッセージにある番号は次の規則を指す。層は `src/` 直下のディレクトリである。
+`bunfig.toml` の `no-restricted-imports` が層をまたぐ import を `bun run lint` で止める。違反のメッセージにある番号は次の規則を指す。層は `src/` 直下のディレクトリである。
 
 - 規則 1: `discord.js` を import してよいのは `src/discord/` だけ。`discord.js/` 配下のパスも同じ。
 - 規則 2: `@ansanloms/todaimori-server` を import してよいのは `src/server/` だけ。`@ansanloms/todaimori-server/` 配下のパスも同じ。ほかの層は型を `src/server/events.ts` 経由で使う。
@@ -11,9 +11,11 @@
 - 規則 5: `src/bridge/` が `src/discord/` を import してよいのは `import type` だけ。
 - 規則 7: `src/settings/` は `src/discord/`・`src/server/`・`src/bridge/` を import しない。
 
-規則 6 は `.oxlintrc.json` に無い。
+規則 6 は `bunfig.toml` に無い。
 
-`src/discord/` と `src/bridge/` では `typescript/no-import-type-side-effects` も有効にしている。
+動的な `import()` は `no-restricted-imports` が検査できないため、`src/` 全体で禁止している。
+
+`src/discord/` と `src/bridge/` では `@typescript-eslint/no-import-type-side-effects` も有効にしている。
 
 ## E2E 試験
 

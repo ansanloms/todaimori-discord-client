@@ -17,8 +17,7 @@ export type ConversationFileName =
   | { kind: "skip"; reason: string };
 
 export type SchedulerFileName =
-  | { kind: "general" }
-  | { kind: "definition"; name: string };
+  { kind: "general" } | { kind: "definition"; name: string };
 
 // permissionMode の取りうる値。server の型との照合は src/bridge/send.ts で型検査に掛ける (settings/ は server/ を import できないため)。
 export const PERMISSION_MODES = [
