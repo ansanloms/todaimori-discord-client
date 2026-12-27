@@ -3,10 +3,11 @@
 import { mock } from "bun:test";
 import { InteractionType, type Interaction } from "discord.js";
 import { collectingLogger } from "../../testing/logs.ts";
-import { slashCommand, type Commands } from "../slash.ts";
+import { todaimori } from "./index.ts";
 import type { Env } from "./env.ts";
 
 type FakeInteractionOptions = {
+  group?: string;
   subcommand: string;
   channelId?: string;
   channel?: unknown;
@@ -26,7 +27,7 @@ export function fakeInteraction(options: FakeInteractionOptions) {
     commandName: "todaimori",
     isChatInputCommand: () => true,
     options: {
-      getSubcommandGroup: () => null,
+      getSubcommandGroup: () => options.group ?? null,
       getSubcommand: () => options.subcommand,
       getString: () => options.name,
     },
@@ -60,11 +61,9 @@ export function fakeEnv(overrides: Partial<Env> = {}): Env {
   };
 }
 
-// コマンドを todaimori の下に組み、handler を返す。出たログは logs と byLevel で読む。
-export function setupCommand(app: Commands<Env>, overrides: Partial<Env> = {}) {
+// todaimori の handler を返す。出たログは logs と byLevel で読む。
+export function setupCommand(overrides: Partial<Env> = {}) {
   const { logger, logs, byLevel } = collectingLogger("DEBUG");
-  const handle = slashCommand("todaimori", "説明。", app).handler(
-    fakeEnv({ ...overrides, logger }),
-  );
+  const handle = todaimori.handler(fakeEnv({ ...overrides, logger }));
   return { handle, logs, byLevel };
 }

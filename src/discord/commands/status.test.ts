@@ -1,6 +1,5 @@
 import { expect, mock, test } from "bun:test";
 import type { ConversationStatus } from "../../status.ts";
-import { status } from "./status.ts";
 import {
   fakeInteraction as fakeInteractionOf,
   setupCommand,
@@ -25,7 +24,7 @@ function base(values: Partial<ConversationStatus> = {}): ConversationStatus {
 }
 
 function setup(conversationStatus: (place: any) => ConversationStatus) {
-  return setupCommand(status, { conversationStatus });
+  return setupCommand({ conversationStatus });
 }
 
 async function content(value: ConversationStatus) {

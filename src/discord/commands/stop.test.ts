@@ -1,12 +1,11 @@
 import { expect, mock, test } from "bun:test";
-import { stop } from "./stop.ts";
 import {
   fakeInteraction as fakeInteractionOf,
   setupCommand,
 } from "./fixture.ts";
 
 function setup(stopConversation: (id: string) => Promise<number>) {
-  return setupCommand(stop, { stopConversation });
+  return setupCommand({ stopConversation });
 }
 
 const fakeInteraction = (channelId?: string) =>

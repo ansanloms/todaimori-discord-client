@@ -1,5 +1,4 @@
 import { expect, mock, test } from "bun:test";
-import { restart } from "./restart.ts";
 import { fakeInteraction, setupCommand } from "./fixture.ts";
 
 test("再起動する旨を返し、応答を送り終えた後に restart を 1 回だけ呼ぶ", async () => {
@@ -13,7 +12,7 @@ test("再起動する旨を返し、応答を送り終えた後に restart を 1
   const restartEnv = mock(() => {
     order.push("restart");
   });
-  const { handle } = setupCommand(restart, { restart: restartEnv });
+  const { handle } = setupCommand({ restart: restartEnv });
 
   await handle(interaction);
 

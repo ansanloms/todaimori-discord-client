@@ -1,5 +1,4 @@
 import { expect, mock, test } from "bun:test";
-import { voice } from "./voice.ts";
 import type { JoinResult, LeaveResult } from "../voice.ts";
 import {
   fakeInteraction as fakeInteractionOf,
@@ -7,13 +6,13 @@ import {
 } from "./fixture.ts";
 
 const fakeInteraction = (subcommand: string) =>
-  fakeInteractionOf({ subcommand });
+  fakeInteractionOf({ group: "voice", subcommand });
 
 function setup(env: {
   joinVoice?: (userId: string) => Promise<JoinResult>;
   leaveVoice?: () => Promise<LeaveResult>;
 }) {
-  return setupCommand(voice, env).handle;
+  return setupCommand(env).handle;
 }
 
 const joinCases: [JoinResult, string][] = [

@@ -1,13 +1,12 @@
 import { expect, mock, test } from "bun:test";
 import type { ResetOutcome } from "../../bridge/input.ts";
-import { reset } from "./reset.ts";
 import {
   fakeInteraction as fakeInteractionOf,
   setupCommand,
 } from "./fixture.ts";
 
 function setup(resetConversation: (place: any) => Promise<ResetOutcome>) {
-  return setupCommand(reset, { resetConversation });
+  return setupCommand({ resetConversation });
 }
 
 const fakeInteraction = (channelId?: string, channel?: unknown) =>

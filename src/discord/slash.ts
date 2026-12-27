@@ -1,6 +1,13 @@
-import { MessageFlags, SlashCommandBuilder } from "discord.js";
-import type { SlashCommandSubcommandBuilder } from "discord.js";
-import type { Client, Interaction } from "discord.js";
+import {
+  MessageFlags,
+  SlashCommandBuilder,
+  SlashCommandSubcommandGroupBuilder,
+} from "discord.js";
+import type {
+  Client,
+  Interaction,
+  SlashCommandSubcommandBuilder,
+} from "discord.js";
 import { interactionTypeName } from "./interactions.ts";
 import { CONTENT_LIMIT, truncate } from "./text.ts";
 import type { Logger } from "../logger.ts";
@@ -28,12 +35,12 @@ function fitContent(content: string): string {
 export type Candidate = { value: string; description?: string };
 
 // 文字列の必須引数。name は Discord の制約 (小文字、1〜32 文字) に従う。検査は builder の setName が行う。
-// candidates を持つ引数は autocomplete になる。3 秒以内に応答する必要があるので、同期の関数に限る。
+// 引数は autocomplete になる。3 秒以内に応答する必要があるので、candidates は同期の関数に限る。
 // 候補は強制されないので、候補に無い値も handler に届く。
 export type StringOption<Env> = {
   name: string;
   description: string;
-  candidates?: (env: Env) => readonly Candidate[];
+  candidates: (env: Env) => readonly Candidate[];
 };
 
 export type Context<Env> = {
@@ -42,13 +49,21 @@ export type Context<Env> = {
   place: Place;
   // 実行者の ID。
   userId: string;
-  // 宣言した引数の値を返す。宣言に無い名前は throw する。
-  option(name: string): string;
   // after を渡すと、応答を送る試行の後に呼ぶ。応答の送信に失敗しても呼ぶ。
   text(content: string, options?: { after: () => void }): Reply;
 };
 
-export type Handler<Env> = (c: Context<Env>) => Promise<Reply>;
+// option を宣言したコマンドだけが、handler の第 2 引数にその値を受け取る。
+export type Command<Env> = { description: string } & (
+  | { option?: never; handler: (c: Context<Env>) => Promise<Reply> }
+  | {
+      option: StringOption<Env>;
+      handler: (c: Context<Env>, value: string) => Promise<Reply>;
+    }
+);
+
+// 鍵は「stop」「scheduler list」(グループ名とサブコマンド名) の形。並びが Discord への登録順になる。
+export type Commands<Env> = Record<string, Command<Env>>;
 
 // 振り分けが使う interaction のメンバだけを持つ型。テストで素のオブジェクトを渡すため。
 export type CommandInteraction = {
@@ -93,154 +108,62 @@ function choiceName(value: string, description: string | undefined): string {
   return `${truncate(name, MAX_CHOICE_LENGTH - 1)}…`;
 }
 
-type Entry<Env extends { logger: Logger }> =
-  | {
-      kind: "command";
-      description: string;
-      options: readonly StringOption<Env>[];
-      handler: Handler<Env>;
-    }
-  | { kind: "group"; description: string; sub: Commands<Env> };
-
-// サブコマンドとグループを宣言する。名前・説明・処理を 1 箇所に置き、
-// 登録用の定義と振り分けの両方を slashCommand がここから導く。
-export class Commands<Env extends { logger: Logger }> {
-  // 同じ階層の名前は、サブコマンドとグループで共有する。Discord が同じ階層での重複を許さないため。
-  readonly #entries = new Map<string, Entry<Env>>();
-
-  get entries(): ReadonlyMap<string, Entry<Env>> {
-    return this.#entries;
-  }
-
-  command(name: string, description: string, handler: Handler<Env>): this;
-  command(
-    name: string,
-    description: string,
-    options: readonly StringOption<Env>[],
-    handler: Handler<Env>,
-  ): this;
-  command(
-    name: string,
-    description: string,
-    third: Handler<Env> | readonly StringOption<Env>[],
-    fourth?: Handler<Env>,
-  ): this {
-    if (typeof third === "function") {
-      this.#add(name, {
-        kind: "command",
-        description,
-        options: [],
-        handler: third,
-      });
-      return this;
-    }
-    if (fourth === undefined) {
-      throw new Error("引数を宣言したサブコマンドには処理が要る。");
-    }
-    this.#add(name, {
-      kind: "command",
-      description,
-      options: third,
-      handler: fourth,
-    });
-    return this;
-  }
-
-  route(sub: Commands<Env>): this;
-  route(name: string, description: string, sub: Commands<Env>): this;
-  route(
-    first: string | Commands<Env>,
-    description?: string,
-    sub?: Commands<Env>,
-  ): this {
-    if (typeof first === "string") {
-      if (description === undefined || sub === undefined) {
-        throw new Error("グループには説明と定義が要る。");
-      }
-      this.#add(first, { kind: "group", description, sub });
-      return this;
-    }
-    for (const [name, entry] of first.#entries) {
-      this.#add(name, entry);
-    }
-    return this;
-  }
-
-  #add(name: string, entry: Entry<Env>): void {
-    if (this.#entries.has(name)) {
-      throw new Error(`同じ階層に同じ名前が既にある: ${name}`);
-    }
-    this.#entries.set(name, entry);
-  }
-}
-
+// tables は呼び出し側で spread せずに渡す。重複する鍵が黙って上書きされるため。
+// groups はグループ名から説明を引く表。
 export function slashCommand<Env extends { logger: Logger }>(
   name: string,
   description: string,
-  app: Commands<Env>,
+  tables: readonly Commands<Env>[],
+  groups: Record<string, string>,
 ) {
   const builder = new SlashCommandBuilder()
     .setName(name)
     .setDescription(description);
-  // 振り分けの表。鍵は「stop」「scheduler list」の形で、ログの項目にもそのまま使う。
-  const table = new Map<
-    string,
-    { handler: Handler<Env>; options: readonly StringOption<Env>[] }
-  >();
+  const table = new Map<string, Command<Env>>();
+  const groupBuilders = new Map<string, SlashCommandSubcommandGroupBuilder>();
 
-  // サブコマンドを描く。引数は全て必須の文字列である。
-  const describe = (
-    subcommand: SlashCommandSubcommandBuilder,
-    subName: string,
-    entry: { description: string; options: readonly StringOption<Env>[] },
-  ) => {
-    subcommand.setName(subName).setDescription(entry.description);
-    for (const option of entry.options) {
-      subcommand.addStringOption((o) => {
-        o.setName(option.name)
-          .setDescription(option.description)
-          .setRequired(true);
-        // 候補を持つ引数にだけ autocomplete を立てる。持たない引数の定義は変えない。
-        if (option.candidates !== undefined) {
-          o.setAutocomplete(true);
-        }
-        return o;
-      });
+  for (const [key, command] of tables.flatMap((t) => Object.entries(t))) {
+    const [head, tail, ...rest] = key.split(" ");
+    if (rest.length > 0) {
+      throw new Error(`鍵が 3 語以上ある: ${key}`);
     }
-    return subcommand;
-  };
-
-  for (const [subName, entry] of app.entries) {
-    if (entry.kind === "command") {
-      builder.addSubcommand((subcommand) =>
-        describe(subcommand, subName, entry),
-      );
-      table.set(subName, { handler: entry.handler, options: entry.options });
-      continue;
+    if (table.has(key)) {
+      throw new Error(`同じ鍵が 2 度宣言されている: ${key}`);
     }
-    // Discord は command → グループ → サブコマンドまでしか入れ子を許さない。
-    for (const [innerName, inner] of entry.sub.entries) {
-      if (inner.kind === "group") {
-        throw new Error(
-          `グループの中にグループは掛けられない: ${subName} ${innerName}`,
+    if (tail === undefined ? groupBuilders.has(head) : table.has(head)) {
+      throw new Error(`コマンドとグループが同じ名前である: ${head}`);
+    }
+    table.set(key, command);
+    const describe = (subcommand: SlashCommandSubcommandBuilder) => {
+      subcommand.setName(tail ?? head).setDescription(command.description);
+      const { option } = command;
+      if (option !== undefined) {
+        subcommand.addStringOption((o) =>
+          o
+            .setName(option.name)
+            .setDescription(option.description)
+            .setRequired(true)
+            .setAutocomplete(true),
         );
       }
-      table.set(`${subName} ${innerName}`, {
-        handler: inner.handler,
-        options: inner.options,
-      });
+      return subcommand;
+    };
+    if (tail === undefined) {
+      builder.addSubcommand(describe);
+      continue;
     }
-    builder.addSubcommandGroup((group) => {
-      group.setName(subName).setDescription(entry.description);
-      for (const [innerName, inner] of entry.sub.entries) {
-        if (inner.kind === "command") {
-          group.addSubcommand((subcommand) =>
-            describe(subcommand, innerName, inner),
-          );
-        }
+    let group = groupBuilders.get(head);
+    if (group === undefined) {
+      if (groups[head] === undefined) {
+        throw new Error(`グループの説明が無い: ${head}`);
       }
-      return group;
-    });
+      group = new SlashCommandSubcommandGroupBuilder()
+        .setName(head)
+        .setDescription(groups[head]);
+      builder.addSubcommandGroup(group);
+      groupBuilders.set(head, group);
+    }
+    group.addSubcommand(describe);
   }
 
   const definition = builder.toJSON();
@@ -281,30 +204,22 @@ export function slashCommand<Env extends { logger: Logger }>(
         let content: string;
         let after: (() => void) | undefined;
         try {
-          // 宣言した引数だけを読む。引数を持たないコマンドでは getString を呼ばない。
-          const values = new Map<string, string>();
-          for (const option of run.options) {
-            values.set(
-              option.name,
-              interaction.options.getString(option.name, true),
-            );
-          }
-          const reply = await run.handler({
+          const context: Context<Env> = {
             env,
             place: placeOf(interaction.channelId, interaction.channel),
             userId: interaction.user.id,
-            option: (optionName) => {
-              const value = values.get(optionName);
-              if (value === undefined) {
-                throw new Error(`宣言に無い引数を読んだ: ${optionName}`);
-              }
-              return value;
-            },
             text: (text, options) => ({
               content: text,
               after: options?.after,
             }),
-          });
+          };
+          const reply =
+            run.option === undefined
+              ? await run.handler(context)
+              : await run.handler(
+                  context,
+                  interaction.options.getString(run.option.name, true),
+                );
           content = reply.content;
           after = reply.after;
         } catch (error) {
@@ -336,15 +251,14 @@ export function slashCommand<Env extends { logger: Logger }>(
         const key = keyOf(interaction);
         try {
           const focused = interaction.options.getFocused(true);
-          const candidates = table
-            .get(key)
-            ?.options.find((o) => o.name === focused.name)?.candidates;
-          if (candidates === undefined) {
+          const option = table.get(key)?.option;
+          if (option?.name !== focused.name) {
             await interaction.respond([]);
             return;
           }
           const typed = focused.value.toLowerCase();
-          const choices = candidates(env)
+          const choices = option
+            .candidates(env)
             .filter(
               ({ value }) =>
                 value.length <= MAX_CHOICE_LENGTH &&

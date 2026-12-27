@@ -1,6 +1,5 @@
 import { expect, mock, test } from "bun:test";
 import { InteractionType } from "discord.js";
-import { task } from "./task.ts";
 import {
   fakeInteraction as fakeInteractionOf,
   setupCommand,
@@ -13,13 +12,13 @@ const fakeInteraction = (
   subcommand: string,
   name?: string,
   channel: unknown = { isThread: () => false, type: 0 },
-) => fakeInteractionOf({ subcommand, name, channel });
+) => fakeInteractionOf({ group: "task", subcommand, name, channel });
 
 function setup(env: {
   runTask?: (name: string, place: Place) => Promise<TaskRunResult>;
   listTasks?: () => DefinitionSummary[];
 }) {
-  return setupCommand(task, env);
+  return setupCommand(env);
 }
 
 test("list は名前を 1 行ずつ出す", async () => {
@@ -164,7 +163,7 @@ test("run の autocomplete は listTasks の名前を返し、説明があれば
     isAutocomplete: () => true,
     responded: false,
     options: {
-      getSubcommandGroup: () => null,
+      getSubcommandGroup: () => "task",
       getSubcommand: () => "run",
       getFocused: () => ({ name: "name", value: "" }),
     },
