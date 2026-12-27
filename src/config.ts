@@ -28,6 +28,18 @@ function isLogLevel(value: string): value is LogLevel {
   return (LOG_LEVELS as readonly string[]).includes(value);
 }
 
+// 接続先は http(s) の URL に限る。後段で壊れた URL を扱わないよう、ここで弾く。
+function assertHttpUrl(name: string, value: string): void {
+  if (
+    !URL.canParse(value) ||
+    !["http:", "https:"].includes(new URL(value).protocol)
+  ) {
+    throw new Error(
+      `環境変数 ${name} は http または https の URL である必要がある。`,
+    );
+  }
+}
+
 // 環境変数を検査して設定にする。空文字も未設定と同じに扱い、不正なら起動を止める。
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const discordToken = env.DISCORD_TOKEN;
@@ -35,37 +47,17 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     throw new Error("環境変数 DISCORD_TOKEN は必須である。");
   }
 
-  // 接続先は http(s) の URL に限る。後段で壊れた URL を扱わないよう、ここで弾く。
   const serverUrl = env.TODAIMORI_SERVER_URL || DEFAULT_SERVER_URL;
-  if (
-    !URL.canParse(serverUrl) ||
-    !["http:", "https:"].includes(new URL(serverUrl).protocol)
-  ) {
-    throw new Error(
-      "環境変数 TODAIMORI_SERVER_URL は http または https の URL である必要がある。",
-    );
-  }
+  assertHttpUrl("TODAIMORI_SERVER_URL", serverUrl);
 
   const sttUrl = env.TODAIMORI_STT_URL || null;
-  if (
-    sttUrl !== null &&
-    (!URL.canParse(sttUrl) ||
-      !["http:", "https:"].includes(new URL(sttUrl).protocol))
-  ) {
-    throw new Error(
-      "環境変数 TODAIMORI_STT_URL は http または https の URL である必要がある。",
-    );
+  if (sttUrl !== null) {
+    assertHttpUrl("TODAIMORI_STT_URL", sttUrl);
   }
 
   const ttsUrl = env.TODAIMORI_TTS_URL || null;
-  if (
-    ttsUrl !== null &&
-    (!URL.canParse(ttsUrl) ||
-      !["http:", "https:"].includes(new URL(ttsUrl).protocol))
-  ) {
-    throw new Error(
-      "環境変数 TODAIMORI_TTS_URL は http または https の URL である必要がある。",
-    );
+  if (ttsUrl !== null) {
+    assertHttpUrl("TODAIMORI_TTS_URL", ttsUrl);
   }
 
   // 存在の確認はここでは行わない。設定ディレクトリの読み込みが行う。

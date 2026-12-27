@@ -1,4 +1,5 @@
 import type { Logger } from "./logger.ts";
+import { raceTimeout } from "./raceTimeout.ts";
 
 export type LifecycleOptions = {
   login(): Promise<void>;
@@ -53,19 +54,14 @@ export function createLifecycle(options: LifecycleOptions): Lifecycle {
       // ただし login は gateway に繋がらないと決着しないことがあり、無期限に待つと終了できない。
       // そのため待つ時間に上限を置く。上限を過ぎた後の destroy() は、待たない場合と同じく汚い終わり方になりうる。
       if (loginPromise && loginPending) {
-        let timer: NodeJS.Timeout | undefined;
-        const timeout = new Promise<boolean>((resolve) => {
-          timer = setTimeout(() => resolve(true), loginGraceMs);
-        });
-        const timedOut = await Promise.race([
-          loginPromise.then(
-            () => false,
-            () => false,
+        const pending = loginPromise;
+        const login = await raceTimeout(loginGraceMs, () =>
+          pending.then(
+            () => {},
+            () => {},
           ),
-          timeout,
-        ]);
-        clearTimeout(timer);
-        if (timedOut) {
+        );
+        if (login === "timeout") {
           options.logger.warn("login が決着しないまま終了処理を進める。");
         }
       }

@@ -1,6 +1,7 @@
 import path from "node:path";
+import { messageOf } from "../error-message.ts";
 import { Checker } from "./checker.ts";
-import { describeError, GENERAL_FILE_NAME, readMarkdown } from "./files.ts";
+import { GENERAL_FILE_NAME, readMarkdown } from "./files.ts";
 import type { Entry, Parsed } from "./files.ts";
 import { checkModelEffortResolved, copyModelOptions } from "./modelOptions.ts";
 import { MAX_ID_LENGTH, parseNamedFileName } from "./namedFileName.ts";
@@ -59,7 +60,7 @@ export async function loadSchedulers(
     try {
       parsedName = parseSchedulerFileName(fileName, idPrefix);
     } catch (error) {
-      errors.push(`${filePath}: ${describeError(error)}`);
+      errors.push(`${filePath}: ${messageOf(error)}`);
       continue;
     }
 
@@ -67,7 +68,7 @@ export async function loadSchedulers(
     try {
       parsed = await readMarkdown(filePath);
     } catch (error) {
-      errors.push(`${filePath}: ${describeError(error)}`);
+      errors.push(`${filePath}: ${messageOf(error)}`);
       continue;
     }
 

@@ -1,4 +1,5 @@
 import type { Logger } from "../logger.ts";
+import { createSerial } from "../serial.ts";
 
 // 使うメンバだけの構造型。@discordjs/voice の VoiceConnection はこれを満たす。
 export type VoiceConnectionLike = {
@@ -90,15 +91,9 @@ export function createVoice(deps: VoiceDeps): Voice {
   const { logger } = deps;
   let current: { channelId: string; connection: VoiceConnectionLike } | null =
     null;
-  let tail: Promise<unknown> = Promise.resolve();
+  const serial = createSerial();
   // Ready になった接続の再生の口。
   const players = new WeakMap<VoiceConnectionLike, VoicePlayerLike>();
-
-  const serial = <T>(task: () => Promise<T>): Promise<T> => {
-    const result = tail.then(task);
-    tail = result.catch(() => {});
-    return result;
-  };
 
   // 許可ユーザの発話を stream 1 本ごとに貯め、終わったら 1 発話として渡す。
   // 受信の行の数が 0 は、届いたが復号できなかった発話を表す (DAVE の復号の失敗は stream に流れない)。

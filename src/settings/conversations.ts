@@ -1,13 +1,9 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { messageOf } from "../error-message.ts";
 import { Checker } from "./checker.ts";
 import { DISCORD_ID_PATTERN } from "./discordId.ts";
-import {
-  describeError,
-  EXTENSION,
-  GENERAL_FILE_NAME,
-  readMarkdown,
-} from "./files.ts";
+import { EXTENSION, GENERAL_FILE_NAME, readMarkdown } from "./files.ts";
 import type { Entry, Parsed } from "./files.ts";
 import { copyModelOptions } from "./modelOptions.ts";
 import type { ConversationFileName, ConversationSettings } from "./types.ts";
@@ -105,7 +101,7 @@ export async function loadConversations(
     try {
       parsed = await readMarkdown(filePath);
     } catch (error) {
-      errors.push(`${filePath}: ${describeError(error)}`);
+      errors.push(`${filePath}: ${messageOf(error)}`);
       continue;
     }
 
