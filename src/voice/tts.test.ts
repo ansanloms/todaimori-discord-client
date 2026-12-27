@@ -149,19 +149,19 @@ test("url が / で終わっていても path が重ならない", async () => {
   expect(calls[0].url.pathname).toBe("/audio_query");
 });
 
-test("audio_query の失敗は warn を出して空の Buffer を返す", async () => {
+test("audio_query の失敗は warn を出して null を返す", async () => {
   const { tts, calls, byLevel } = setup(
     () => new Response("x", { status: 500 }),
   );
 
   const result = await tts.synthesize("a", DEFAULTS);
 
-  expect(result.length).toBe(0);
+  expect(result).toBe(null);
   expect(calls.length).toBe(1);
   expect(byLevel("WARN").length).toBe(1);
 });
 
-test("synthesis の失敗と、wav でない応答は warn を出して空の Buffer を返す", async () => {
+test("synthesis の失敗と、wav でない応答は warn を出して null を返す", async () => {
   for (const second of [
     () => new Response("x", { status: 500 }),
     () => new Response("not a wav"),
@@ -170,16 +170,16 @@ test("synthesis の失敗と、wav でない応答は warn を出して空の Bu
       url.pathname === "/audio_query" ? queryResponse() : second(),
     );
 
-    expect((await tts.synthesize("a", DEFAULTS)).length).toBe(0);
+    expect(await tts.synthesize("a", DEFAULTS)).toBe(null);
     expect(byLevel("WARN").length).toBe(1);
   }
 });
 
-test("fetch が投げても warn を出して空の Buffer を返す", async () => {
+test("fetch が投げても warn を出して null を返す", async () => {
   const { tts, byLevel } = setup(() => {
     throw new Error("接続できない");
   });
 
-  expect((await tts.synthesize("a", DEFAULTS)).length).toBe(0);
+  expect(await tts.synthesize("a", DEFAULTS)).toBe(null);
   expect(byLevel("WARN").length).toBe(1);
 });

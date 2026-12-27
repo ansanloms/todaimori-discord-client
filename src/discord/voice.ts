@@ -17,8 +17,8 @@ export type VoiceConnectionLike = {
 
 // 1 つの接続に付く再生の口。
 export type VoicePlayerLike = {
-  // PCM (48 kHz・2ch・s16le) を再生する。再生が終わるか halt で止められたら解決する。
-  play(pcm: Buffer): Promise<void>;
+  // PCM (48 kHz・2ch・s16le) を再生する。再生が終わるか halt で止められたら解決する。再生できなかったら false。
+  play(pcm: Buffer): Promise<boolean>;
   // 再生中の音声を止める。
   halt(): void;
 };
@@ -59,7 +59,8 @@ export type VoiceDeps = {
   // 許可ユーザの発話。同期で返す。
   onUtterance: (utterance: Utterance) => void;
   // 接続の再生を止めた (接続を壊すとき、壊れた接続を拾ったとき)。待ちの読み上げを捨てるのに使う。同期で返す。
-  onPlaybackEnded?: () => void;
+  // ready は、その接続に再生の口を付けた後かどうか。
+  onPlaybackEnded?: (ready: boolean) => void;
   // 接続に再生の口を付ける。Ready になった後に 1 回だけ呼ぶ。接続が destroy されれば口も使えなくなる。
   createPlayer: (connection: VoiceConnectionLike) => VoicePlayerLike;
   // 実行者がいる VC の ID。いなければ null。
@@ -74,8 +75,8 @@ export type VoiceDeps = {
 export type Voice = {
   join: (userId: string) => Promise<JoinResult>;
   leave: () => Promise<LeaveResult>;
-  // bot が VC にいなければすぐ解決する。
-  play: (pcm: Buffer) => Promise<void>;
+  // bot が VC にいないか Ready 前なら、すぐ false で解決する。
+  play: (pcm: Buffer) => Promise<boolean>;
   // 再生中の音声を止める。
   halt: () => void;
   // bot が今いる VC の ID。いなければ null。
@@ -180,8 +181,9 @@ export function createVoice(deps: VoiceDeps): Voice {
   // destroyed の接続の destroy() は throw するので、状態を見てから呼ぶ。
   // 再生は接続より先に止める。destroy しても player は止まらない。
   const destroyConnection = (connection: VoiceConnectionLike): void => {
-    players.get(connection)?.halt();
-    deps.onPlaybackEnded?.();
+    const player = players.get(connection);
+    player?.halt();
+    deps.onPlaybackEnded?.(player !== undefined);
     if (connection.state.status !== "destroyed") {
       connection.destroy();
     }
@@ -193,8 +195,9 @@ export function createVoice(deps: VoiceDeps): Voice {
     if (current?.connection.state.status === "destroyed") {
       const { connection } = current;
       current = null;
-      players.get(connection)?.halt();
-      deps.onPlaybackEnded?.();
+      const player = players.get(connection);
+      player?.halt();
+      deps.onPlaybackEnded?.(player !== undefined);
     }
   };
 
@@ -305,7 +308,7 @@ export function createVoice(deps: VoiceDeps): Voice {
   };
 
   return {
-    play: (pcm) => currentPlayer()?.play(pcm) ?? Promise.resolve(),
+    play: (pcm) => currentPlayer()?.play(pcm) ?? Promise.resolve(false),
     halt: () => currentPlayer()?.halt(),
     currentChannelId: () => {
       dropDestroyed();
