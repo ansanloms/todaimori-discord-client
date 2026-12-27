@@ -1,6 +1,6 @@
 import { watch as fsWatch } from "node:fs/promises";
 import { sep } from "node:path";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 
 type WatchEvent = { eventType: string; filename: string | null };
 type WatchFn = (

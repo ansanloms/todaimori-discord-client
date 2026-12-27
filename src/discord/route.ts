@@ -1,4 +1,4 @@
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import { DISCORD_ID_PATTERN } from "../settings/discordId.ts";
 import { parseSchedulerConversationId } from "../settings/schedulerId.ts";
 import { parseTaskConversationId } from "../settings/taskId.ts";

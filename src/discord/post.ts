@@ -4,7 +4,7 @@ import type {
   MessageActionRowComponentBuilder,
 } from "discord.js";
 import type { ServerEvent } from "../server/events.ts";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import { fetchSendable, guildIdOf } from "./place.ts";
 import { createSerialQueue } from "./queue.ts";
 import { formatFailure } from "./notice.ts";

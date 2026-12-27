@@ -1,4 +1,4 @@
-import type { Logger } from "../../logger.ts";
+import type { Logger } from "../../logging/logging.ts";
 import type { ResetOutcome } from "../../bridge/input.ts";
 import type { SchedulerItem } from "../../server/schedulers.ts";
 import type { ConversationStatus } from "../../status.ts";

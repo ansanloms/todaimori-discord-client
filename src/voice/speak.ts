@@ -1,4 +1,4 @@
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import type { VoicevoxSettings } from "../settings/load.ts";
 
 // enqueue 1 回分の結果。failed は読めない文があった、silent は発音するものが無かった。

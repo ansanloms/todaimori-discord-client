@@ -1,5 +1,6 @@
+import { inspect } from "node:util";
 import { expect, test } from "bun:test";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 import type { VoicevoxSettings } from "../settings/load.ts";
 import { createSpeaker } from "./speak.ts";
 
@@ -24,7 +25,8 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 function setup(
   options: { synthesize?: (text: string) => Promise<Buffer | null> } = {},
 ) {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const synthesized: string[] = [];
   const voicevoxes: VoicevoxSettings[] = [];
   const plays: { pcm: string; done: (played?: boolean) => void }[] = [];
@@ -60,7 +62,7 @@ function setup(
     voicevoxes,
     plays,
     halts: () => halts,
-    byLevel,
+    linesOf,
   };
 }
 
@@ -119,7 +121,7 @@ test("合成の結果が空の文は飛ばす", async () => {
 });
 
 test("stop は halt を呼び、残りと並んでいる分を再生しない", async () => {
-  const { speaker, plays, halts, byLevel } = setup();
+  const { speaker, plays, halts, linesOf } = setup();
 
   speaker.enqueue(["一。", "二。"], VOICEVOX);
   speaker.enqueue(["三。"], VOICEVOX);
@@ -129,7 +131,7 @@ test("stop は halt を呼び、残りと並んでいる分を再生しない", 
 
   expect(halts()).toBe(1);
   expect(plays.map((p) => p.pcm)).toStrictEqual(["pcm:一。"]);
-  expect(byLevel("INFO").length).toBe(1);
+  expect(linesOf("info").length).toBe(1);
 });
 
 test("stop の前に始まった合成が終わっても再生しない", async () => {
@@ -146,35 +148,35 @@ test("stop の前に始まった合成が終わっても再生しない", async 
 });
 
 test("止めるものが無い stop は止めたログを出さない。文そのものはログに出さない", async () => {
-  const { speaker, plays, byLevel } = setup();
+  const { speaker, plays, linesOf } = setup();
 
   speaker.stop();
-  expect(byLevel("INFO").length).toBe(0);
+  expect(linesOf("info").length).toBe(0);
 
   speaker.enqueue(["秘密の文。"], VOICEVOX);
   await tick();
   plays[0].done();
   await tick();
   speaker.stop();
-  expect(byLevel("INFO").length).toBe(0);
+  expect(linesOf("info").length).toBe(0);
 
   speaker.enqueue(["秘密の文。"], VOICEVOX);
   await tick();
   speaker.stop();
 
-  const infos = byLevel("INFO");
+  const infos = linesOf("info");
   expect(infos.length).toBe(1);
-  expect(!JSON.stringify(infos).includes("秘密")).toBe(true);
+  expect(!inspect(infos, { depth: Infinity }).includes("秘密")).toBe(true);
 });
 
 test("空の配列を積んでも何もしない", async () => {
-  const { speaker, synthesized, byLevel } = setup();
+  const { speaker, synthesized, linesOf } = setup();
 
   speaker.enqueue([], VOICEVOX);
   await tick();
 
   expect(synthesized.length).toBe(0);
-  expect(byLevel("INFO").length).toBe(0);
+  expect(linesOf("info").length).toBe(0);
 });
 
 test("合成が返らないまま stop しても、次の enqueue は古い合成の完了を待たずに始まる", async () => {
@@ -291,7 +293,7 @@ test("enqueue は、合成に失敗するか再生できない文があれば fa
   await tick();
   unplayable.plays[0].done(false);
   expect(await result).toBe("failed");
-  expect(unplayable.byLevel("WARN").length).toBe(1);
+  expect(unplayable.linesOf("warn").length).toBe(1);
 });
 
 test("enqueue は、合成結果が空の文を飛ばす。全部が空なら silent で解決する", async () => {

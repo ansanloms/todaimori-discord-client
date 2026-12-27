@@ -5,7 +5,7 @@ import { createVoice } from "../discord/voice.ts";
 import type { ServerEvent } from "../server/events.ts";
 import { conversationId } from "../settings/resolve.ts";
 import { flush } from "../testing/flush.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 import { createResponder, endReading, readAloudAndPost } from "./respond.ts";
 import { createSpeaker } from "./speak.ts";
 
@@ -48,7 +48,7 @@ function setup(
     channelId?: () => string | null;
   } = {},
 ) {
-  const { logger } = collectingLogger();
+  const logger = recordingLogger();
   const sent: string[] = [];
   const speakers = createSpeakers();
   const poster = createPoster({
@@ -212,7 +212,7 @@ test("Ready 前に壊した接続の分は投稿し、後から Ready になっ�
   const ready = Promise.withResolvers<void>();
   let channelId = "100";
   let first = true;
-  const { logger } = collectingLogger();
+  const logger = recordingLogger();
   const synthesis = Promise.withResolvers<Buffer>();
   const context = setup({
     synthesize: () => synthesis.promise,
@@ -311,7 +311,8 @@ test("文の失敗の後に stop した応答は投稿する", async () => {
 });
 
 test("遅れた投稿が throw したら ERROR を出し、unhandled rejection にしない", async () => {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   readAloudAndPost(
     {
       logger,
@@ -333,5 +334,5 @@ test("遅れた投稿が throw したら ERROR を出し、unhandled rejection �
     },
   );
   await flush();
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
 });

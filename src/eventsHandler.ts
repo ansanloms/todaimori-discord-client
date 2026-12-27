@@ -2,7 +2,7 @@
 import type { Bridges } from "./bridgeWiring.ts";
 import type { DiscordOutput } from "./discord/output.ts";
 import type { Speakers } from "./discord/speakers.ts";
-import type { Logger } from "./logger.ts";
+import type { Logger } from "./logging/logging.ts";
 import type { EventsHandler, ServerEvent } from "./server/events.ts";
 import type { EventState } from "./server/state.ts";
 import { resolveVoice } from "./settings/resolve.ts";

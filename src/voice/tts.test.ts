@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { VoicevoxSettings } from "../settings/load.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 import { createTts } from "./tts.ts";
 
 const DEFAULTS: VoicevoxSettings = {
@@ -44,7 +44,8 @@ function setup(
   respond: (url: URL, init: RequestInit) => Response | Promise<Response>,
   url = "http://tts.example.com",
 ) {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const calls: { url: URL; init: RequestInit }[] = [];
   const tts = createTts({
     url,
@@ -55,7 +56,7 @@ function setup(
       return respond(target, init ?? {});
     }) as unknown as typeof fetch,
   });
-  return { tts, calls, byLevel };
+  return { tts, calls, linesOf };
 }
 
 const queryResponse = () =>
@@ -150,7 +151,7 @@ test("url が / で終わっていても path が重ならない", async () => {
 });
 
 test("audio_query の失敗は warn を出して null を返す", async () => {
-  const { tts, calls, byLevel } = setup(
+  const { tts, calls, linesOf } = setup(
     () => new Response("x", { status: 500 }),
   );
 
@@ -158,7 +159,7 @@ test("audio_query の失敗は warn を出して null を返す", async () => {
 
   expect(result).toBe(null);
   expect(calls.length).toBe(1);
-  expect(byLevel("WARN").length).toBe(1);
+  expect(linesOf("warn").length).toBe(1);
 });
 
 test("synthesis の失敗と、wav でない応答は warn を出して null を返す", async () => {
@@ -166,20 +167,20 @@ test("synthesis の失敗と、wav でない応答は warn を出して null を
     () => new Response("x", { status: 500 }),
     () => new Response("not a wav"),
   ]) {
-    const { tts, byLevel } = setup((url) =>
+    const { tts, linesOf } = setup((url) =>
       url.pathname === "/audio_query" ? queryResponse() : second(),
     );
 
     expect(await tts.synthesize("a", DEFAULTS)).toBe(null);
-    expect(byLevel("WARN").length).toBe(1);
+    expect(linesOf("warn").length).toBe(1);
   }
 });
 
 test("fetch が投げても warn を出して null を返す", async () => {
-  const { tts, byLevel } = setup(() => {
+  const { tts, linesOf } = setup(() => {
     throw new Error("接続できない");
   });
 
   expect(await tts.synthesize("a", DEFAULTS)).toBe(null);
-  expect(byLevel("WARN").length).toBe(1);
+  expect(linesOf("warn").length).toBe(1);
 });

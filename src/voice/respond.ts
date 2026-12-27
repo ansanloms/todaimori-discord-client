@@ -1,5 +1,5 @@
 import type { Poster } from "../discord/post.ts";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import type { ServerEvent } from "../server/events.ts";
 import type { VoicevoxSettings } from "../settings/load.ts";
 import { conversationId } from "../settings/resolve.ts";

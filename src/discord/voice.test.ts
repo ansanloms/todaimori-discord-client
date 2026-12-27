@@ -7,7 +7,7 @@ import type {
   VoicePlayerLike,
   VoiceStreamLike,
 } from "./voice.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 
 class FakeStream extends EventEmitter {
   destroyed = false;
@@ -47,7 +47,8 @@ function setup(options: {
   connect?: (channelId: string) => void;
   onEnded?: (ready: boolean) => void;
 }) {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const connections: FakeConnection[] = [];
   const utterances: Utterance[] = [];
   const played: Buffer[] = [];
@@ -96,7 +97,7 @@ function setup(options: {
   return {
     voice,
     connections,
-    byLevel,
+    linesOf,
     utterances,
     played,
     halts,
@@ -160,7 +161,7 @@ test("重なる join は直列に走り、接続が二重に残らない", async
 });
 
 test("waitReady が失敗したら接続を destroy して failed を返す", async () => {
-  const { voice, connections, byLevel } = setup({
+  const { voice, connections, linesOf } = setup({
     channels: { u1: "vc-1" },
     waitReady: async () => {
       throw new Error("timeout");
@@ -168,7 +169,7 @@ test("waitReady が失敗したら接続を destroy して failed を返す", as
   });
   expect(await voice.join("u1")).toBe("failed");
   expect(connections[0].destroyCount).toBe(1);
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
   // 失敗した接続は残らない。
   expect(await voice.leave()).toBe("not_joined");
 });
@@ -183,7 +184,7 @@ test("leave は、接続が無ければ not_joined、あれば destroy して le
 });
 
 test("disconnected から遷移が来なければ destroy し、info を出して、再接続しない", async () => {
-  const { voice, connections, byLevel } = setup({
+  const { voice, connections, linesOf } = setup({
     channels: { u1: "vc-1" },
     waitReconnect: async () => {
       throw new Error("timeout");
@@ -196,13 +197,13 @@ test("disconnected から遷移が来なければ destroy し、info を出し�
   expect(connections[0].destroyCount).toBe(1);
   expect(connections.length).toBe(1);
   expect(
-    byLevel("INFO").filter((log) => log.body === "VC から切断された。").length,
+    linesOf("info").filter((log) => log.msg === "VC から切断された。").length,
   ).toBe(1);
   expect(await voice.leave()).toBe("not_joined");
 });
 
 test("動かされた後の切断のログには、今の VC の ID を出す", async () => {
-  const { voice, connections, byLevel } = setup({
+  const { voice, connections, linesOf } = setup({
     channels: { u1: "vc-1" },
     waitReconnect: async () => {
       throw new Error("timeout");
@@ -213,11 +214,11 @@ test("動かされた後の切断のログには、今の VC の ID を出す", 
   connections[0].state.status = "disconnected";
   connections[0].emit("disconnected");
   await new Promise((resolve) => setImmediate(resolve));
-  const logs = byLevel("INFO").filter(
-    (log) => log.body === "VC から切断された。",
+  const logs = linesOf("info").filter(
+    (log) => log.msg === "VC から切断された。",
   );
   expect(logs.length).toBe(1);
-  expect(logs[0].attributes["todaimori.discord.channel.id"]).toBe("vc-2");
+  expect(logs[0].context["todaimori.discord.channel.id"]).toBe("vc-2");
 });
 
 test("disconnected から遷移が来たら、destroy せず接続を保つ", async () => {
@@ -234,7 +235,7 @@ test("disconnected から遷移が来たら、destroy せず接続を保つ", as
 
 test("待つ間に destroy された接続は、二重に destroy しない", async () => {
   const release: ((error: Error) => void)[] = [];
-  const { voice, connections, byLevel } = setup({
+  const { voice, connections, linesOf } = setup({
     channels: { u1: "vc-1" },
     waitReconnect: () => new Promise<void>((_, reject) => release.push(reject)),
   });
@@ -246,7 +247,7 @@ test("待つ間に destroy された接続は、二重に destroy しない", as
   await new Promise((resolve) => setImmediate(resolve));
   expect(connections[0].destroyCount).toBe(1);
   expect(
-    byLevel("INFO").filter((log) => log.body === "VC から切断された。").length,
+    linesOf("info").filter((log) => log.msg === "VC から切断された。").length,
   ).toBe(0);
 });
 
@@ -277,22 +278,22 @@ test("bot が別の VC へ動かされた後、元の VC で join すると入�
 });
 
 test("connect が throw したら、reject せず failed を返す", async () => {
-  const { voice, byLevel } = setup({
+  const { voice, linesOf } = setup({
     channels: { u1: "vc-1" },
     connect: () => {
       throw new Error("ギルドが cache に無い。");
     },
   });
   expect(await voice.join("u1")).toBe("failed");
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
   expect(await voice.leave()).toBe("not_joined");
 });
 
 test("error は listener が受け、error ログを出す", async () => {
-  const { voice, connections, byLevel } = setup({ channels: { u1: "vc-1" } });
+  const { voice, connections, linesOf } = setup({ channels: { u1: "vc-1" } });
   await voice.join("u1");
   expect(() => connections[0].emit("error", new Error("boom"))).not.toThrow();
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
 });
 
 test("destroy は接続を閉じる。接続が無ければ何もしない", async () => {
@@ -304,11 +305,11 @@ test("destroy は接続を閉じる。接続が無ければ何もしない", asy
 });
 
 async function joined() {
-  const { voice, connections, byLevel, utterances } = setup({
+  const { voice, connections, linesOf, utterances } = setup({
     channels: { u1: "c1" },
   });
   await voice.join("u1");
-  return { connection: connections[0], byLevel, utterances };
+  return { connection: connections[0], linesOf, utterances };
 }
 
 function emitPackets(stream: FakeStream, count: number) {
@@ -318,7 +319,7 @@ function emitPackets(stream: FakeStream, count: number) {
 }
 
 test("許可ユーザの発話は、stream が終わったら onUtterance に渡る", async () => {
-  const { connection, byLevel, utterances } = await joined();
+  const { connection, linesOf, utterances } = await joined();
   connection.speaking.emit("start", "s1");
   const stream = connection.subscribed[0];
   emitPackets(stream, 30);
@@ -331,27 +332,27 @@ test("許可ユーザの発話は、stream が終わったら onUtterance に渡
   expect(utterances[0].channelId).toBe("c1");
   expect(utterances[0].packets.length).toBe(30);
   expect(typeof utterances[0].durationMs).toBe("number");
-  const line = byLevel("INFO").find(
-    (log) => log.body === "VC の発話を受信した。",
+  const line = linesOf("info").find(
+    (log) => log.msg === "VC の発話を受信した。",
   );
-  expect(line?.attributes["todaimori.voice.packet_count"]).toBe(30);
-  expect(line?.attributes["todaimori.voice.error_count"]).toBe(0);
-  expect(line?.attributes["todaimori.discord.user.id"]).toBe("s1");
-  expect(line?.attributes["todaimori.discord.channel.id"]).toBe("c1");
-  expect(typeof line?.attributes["todaimori.voice.speaking_ms"]).toBe("number");
+  expect(line?.context["todaimori.voice.packet_count"]).toBe(30);
+  expect(line?.context["todaimori.voice.error_count"]).toBe(0);
+  expect(line?.context["todaimori.discord.user.id"]).toBe("s1");
+  expect(line?.context["todaimori.discord.channel.id"]).toBe("c1");
+  expect(typeof line?.context["todaimori.voice.speaking_ms"]).toBe("number");
 });
 
 test("25 パケット未満の発話は、行は出すが onUtterance に渡さない", async () => {
-  const { connection, byLevel, utterances } = await joined();
+  const { connection, linesOf, utterances } = await joined();
   connection.speaking.emit("start", "s1");
   emitPackets(connection.subscribed[0], 24);
   connection.subscribed[0].emit("end");
 
   expect(utterances.length).toBe(0);
-  const line = byLevel("INFO").find(
-    (log) => log.body === "VC の発話を受信した。",
+  const line = linesOf("info").find(
+    (log) => log.msg === "VC の発話を受信した。",
   );
-  expect(line?.attributes["todaimori.voice.packet_count"]).toBe(24);
+  expect(line?.context["todaimori.voice.packet_count"]).toBe(24);
 });
 
 test("25 パケットちょうどの発話は渡す", async () => {
@@ -364,7 +365,7 @@ test("25 パケットちょうどの発話は渡す", async () => {
 });
 
 test("1500 パケットに達したら stream を閉じ、そこまでを 1 発話として渡す", async () => {
-  const { connection, utterances, byLevel } = await joined();
+  const { connection, utterances, linesOf } = await joined();
   connection.speaking.emit("start", "s1");
   const stream = connection.subscribed[0];
   emitPackets(stream, 1500);
@@ -373,8 +374,7 @@ test("1500 パケットに達したら stream を閉じ、そこまでを 1 発�
   expect(utterances.length).toBe(1);
   expect(utterances[0].packets.length).toBe(1500);
   expect(
-    byLevel("INFO").filter((log) => log.body === "VC の発話を受信した。")
-      .length,
+    linesOf("info").filter((log) => log.msg === "VC の発話を受信した。").length,
   ).toBe(1);
 });
 
@@ -397,46 +397,46 @@ test("購読中の start では張り直さず、終わった後の start で張
 });
 
 test("data が無いまま speaking が end になったら、stream を閉じてパケット数 0 の行を出す", async () => {
-  const { connection, byLevel, utterances } = await joined();
+  const { connection, linesOf, utterances } = await joined();
   connection.speaking.emit("start", "s1");
   connection.speaking.emit("end", "s1");
 
   expect(connection.subscribed[0].destroyed).toBe(true);
   expect(utterances.length).toBe(0);
-  const line = byLevel("INFO").find(
-    (log) => log.body === "VC の発話を受信した。",
+  const line = linesOf("info").find(
+    (log) => log.msg === "VC の発話を受信した。",
   );
-  expect(line?.attributes["todaimori.voice.packet_count"]).toBe(0);
+  expect(line?.context["todaimori.voice.packet_count"]).toBe(0);
 });
 
 test("stream の error を数えて error ログを出す", async () => {
-  const { connection, byLevel } = await joined();
+  const { connection, linesOf } = await joined();
   connection.speaking.emit("start", "s1");
   connection.subscribed[0].emit("error", new Error("復号に失敗した。"));
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
   connection.subscribed[0].emit("close");
-  const line = byLevel("INFO").find(
-    (log) => log.body === "VC の発話を受信した。",
+  const line = linesOf("info").find(
+    (log) => log.msg === "VC の発話を受信した。",
   );
-  expect(line?.attributes["todaimori.voice.error_count"]).toBe(1);
+  expect(line?.context["todaimori.voice.error_count"]).toBe(1);
 });
 
 test("[NW] [DAVE] で始まる debug 行だけを debug ログに出す", async () => {
-  const { connection, byLevel } = await joined();
+  const { connection, linesOf } = await joined();
   connection.emit("debug", "[NW] [DAVE] 復号に失敗した");
   connection.emit("debug", "[WS] ping");
-  const lines = byLevel("DEBUG").filter(
-    (log) => "todaimori.voice.dave_message" in log.attributes,
+  const lines = linesOf("debug").filter(
+    (log) => "todaimori.voice.dave_message" in log.context,
   );
   expect(lines.length).toBe(1);
-  expect(lines[0].attributes["todaimori.voice.dave_message"]).toBe(
+  expect(lines[0].context["todaimori.voice.dave_message"]).toBe(
     "[NW] [DAVE] 復号に失敗した",
   );
 });
 
 test("waitReady が解決する前の [NW] [DAVE] の debug 行も、debug ログに出す", async () => {
   const release: (() => void)[] = [];
-  const { voice, connections, byLevel } = setup({
+  const { voice, connections, linesOf } = setup({
     channels: { u1: "c1" },
     waitReady: () => new Promise<void>((resolve) => release.push(resolve)),
   });
@@ -445,11 +445,11 @@ test("waitReady が解決する前の [NW] [DAVE] の debug 行も、debug ロ�
   connections[0].emit("debug", "[NW] [DAVE] 鍵交換");
   release[0]();
   await joining;
-  const lines = byLevel("DEBUG").filter(
-    (log) => "todaimori.voice.dave_message" in log.attributes,
+  const lines = linesOf("debug").filter(
+    (log) => "todaimori.voice.dave_message" in log.context,
   );
   expect(lines.length).toBe(1);
-  expect(lines[0].attributes["todaimori.voice.dave_message"]).toBe(
+  expect(lines[0].context["todaimori.voice.dave_message"]).toBe(
     "[NW] [DAVE] 鍵交換",
   );
 });

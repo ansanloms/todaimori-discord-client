@@ -1,5 +1,5 @@
 import type { ServerEvent } from "../server/events.ts";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import type { ChannelLookup } from "./post.ts";
 import { routeConversation } from "./route.ts";
 

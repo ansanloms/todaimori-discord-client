@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createVoiceFollow } from "./voice-follow.ts";
 import type { JoinResult, LeaveResult } from "./voice.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 
 function setup(options: {
   // 全 VC の autoJoin。省くと true。
@@ -13,7 +13,8 @@ function setup(options: {
   bot?: string | null;
   joinResult?: JoinResult;
 }) {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const calls: string[] = [];
   const follow = createVoiceFollow({
     logger,
@@ -31,7 +32,7 @@ function setup(options: {
       return "left";
     },
   });
-  return { follow, calls, byLevel };
+  return { follow, calls, linesOf };
 }
 
 test("autoJoin が false で、許可ユーザがいなくなれば出る", async () => {
@@ -73,10 +74,10 @@ test("bot が許可ユーザのいる VC に既にいれば何もしない", asy
 });
 
 test("許可ユーザが VC にいて bot がいなければ入る", async () => {
-  const { follow, calls, byLevel } = setup({ channels: { u1: "c1" } });
+  const { follow, calls, linesOf } = setup({ channels: { u1: "c1" } });
   await follow.sync();
   expect(calls).toStrictEqual(["join:u1"]);
-  expect(byLevel("INFO").length).toBe(1);
+  expect(linesOf("info").length).toBe(1);
 });
 
 test("bot が別の VC にいれば、許可ユーザの VC へ移る", async () => {
@@ -86,19 +87,19 @@ test("bot が別の VC にいれば、許可ユーザの VC へ移る", async ()
 });
 
 test("入れなかったら warn ログを出す", async () => {
-  const { follow, byLevel } = setup({
+  const { follow, linesOf } = setup({
     channels: { u1: "c1" },
     joinResult: "failed",
   });
   await follow.sync();
-  expect(byLevel("WARN").length).toBe(1);
+  expect(linesOf("warn").length).toBe(1);
 });
 
 test("VC に許可ユーザがいなくなり、bot が VC にいれば出る", async () => {
-  const { follow, calls, byLevel } = setup({ bot: "c1" });
+  const { follow, calls, linesOf } = setup({ bot: "c1" });
   await follow.sync();
   expect(calls).toStrictEqual(["leave"]);
-  expect(byLevel("INFO").length).toBe(1);
+  expect(linesOf("info").length).toBe(1);
 });
 
 test("VC に許可ユーザも bot もいなければ何もしない", async () => {

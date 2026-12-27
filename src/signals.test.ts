@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { handleSignals } from "./signals.ts";
-import { collectingLogger } from "./testing/logs.ts";
+import { recordingLogger } from "./testing/logger.ts";
 
 type Signal = "SIGINT" | "SIGTERM";
 
@@ -8,7 +8,8 @@ function setup() {
   const listeners = new Map<Signal, () => void>();
   const calls = { shutdown: 0, exit: [] as number[] };
   const clock = { now: 5_000 };
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   handleSignals({
     shutdown: () => {
       calls.shutdown += 1;
@@ -29,7 +30,7 @@ function setup() {
     clock.now += ms;
     listeners.get(signal)?.();
   };
-  return { calls, send, byLevel };
+  return { calls, send, linesOf };
 }
 
 test("最初のシグナルで shutdown を 1 回呼び、exit は呼ばない", () => {
@@ -42,11 +43,11 @@ test("最初のシグナルで shutdown を 1 回呼び、exit は呼ばない",
 
 test("最初のシグナルから 1000ms 以内のシグナルは、種類を問わず無視する", () => {
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    const { calls, send, byLevel } = setup();
+    const { calls, send, linesOf } = setup();
     send("SIGINT");
     send(signal, 1);
     expect(calls).toStrictEqual({ shutdown: 1, exit: [] });
-    expect(byLevel("WARN")).toStrictEqual([]);
+    expect(linesOf("warn")).toStrictEqual([]);
   }
 });
 
@@ -62,11 +63,11 @@ test("1000ms より後のシグナルは、警告を出して届いた種類の�
     ["SIGINT", 130],
     ["SIGTERM", 143],
   ] as const) {
-    const { calls, send, byLevel } = setup();
+    const { calls, send, linesOf } = setup();
     send("SIGINT");
     send(signal, 1001);
     expect(calls).toStrictEqual({ shutdown: 1, exit: [code] });
-    expect(byLevel("WARN").length).toBe(1);
+    expect(linesOf("warn").length).toBe(1);
   }
 });
 

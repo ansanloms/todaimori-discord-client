@@ -84,7 +84,7 @@ test("list は他の接頭辞の定義だけがある場合も無い旨を返す
 });
 
 test("list は status 500 で失敗の旨を返し、error を 1 行出す", async () => {
-  const { handle, byLevel } = setup({
+  const { handle, linesOf } = setup({
     listSchedulers: async () => ({ status: 500, items: [] }),
   });
   const { interaction, content } = fakeInteraction("list");
@@ -92,7 +92,7 @@ test("list は status 500 で失敗の旨を返し、error を 1 行出す", asy
   await handle(interaction);
 
   expect(content()).toBe("定期実行の一覧を取得できなかった (status 500)。");
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
 });
 
 test("list は件数が多いと 2000 文字に収め、末尾に省いた旨を付ける", async () => {
@@ -122,43 +122,43 @@ test("trigger は <接頭辞>:<名前> で triggerScheduler を呼ぶ", async ()
 });
 
 test("trigger は status 204 で発火した旨を返す", async () => {
-  const { handle, byLevel } = setup({ triggerScheduler: async () => 204 });
+  const { handle, linesOf } = setup({ triggerScheduler: async () => 204 });
   const { interaction, content } = fakeInteraction("trigger", "morning");
 
   await handle(interaction);
 
   expect(content()).toBe("定期実行 `morning` を発火した。");
-  expect(byLevel("ERROR").length).toBe(0);
+  expect(linesOf("error").length).toBe(0);
 });
 
 test("trigger は status 404 で無い旨を返す", async () => {
-  const { handle, byLevel } = setup({ triggerScheduler: async () => 404 });
+  const { handle, linesOf } = setup({ triggerScheduler: async () => 404 });
   const { interaction, content } = fakeInteraction("trigger", "morning");
 
   await handle(interaction);
 
   expect(content()).toBe("定期実行 `morning` は無い。");
-  expect(byLevel("ERROR").length).toBe(0);
+  expect(linesOf("error").length).toBe(0);
 });
 
 test("trigger は status 400 で名前が不正な旨を返す", async () => {
-  const { handle, byLevel } = setup({ triggerScheduler: async () => 400 });
+  const { handle, linesOf } = setup({ triggerScheduler: async () => 400 });
   const { interaction, content } = fakeInteraction("trigger", "morning");
 
   await handle(interaction);
 
   expect(content()).toBe("名前が不正である (status 400)。");
-  expect(byLevel("ERROR").length).toBe(0);
+  expect(linesOf("error").length).toBe(0);
 });
 
 test("trigger は status 500 で失敗の旨を返し、error を 1 行出す", async () => {
-  const { handle, byLevel } = setup({ triggerScheduler: async () => 500 });
+  const { handle, linesOf } = setup({ triggerScheduler: async () => 500 });
   const { interaction, content } = fakeInteraction("trigger", "morning");
 
   await handle(interaction);
 
   expect(content()).toBe("発火に失敗した (status 500)。");
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
 });
 
 for (const name of [
@@ -171,14 +171,14 @@ for (const name of [
 ]) {
   test(`trigger は不正な名前 ${JSON.stringify(name)} では呼ばずに不正な旨を返す`, async () => {
     const triggerScheduler = mock(async (_id: string) => 204);
-    const { handle, byLevel } = setup({ triggerScheduler });
+    const { handle, linesOf } = setup({ triggerScheduler });
     const { interaction, content } = fakeInteraction("trigger", name);
 
     await handle(interaction);
 
     expect(triggerScheduler.mock.calls.length).toBe(0);
     expect(content()).toBe("名前が不正である。");
-    expect(byLevel("ERROR").length).toBe(0);
+    expect(linesOf("error").length).toBe(0);
   });
 }
 

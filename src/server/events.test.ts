@@ -1,9 +1,9 @@
+import { inspect } from "node:util";
 import { expect, jest, test } from "bun:test";
 import type { ServerEvent } from "@ansanloms/todaimori-server";
 import { parseServerEvent, subscribeEvents } from "./events.ts";
-import { createLogger } from "../logger.ts";
-import { collectingLogger } from "../testing/logs.ts";
-import type { ParsedLog } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
+import type { LoggedLine } from "../testing/logger.ts";
 
 const encoder = new TextEncoder();
 
@@ -46,7 +46,8 @@ function createHarness(steps: Step[]) {
   const calls: { url: string; signal: AbortSignal | null | undefined }[] = [];
   const opened: number[] = [];
   const events: ServerEvent[] = [];
-  const { logger, logs } = collectingLogger();
+  const logger = recordingLogger();
+  const { lines } = logger;
   const fetchFn = (async (
     input: string | URL | Request,
     init?: RequestInit,
@@ -71,14 +72,14 @@ function createHarness(steps: Step[]) {
       },
     },
   };
-  return { calls, opened, events, logs, options };
+  return { calls, opened, events, lines, options };
 }
 
 // 繋ぎ直しの WARN に載った理由。
-const retryReasons = (logs: ParsedLog[]) =>
+const retryReasons = (logs: LoggedLine[]) =>
   logs
-    .filter((log) => log.severityText === "WARN")
-    .map((log) => log.attributes["todaimori.subscription.retry_reason"]);
+    .filter((log) => log.level === "warn")
+    .map((log) => log.context["todaimori.subscription.retry_reason"]);
 
 // タイマーを差し替えて body を走らせ、必ず元に戻す。
 async function withEnv(body: () => Promise<void>) {
@@ -98,7 +99,7 @@ const rejects: Step = async () => {
   throw new TypeError("fetch failed");
 };
 
-const silent = createLogger({ level: "ERROR", write: () => {} });
+const silent = recordingLogger("ERROR");
 
 test("parseServerEvent: 有効なイベントを返す", () => {
   const event = parseServerEvent(
@@ -110,46 +111,49 @@ test("parseServerEvent: 有効なイベントを返す", () => {
 });
 
 test("parseServerEvent: 読めない値は undefined を返し、warn を出す", () => {
-  const { logger, logs } = collectingLogger("WARN");
+  const logger = recordingLogger("WARN");
+  const { lines } = logger;
   const inputs = ["{", '{"id":"x"}', "null", "1", "[]", '"text"', '{"type":1}'];
   for (const data of inputs) {
     expect(parseServerEvent(data, logger), data).toBe(undefined);
   }
 
-  expect(logs().length).toBe(inputs.length);
-  expect(logs().every((log) => log.severityText === "WARN")).toBe(true);
+  expect(lines.length).toBe(inputs.length);
+  expect(lines.every((log) => log.level === "warn")).toBe(true);
 });
 
 test("parseServerEvent: WARN の行に入力の断片を出さず、長さだけを載せる", () => {
-  const { logger, lines, logs } = collectingLogger("WARN");
+  const logger = recordingLogger("WARN");
+  const { lines } = logger;
 
   expect(parseServerEvent("SECRET-REPLY-BODY", logger)).toBe(undefined);
 
-  expect(logs().length).toBe(1);
-  const [log] = logs();
-  expect(log?.severityText).toBe("WARN");
-  expect(log?.attributes["todaimori.event.data_length"]).toBe(17);
+  expect(lines.length).toBe(1);
+  const [log] = lines;
+  expect(log?.level).toBe("warn");
+  expect(log?.context["todaimori.event.data_length"]).toBe(17);
   expect(
-    Object.keys(log?.attributes ?? {}).every(
-      (key) => !key.startsWith("exception."),
+    Object.keys(log?.context ?? {}).every(
+      (key) => key !== "err" && !key.startsWith("exception."),
     ),
   ).toBe(true);
-  expect(lines.every((line) => !line.includes("SECRET"))).toBe(true);
+  expect(inspect(lines, { depth: Infinity }).includes("SECRET")).toBe(false);
 });
 
 test("parseServerEvent: 例外は DEBUG の行にだけ載る", () => {
-  const { logger, byLevel } = collectingLogger("DEBUG");
+  const logger = recordingLogger("DEBUG");
+  const { linesOf } = logger;
 
   expect(parseServerEvent("SECRET-REPLY-BODY", logger)).toBe(undefined);
 
-  const debugLogs = byLevel("DEBUG");
+  const debugLogs = linesOf("debug");
   expect(debugLogs.length).toBe(1);
-  expect(debugLogs[0]?.attributes["exception.message"]).toBeTruthy();
-  const warnLogs = byLevel("WARN");
+  expect((debugLogs[0]?.context.err as Error).message).toBeTruthy();
+  const warnLogs = linesOf("warn");
   expect(warnLogs.length).toBe(1);
   expect(
-    Object.keys(warnLogs[0]?.attributes ?? {}).every(
-      (key) => !key.startsWith("exception."),
+    Object.keys(warnLogs[0]?.context ?? {}).every(
+      (key) => key !== "err" && !key.startsWith("exception."),
     ),
   ).toBe(true);
 });
@@ -262,7 +266,7 @@ test("subscribeEvents: 読み取りの失敗で繋ぎ直す", async () => {
     await tick(100);
 
     expect(h.calls.length).toBe(2);
-    expect(retryReasons(h.logs())).toStrictEqual(["reset"]);
+    expect(retryReasons(h.lines)).toStrictEqual(["reset"]);
     await sub.close();
   });
 });
@@ -333,7 +337,7 @@ test("subscribeEvents: 無通信が idleTimeoutMs を超えたら繋ぎ直す", 
     await tick(100);
 
     expect(h.calls.length).toBe(2);
-    expect(retryReasons(h.logs())).toStrictEqual(["1000ms 無通信だった"]);
+    expect(retryReasons(h.lines)).toStrictEqual(["1000ms 無通信だった"]);
     await sub.close();
   });
 });

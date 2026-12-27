@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import type { Logger } from "./logger.ts";
+import type { Logger } from "./logging/logging.ts";
 import type { ReloadOutcome } from "./reload.ts";
 import { writeReloadStatus } from "./reload-status.ts";
 import type { Settings } from "./settings/load.ts";

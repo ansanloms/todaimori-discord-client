@@ -5,7 +5,7 @@ import type {
   StringSelectMenuInteraction,
 } from "discord.js";
 import type { ServerEvent } from "../server/events.ts";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import type { AnswerApi, QuestionAnswer } from "../server/answers.ts";
 import type { Question } from "../server/state.ts";
 import { parseCustomId } from "./customId.ts";

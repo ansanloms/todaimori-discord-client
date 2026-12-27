@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { InteractionType, MessageFlags } from "discord.js";
 import { createInteractionEntry } from "./interactions.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 
 const allowed = { guildId: "guild-1", userIds: ["user-1"] };
 
@@ -31,7 +31,7 @@ function fakeInteraction(options: FakeOptions = {}) {
 }
 
 test("通る場合は handle が 1 回呼ばれ、reply は呼ばれない", async () => {
-  const { logger } = collectingLogger();
+  const logger = recordingLogger();
   const handle = mock(async (_interaction: unknown) => {});
   const { interaction, reply } = fakeInteraction();
 
@@ -43,7 +43,8 @@ test("通る場合は handle が 1 回呼ばれ、reply は呼ばれない", asy
 });
 
 test("拒否 (repliable) の場合は handle を呼ばず、ephemeral で reply し、理由とユーザー ID を warn に出す", async () => {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const handle = mock(async (_interaction: unknown) => {});
   const { interaction, reply } = fakeInteraction({ userId: "user-2" });
 
@@ -55,16 +56,16 @@ test("拒否 (repliable) の場合は handle を呼ばず、ephemeral で reply 
     content: "この操作は許可されていない。",
     flags: MessageFlags.Ephemeral,
   });
-  const warns = byLevel("WARN");
+  const warns = linesOf("warn");
   expect(warns.length).toBe(1);
-  expect(warns[0]?.attributes["todaimori.authorization.denial_reason"]).toBe(
+  expect(warns[0]?.context["todaimori.authorization.denial_reason"]).toBe(
     "user",
   );
-  expect(warns[0]?.attributes["todaimori.discord.user.id"]).toBe("user-2");
+  expect(warns[0]?.context["todaimori.discord.user.id"]).toBe("user-2");
 });
 
 test("拒否 (autocomplete) の場合は handle を呼ばず、空の候補を respond する", async () => {
-  const { logger } = collectingLogger();
+  const logger = recordingLogger();
   const handle = mock(async (_interaction: unknown) => {});
   const { interaction, respond } = fakeInteraction({
     userId: "user-2",
@@ -79,7 +80,8 @@ test("拒否 (autocomplete) の場合は handle を呼ばず、空の候補を r
 });
 
 test("拒否時に reply が reject しても、返した関数は reject しない", async () => {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const handle = mock(async (_interaction: unknown) => {});
   const { interaction } = fakeInteraction({
     userId: "user-2",
@@ -91,11 +93,12 @@ test("拒否時に reply が reject しても、返した関数は reject しな
   await createInteractionEntry({ allowed, logger, handle })(interaction);
 
   expect(handle.mock.calls.length).toBe(0);
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
 });
 
 test("handle が reject しても、返した関数は reject しない", async () => {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const handle = mock(async (_interaction: unknown) => {
     throw new Error("失敗");
   });
@@ -104,28 +107,30 @@ test("handle が reject しても、返した関数は reject しない", async 
   await createInteractionEntry({ allowed, logger, handle })(interaction);
 
   expect(handle.mock.calls.length).toBe(1);
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
 });
 
 test("DM (guildId が null) の interaction なら handle を呼ばず、reason が guild の warn を 1 つ出す", async () => {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const handle = mock(async (_interaction: unknown) => {});
   const { interaction } = fakeInteraction({ guildId: null });
 
   await createInteractionEntry({ allowed, logger, handle })(interaction);
 
   expect(handle.mock.calls.length).toBe(0);
-  const warns = byLevel("WARN");
+  const warns = linesOf("warn");
   expect(warns.length).toBe(1);
-  expect(warns[0]?.attributes["todaimori.authorization.denial_reason"]).toBe(
+  expect(warns[0]?.context["todaimori.authorization.denial_reason"]).toBe(
     "guild",
   );
   // guildId が null の属性は載せない。
-  expect(warns[0]?.attributes["todaimori.discord.guild.id"]).toBe(undefined);
+  expect(warns[0]?.context["todaimori.discord.guild.id"]).toBe(null);
 });
 
 test("未知の種別を拒否したときは、warn に種別名の代わりに数値を出す", async () => {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const handle = mock(async (_interaction: unknown) => {});
   const { interaction } = fakeInteraction({ userId: "user-2" });
   interaction.type = 99;
@@ -134,6 +139,6 @@ test("未知の種別を拒否したときは、warn に種別名の代わりに
 
   expect(handle.mock.calls.length).toBe(0);
   expect(
-    byLevel("WARN")[0]?.attributes["todaimori.discord.interaction.type"],
+    linesOf("warn")[0]?.context["todaimori.discord.interaction.type"],
   ).toBe("99");
 });

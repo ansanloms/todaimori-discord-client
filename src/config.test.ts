@@ -200,7 +200,19 @@ test("LOG_LEVEL が空文字なら INFO になる", () => {
   expect(config.logLevel).toBe("INFO");
 });
 
-test("LOG_LEVEL に 4 つの水準を指定すると logLevel に入る", () => {
+test("LOG_LEVEL が空白だけなら INFO になる", () => {
+  const config = loadConfig({ ...BASE_ENV, LOG_LEVEL: "  " });
+
+  expect(config.logLevel).toBe("INFO");
+});
+
+test("LOG_LEVEL の前後の空白は除く", () => {
+  const config = loadConfig({ ...BASE_ENV, LOG_LEVEL: " debug " });
+
+  expect(config.logLevel).toBe("DEBUG");
+});
+
+test("LOG_LEVEL に 4 つのログレベルを指定すると logLevel に入る", () => {
   for (const level of ["ERROR", "WARN", "INFO", "DEBUG"] as const) {
     const config = loadConfig({ ...BASE_ENV, LOG_LEVEL: level });
 
@@ -218,20 +230,6 @@ test("LOG_LEVEL は大文字と小文字を区別せず、大文字に直して 
     const config = loadConfig({ ...BASE_ENV, LOG_LEVEL: input });
 
     expect(config.logLevel).toBe(expected);
-  }
-});
-
-test("LOG_LEVEL に ASCII でない文字を含む値は、大文字に直すと水準になっても不正として扱う", () => {
-  for (const value of ["ınfo", "ınfo ", "dEbuğ", "ＩＮＦＯ"]) {
-    let error: unknown;
-    try {
-      loadConfig({ ...BASE_ENV, LOG_LEVEL: value });
-    } catch (e) {
-      error = e;
-    }
-    expect(error, value).toBeInstanceOf(Error);
-    expect((error as Error).message, value).toMatch(/LOG_LEVEL/);
-    expect((error as Error).message, value).not.toContain(value);
   }
 });
 

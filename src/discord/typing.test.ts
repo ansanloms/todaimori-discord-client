@@ -1,6 +1,6 @@
 import { expect, jest, onTestFinished, test } from "bun:test";
 import type { ServerEvent } from "../server/events.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 import type { ChannelLookup } from "./post.ts";
 import { createTyping } from "./typing.ts";
 import { flush } from "../testing/flush.ts";
@@ -43,7 +43,8 @@ function setup(
   onTestFinished(() => jest.useRealTimers());
   const sent: string[] = [];
   const resolved: string[] = [];
-  const { logger, logs } = collectingLogger();
+  const logger = recordingLogger();
+  const { lines } = logger;
   const typing = createTyping({
     idPrefix: "discord",
     guildId: "g1",
@@ -70,7 +71,7 @@ function setup(
     jest.advanceTimersByTime(ms);
     await flush();
   };
-  return { typing, sent, resolved, logs, tick };
+  return { typing, sent, resolved, lines, tick };
 }
 
 test("createTyping: running ですぐ 1 回送り、intervalMs ごとに送り直す", async () => {
@@ -139,19 +140,19 @@ test("createTyping: stopAll で全会話が止まり、その後の running で�
 
 test("createTyping: 送信が失敗したら止まり、warn が出る。同じ実行では送り直さず、idle の後の running で始まる", async () => {
   let fail = true;
-  const { typing, sent, logs, tick } = setup(undefined, async () => {
+  const { typing, sent, lines, tick } = setup(undefined, async () => {
     if (fail) {
       throw new Error("boom");
     }
   });
   typing.onEvent(running("discord:100"));
   await flush();
-  expect(logs().filter((l) => l.severityText === "WARN").length).toBe(1);
+  expect(lines.filter((l) => l.level === "warn").length).toBe(1);
   await tick(INTERVAL * 3);
   typing.onEvent(running("discord:100"));
   await flush();
   expect(sent.length).toBe(0);
-  expect(logs().filter((l) => l.severityText === "WARN").length).toBe(1);
+  expect(lines.filter((l) => l.level === "warn").length).toBe(1);
 
   fail = false;
   typing.onEvent(idle("discord:100"));
@@ -166,10 +167,10 @@ for (const [name, waiting] of [
   ["question.requested", question],
 ] as const) {
   test(`createTyping: 休止の Entry は ${name} で消えず、同じ実行では送り直さない`, async () => {
-    const { typing, sent, logs, tick } = setup(undefined, async () => {
+    const { typing, sent, lines, tick } = setup(undefined, async () => {
       throw new Error("boom");
     });
-    const warns = () => logs().filter((l) => l.severityText === "WARN").length;
+    const warns = () => lines.filter((l) => l.level === "warn").length;
     typing.onEvent(running("discord:100"));
     await flush();
     expect(warns()).toBe(1);
@@ -184,12 +185,12 @@ for (const [name, waiting] of [
 }
 
 test("createTyping: 上限で止まり、info が出る", async () => {
-  const { typing, sent, logs, tick } = setup();
+  const { typing, sent, lines, tick } = setup();
   typing.onEvent(running("discord:100"));
   await flush();
   await tick(MAX);
   const count = sent.length;
-  expect(logs().some((l) => l.severityText === "INFO")).toBe(true);
+  expect(lines.some((l) => l.level === "info")).toBe(true);
   await tick(INTERVAL * 5);
   expect(sent.length).toBe(count);
   typing.stopAll();
@@ -304,7 +305,7 @@ test("createTyping: missing・unsendable・別ギルド・DM では送らない"
       },
     },
   };
-  const { typing, logs, tick } = setup(
+  const { typing, lines, tick } = setup(
     async (channelId) => lookups[channelId]!,
   );
   for (const id of ["1", "2", "3", "4"]) {
@@ -314,13 +315,12 @@ test("createTyping: missing・unsendable・別ギルド・DM では送らない"
   await tick(INTERVAL * 5);
   expect(sent).toStrictEqual([]);
   // 出せない理由を debug に残す。guild は channel を引けたときだけ載せる。
-  const skipped = logs().filter(
-    (l) => l.body === "入力中の表示を出せない channel なので出さない。",
+  const skipped = lines.filter(
+    (l) => l.msg === "入力中の表示を出せない channel なので出さない。",
   );
   const guildOf = (channelId: string) =>
-    skipped.find(
-      (l) => l.attributes["todaimori.discord.channel.id"] === channelId,
-    )?.attributes["todaimori.discord.guild.id"];
+    skipped.find((l) => l.context["todaimori.discord.channel.id"] === channelId)
+      ?.context["todaimori.discord.guild.id"];
   expect(skipped.length).toBe(4);
   expect(guildOf("1")).toBe(undefined);
   expect(guildOf("2")).toBe(undefined);
@@ -333,7 +333,7 @@ test("createTyping: sendTyping を待つ間に idle が届き、その送信が�
     release = resolve;
   });
   let attempts = 0;
-  const { typing, logs, tick } = setup(undefined, async () => {
+  const { typing, lines, tick } = setup(undefined, async () => {
     attempts++;
     await gate;
     throw new Error("boom");
@@ -345,7 +345,7 @@ test("createTyping: sendTyping を待つ間に idle が届き、その送信が�
   await flush();
   await tick(INTERVAL * 5);
   expect(attempts).toBe(1);
-  expect(logs().filter((l) => l.severityText === "WARN").length).toBe(0);
+  expect(lines.filter((l) => l.level === "warn").length).toBe(0);
 });
 
 test("createTyping: resolveChannel を待つ間に idle が届き、その引きが失敗しても warn は出ない", async () => {
@@ -354,7 +354,7 @@ test("createTyping: resolveChannel を待つ間に idle が届き、その引き
     fail = () => reject(new Error("down"));
   });
   let lookups = 0;
-  const { typing, logs, tick } = setup(async () => {
+  const { typing, lines, tick } = setup(async () => {
     lookups++;
     await gate;
     throw new Error("unreachable");
@@ -366,14 +366,14 @@ test("createTyping: resolveChannel を待つ間に idle が届き、その引き
   await flush();
   await tick(INTERVAL * 5);
   expect(lookups).toBe(1);
-  expect(logs().filter((l) => l.severityText === "WARN").length).toBe(0);
+  expect(lines.filter((l) => l.level === "warn").length).toBe(0);
 });
 
 test("createTyping: 何もしていないときの idle と stopAll はログを出さない", async () => {
-  const { typing, logs } = setup();
+  const { typing, lines } = setup();
   typing.onEvent(idle("discord:100"));
   typing.stopAll();
-  expect(logs()).toStrictEqual([]);
+  expect(lines).toStrictEqual([]);
 });
 
 test("createTyping: ID に channel を持つ定期実行の会話ではその channel に表示する", async () => {

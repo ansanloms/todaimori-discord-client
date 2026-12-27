@@ -1,5 +1,5 @@
 import type { Client } from "discord.js";
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import { placeTargetId } from "../settings/resolve.ts";
 import type { Place } from "../settings/resolve.ts";
 

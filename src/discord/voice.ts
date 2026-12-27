@@ -1,4 +1,4 @@
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import { createSerial } from "../serial.ts";
 
 // 使うメンバだけの構造型。@discordjs/voice の VoiceConnection はこれを満たす。

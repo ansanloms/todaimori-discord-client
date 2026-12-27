@@ -1,4 +1,4 @@
-import type { Logger } from "../logger.ts";
+import type { Logger } from "../logging/logging.ts";
 import type { Api } from "./api.ts";
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,

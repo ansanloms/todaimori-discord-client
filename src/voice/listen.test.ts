@@ -1,7 +1,8 @@
+import { inspect } from "node:util";
 import { expect, test } from "bun:test";
 import type { IncomingMessage } from "../discord/messages.ts";
 import type { Utterance } from "../discord/voice.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 import { createListener } from "./listen.ts";
 import type { Transcript } from "./stt.ts";
 
@@ -36,7 +37,8 @@ function setup(
     perChannel?: Record<string, { language: string; postTranscript: boolean }>;
   } = {},
 ) {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const calls: string[] = [];
   const sent: IncomingMessage[] = [];
   const posted: { conversationId: string; channelId: string; text: string }[] =
@@ -99,13 +101,13 @@ function setup(
     wavs,
     languages,
     lookups,
-    byLevel,
+    linesOf,
     settled,
   };
 }
 
 test("聞き取った文を引用で投稿してから、会話に入力する", async () => {
-  const { listener, calls, sent, posted, wavs, byLevel, settled } = setup(
+  const { listener, calls, sent, posted, wavs, linesOf, settled } = setup(
     async () => heard("こんにちは"),
   );
 
@@ -127,11 +129,11 @@ test("聞き取った文を引用で投稿してから、会話に入力する",
   expect(sent[0].mentioned).toBe(true);
   expect(sent[0].attachments).toStrictEqual([]);
   expect(wavs[0].toString("ascii", 0, 4)).toBe("RIFF");
-  const line = byLevel("INFO").find(
-    (log) => log.body === "VC の発話を聞き取った。",
+  const line = linesOf("info").find(
+    (log) => log.msg === "VC の発話を聞き取った。",
   );
-  expect(line?.attributes["todaimori.voice.text_length"]).toBe(5);
-  expect(JSON.stringify(line).includes("こんにちは")).toBe(false);
+  expect(line?.context["todaimori.voice.text_length"]).toBe(5);
+  expect(inspect(line, { depth: Infinity }).includes("こんにちは")).toBe(false);
 });
 
 test("postTranscript が false なら、投稿せずに会話へ入力する", async () => {
@@ -177,7 +179,7 @@ test("聞き取った文が空なら、投稿も入力もしない", async () =>
 });
 
 test("segment の end が音声の長さを超えるときは、捨てて投稿も入力もしない", async () => {
-  const { listener, calls, byLevel, settled } = setup(async () =>
+  const { listener, calls, linesOf, settled } = setup(async () =>
     heard("ご視聴ありがとうございました", { segmentEndSec: 30 }),
   );
 
@@ -185,15 +187,15 @@ test("segment の end が音声の長さを超えるときは、捨てて投稿�
   await settled();
 
   expect(calls).toStrictEqual(["transcribe"]);
-  const infos = byLevel("INFO");
-  expect(infos.some((log) => log.body === "VC の発話を聞き取った。")).toBe(
+  const infos = linesOf("info");
+  expect(infos.some((log) => log.msg === "VC の発話を聞き取った。")).toBe(
     false,
   );
   const line = infos.find(
-    (log) => log.body === "VC の聞き取りを幻聴と判定して捨てた。",
+    (log) => log.msg === "VC の聞き取りを幻聴と判定して捨てた。",
   );
-  expect(line?.attributes["todaimori.voice.segment_end_ms"]).toBe(30000);
-  expect(JSON.stringify(line).includes("ご視聴")).toBe(false);
+  expect(line?.context["todaimori.voice.segment_end_ms"]).toBe(30000);
+  expect(inspect(line, { depth: Infinity }).includes("ご視聴")).toBe(false);
 });
 
 test("segment の超過が閾値以内なら捨てず、閾値を小さくすると捨てる", async () => {
@@ -223,7 +225,7 @@ test("定型文の一覧が空なら、定型文でも捨てない", async () =>
 });
 
 test("聞き取った文が定型文なら、投稿も入力もしない", async () => {
-  const { listener, calls, byLevel, settled } = setup(async () =>
+  const { listener, calls, linesOf, settled } = setup(async () =>
     heard("ご視聴ありがとうございました。", {
       durationSec: 2,
       segmentEndSec: 1.5,
@@ -235,15 +237,15 @@ test("聞き取った文が定型文なら、投稿も入力もしない", async
   await settled();
 
   expect(calls).toStrictEqual(["transcribe"]);
-  const infos = byLevel("INFO");
-  expect(infos.some((log) => log.body === "VC の発話を聞き取った。")).toBe(
+  const infos = linesOf("info");
+  expect(infos.some((log) => log.msg === "VC の発話を聞き取った。")).toBe(
     false,
   );
   const line = infos.find(
-    (log) => log.body === "VC の聞き取りが定型文だったので捨てた。",
+    (log) => log.msg === "VC の聞き取りが定型文だったので捨てた。",
   );
-  expect(line?.attributes["todaimori.voice.segment_end_ms"]).toBe(1500);
-  expect(JSON.stringify(line).includes("ご視聴")).toBe(false);
+  expect(line?.context["todaimori.voice.segment_end_ms"]).toBe(1500);
+  expect(inspect(line, { depth: Infinity }).includes("ご視聴")).toBe(false);
 });
 
 test("2 つの発話は、前の処理が終わってから次に進む", async () => {
@@ -276,7 +278,7 @@ test("2 つの発話は、前の処理が終わってから次に進む", async 
 });
 
 test("投稿が失敗しても、入力は続ける", async () => {
-  const { logger } = collectingLogger();
+  const logger = recordingLogger();
   const sent: IncomingMessage[] = [];
   const listener = createListener({
     logger,

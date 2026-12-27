@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Interaction, VoiceState } from "discord.js";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 import { createBotHandlers } from "./handlers.ts";
 
 function setup() {
@@ -8,7 +8,7 @@ function setup() {
   const handlers = createBotHandlers({
     // bot の変化が self 判定だけで無視されることを確かめるため、bot の ID も許可する。
     allowed: { guildId: "g1", userIds: ["u1", "bot"] },
-    logger: collectingLogger().logger,
+    logger: recordingLogger(),
     client: { user: { id: "bot" } },
     slash: async () => {
       calls.push("slash");

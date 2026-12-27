@@ -8,7 +8,7 @@ import type { ServerEvent } from "./server/events.ts";
 import { loadSettings } from "./settings/load.ts";
 import type { Settings } from "./settings/load.ts";
 import { conversationId } from "./settings/resolve.ts";
-import { collectingLogger } from "./testing/logs.ts";
+import { recordingLogger } from "./testing/logger.ts";
 import { createResponder } from "./voice/respond.ts";
 
 let dir: string;
@@ -47,7 +47,8 @@ function setup(
 ) {
   const calls: string[] = [];
   const duplicates: boolean[] = [];
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const call = (name: string, failing?: Failing) => {
     calls.push(name);
     if (failing !== undefined && failing === options.failing) {
@@ -117,7 +118,7 @@ function setup(
     handler: createEventsHandler(deps),
     calls,
     duplicates,
-    errors: () => byLevel("ERROR").map((log) => log.body),
+    errors: () => linesOf("error").map((log) => log.msg),
   };
 }
 

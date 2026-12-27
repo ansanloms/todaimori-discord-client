@@ -1,9 +1,10 @@
+import { inspect } from "node:util";
 import { expect, mock, test } from "bun:test";
 import { InteractionType, MessageFlags } from "discord.js";
 import { slashCommand } from "./slash.ts";
 import type { Candidate, Command, Commands } from "./slash.ts";
-import { collectingLogger } from "../testing/logs.ts";
-import type { Logger } from "../logger.ts";
+import { recordingLogger } from "../testing/logger.ts";
+import type { Logger } from "../logging/logging.ts";
 
 type Env = { logger: Logger; label: string };
 
@@ -45,12 +46,13 @@ const build = (commands: Commands<Env>, groups: Record<string, string> = {}) =>
   slashCommand("test", "テスト用。", [commands], groups);
 
 function setup(commands: Commands<Env>) {
-  const { logger, byLevel } = collectingLogger();
+  const logger = recordingLogger();
+  const { linesOf } = logger;
   const handle = build(commands, { grp: "グループ" }).handler({
     logger,
     label: "env-1",
   });
-  return { handle, byLevel };
+  return { handle, linesOf };
 }
 
 // ping だけを持つ表。
@@ -125,7 +127,7 @@ test("鍵が 3 語以上あれば slashCommand が throw する", () => {
 });
 
 test("slash command 以外は defer も応答もせず、警告を 1 行出す", async () => {
-  const { handle, byLevel } = setup(pong);
+  const { handle, linesOf } = setup(pong);
   const { interaction, deferReply, editReply } = fakeInteraction({
     chatInput: false,
   });
@@ -134,11 +136,11 @@ test("slash command 以外は defer も応答もせず、警告を 1 行出す",
 
   expect(deferReply.mock.calls.length).toBe(0);
   expect(editReply.mock.calls.length).toBe(0);
-  expect(byLevel("WARN").length).toBe(1);
+  expect(linesOf("warn").length).toBe(1);
 });
 
 test("別名の command は defer も応答もせず、警告を 1 行出す", async () => {
-  const { handle, byLevel } = setup(pong);
+  const { handle, linesOf } = setup(pong);
   const { interaction, deferReply, editReply } = fakeInteraction({
     commandName: "other",
   });
@@ -147,7 +149,7 @@ test("別名の command は defer も応答もせず、警告を 1 行出す", a
 
   expect(deferReply.mock.calls.length).toBe(0);
   expect(editReply.mock.calls.length).toBe(0);
-  expect(byLevel("WARN").length).toBe(1);
+  expect(linesOf("warn").length).toBe(1);
 });
 
 test("一致したサブコマンドの処理が c.env を受けて呼ばれる", async () => {
@@ -200,7 +202,7 @@ test("処理が reject しても、失敗の応答を返し、error を 1 行出
   const app = ping(async () => {
     throw new Error("接続できない");
   });
-  const { handle, byLevel } = setup(app);
+  const { handle, linesOf } = setup(app);
   const { interaction, editReply } = fakeInteraction();
 
   await handle(interaction);
@@ -208,11 +210,11 @@ test("処理が reject しても、失敗の応答を返し、error を 1 行出
   expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "処理に失敗した。",
   });
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
 });
 
 test("宣言に無いサブコマンドは未対応の旨を返す", async () => {
-  const { handle, byLevel } = setup(pong);
+  const { handle, linesOf } = setup(pong);
   const { interaction, editReply } = fakeInteraction({ subcommand: "unknown" });
 
   await handle(interaction);
@@ -221,7 +223,7 @@ test("宣言に無いサブコマンドは未対応の旨を返す", async () =>
     content: "未対応のサブコマンドである。",
   });
   expect(editReply.mock.calls.length).toBe(1);
-  expect(byLevel("ERROR").length).toBe(0);
+  expect(linesOf("error").length).toBe(0);
 });
 
 test("2000 文字を超える応答は上限に収め、末尾に省いた旨を付ける", async () => {
@@ -360,7 +362,7 @@ test("handler の第 2 引数に getString の値が渡る", async () => {
 
 test("getString が throw したら handler を呼ばずに失敗の応答を返し、error を 1 行出す", async () => {
   const handler = mock(async () => ({ content: "x" }));
-  const { handle, byLevel } = setup(echo(handler));
+  const { handle, linesOf } = setup(echo(handler));
   const { interaction, editReply } = fakeInteraction();
   interaction.options.getString = () => {
     throw new Error("引数が無い");
@@ -372,7 +374,7 @@ test("getString が throw したら handler を呼ばずに失敗の応答を返
   expect(editReply.mock.calls[0][0]).toStrictEqual({
     content: "処理に失敗した。",
   });
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
 });
 
 test("引数を持たないコマンドでは getString を呼ばない", async () => {
@@ -479,13 +481,13 @@ test("after が throw したら error を 1 行出し、外へ漏らさない", 
       },
     }),
   );
-  const { handle, byLevel } = setup(app);
+  const { handle, linesOf } = setup(app);
   const { interaction, editReply } = fakeInteraction();
 
   await handle(interaction);
 
   expect(editReply.mock.calls.length).toBe(1);
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
 });
 
 type FakeAutocompleteOptions = {
@@ -655,7 +657,7 @@ test("autocomplete は option を持たないサブコマンドでは空を返�
 });
 
 test("autocomplete は candidates が例外を投げたら ERROR を 1 行出して空を返す", async () => {
-  const { handle, byLevel } = setup(
+  const { handle, linesOf } = setup(
     candidateApp(() => {
       throw new Error("失敗");
     }),
@@ -667,12 +669,12 @@ test("autocomplete は candidates が例外を投げたら ERROR を 1 行出し
   await handle(interaction);
 
   expect(choicesOf(respond)).toStrictEqual([]);
-  expect(byLevel("ERROR").length).toBe(1);
-  expect(JSON.stringify(byLevel("ERROR"))).not.toMatch(/secret/);
+  expect(linesOf("error").length).toBe(1);
+  expect(inspect(linesOf("error"), { depth: Infinity })).not.toMatch(/secret/);
 });
 
 test("autocomplete は respond が失敗しても握りつぶさず ERROR を 1 行出す", async () => {
-  const { handle, byLevel } = setup(candidateApp(() => values("x")));
+  const { handle, linesOf } = setup(candidateApp(() => values("x")));
   let first = true;
   const { interaction, respond } = fakeAutocomplete({
     respond: async () => {
@@ -686,7 +688,7 @@ test("autocomplete は respond が失敗しても握りつぶさず ERROR を 1 
   await handle(interaction);
 
   expect(respond.mock.calls.length).toBe(2);
-  expect(byLevel("ERROR").length).toBe(1);
+  expect(linesOf("error").length).toBe(1);
 });
 
 test("autocomplete は deferReply を呼ばない", async () => {
@@ -699,11 +701,11 @@ test("autocomplete は deferReply を呼ばない", async () => {
 });
 
 test("別名の command の autocomplete は respond せず、警告を 1 行出す", async () => {
-  const { handle, byLevel } = setup(candidateApp(() => values("x")));
+  const { handle, linesOf } = setup(candidateApp(() => values("x")));
   const { interaction, respond } = fakeAutocomplete({ commandName: "other" });
 
   await handle(interaction);
 
   expect(respond.mock.calls.length).toBe(0);
-  expect(byLevel("WARN").length).toBe(1);
+  expect(linesOf("warn").length).toBe(1);
 });

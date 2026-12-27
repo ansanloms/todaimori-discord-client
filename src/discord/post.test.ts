@@ -1,6 +1,7 @@
+import { inspect } from "node:util";
 import { expect, jest, onTestFinished, test } from "bun:test";
 import type { ServerEvent } from "../server/events.ts";
-import { collectingLogger } from "../testing/logs.ts";
+import { recordingLogger } from "../testing/logger.ts";
 import type { Client } from "discord.js";
 import { type ChannelLookup, createPoster, discordChannels } from "./post.ts";
 import { createSpeakers } from "./speakers.ts";
@@ -54,7 +55,8 @@ function setup(
   const sent: { channelId: string; content: string; mentionUser?: string }[] =
     [];
   const resolved: string[] = [];
-  const { logger, logs } = collectingLogger();
+  const logger = recordingLogger();
+  const { lines } = logger;
   const poster = createPoster({
     idPrefix: "discord",
     guildId: "g1",
@@ -80,7 +82,7 @@ function setup(
         };
       }),
   });
-  return { poster, sent, resolved, logs };
+  return { poster, sent, resolved, lines };
 }
 
 test("createPoster: 長い応答は断片に分けて先頭から順に送る", async () => {
@@ -114,7 +116,7 @@ test("createPoster: 同じ会話の Message は順序を保って送る", async 
 
 test("createPoster: 別ギルドの channel には送らず warn を出す", async () => {
   const sent: string[] = [];
-  const { poster, logs } = setup(async () => ({
+  const { poster, lines } = setup(async () => ({
     kind: "ok",
     ...componentStubs,
     guildId: "other",
@@ -126,7 +128,7 @@ test("createPoster: 別ギルドの channel には送らず warn を出す", asy
   poster.onEvent(messageCreated("discord:100", "hi"));
   await poster.drain();
   expect(sent).toStrictEqual([]);
-  expect(logs().some((l) => l.severityText === "WARN")).toBe(true);
+  expect(lines.some((l) => l.level === "warn")).toBe(true);
 });
 
 test("createPoster: DM (guildId が null) の channel には送らない", async () => {
@@ -147,11 +149,11 @@ test("createPoster: DM (guildId が null) の channel には送らない", async
 
 test("createPoster: missing と unsendable では送らず warn を出す", async () => {
   for (const kind of ["missing", "unsendable"] as const) {
-    const { poster, logs } = setup(async () => ({ kind }));
+    const { poster, lines } = setup(async () => ({ kind }));
     poster.onEvent(messageCreated("discord:100", "hi"));
     await poster.drain();
     expect(
-      logs().some((l) => l.severityText === "WARN"),
+      lines.some((l) => l.level === "warn"),
       kind,
     ).toBe(true);
   }
@@ -159,7 +161,7 @@ test("createPoster: missing と unsendable では送らず warn を出す", asyn
 
 test("createPoster: 送信が失敗したら残りの断片を捨て、次の Message は送る", async () => {
   const attempts: string[] = [];
-  const { poster, logs } = setup(async (channelId) => {
+  const { poster, lines } = setup(async (channelId) => {
     void channelId;
     return {
       kind: "ok",
@@ -179,34 +181,34 @@ test("createPoster: 送信が失敗したら残りの断片を捨て、次の Me
   await poster.drain();
   expect(attempts.length).toBe(2);
   expect(attempts[1]).toBe("next");
-  const error = logs().find((l) => l.severityText === "ERROR");
-  expect(error?.attributes["todaimori.conversation.id"]).toBe("discord:100");
-  expect(error?.attributes["todaimori.discord.channel.id"]).toBe("100");
+  const error = lines.find((l) => l.level === "error");
+  expect(error?.context["todaimori.conversation.id"]).toBe("discord:100");
+  expect(error?.context["todaimori.discord.channel.id"]).toBe("100");
 });
 
 test("createPoster: failure は見出しに detail を足して送り、ログにも残す", async () => {
-  const { poster, sent, logs } = setup();
+  const { poster, sent, lines } = setup();
   poster.onEvent(failure("discord:100", "secret detail"));
   await poster.drain();
   expect(sent.map((s) => s.content)).toStrictEqual([
     "応答の生成に失敗した。\n原因:\n```\nsecret detail\n```",
   ]);
   expect(
-    logs().some(
+    lines.some(
       (l) =>
-        l.severityText === "ERROR" &&
-        l.attributes["todaimori.failure.detail"] === "secret detail",
+        l.level === "error" &&
+        l.context["todaimori.failure.detail"] === "secret detail",
     ),
   ).toBe(true);
 });
 
 test("createPoster: 対象外の会話の failure は resolveChannel も ERROR も出さない", async () => {
-  const { poster, resolved, sent, logs } = setup();
+  const { poster, resolved, sent, lines } = setup();
   poster.onEvent(failure("slack:100", "x"));
   await poster.drain();
   expect(resolved).toStrictEqual([]);
   expect(sent).toStrictEqual([]);
-  expect(logs().some((l) => l.severityText === "ERROR")).toBe(false);
+  expect(lines.some((l) => l.level === "error")).toBe(false);
 });
 
 test("createPoster: failure に detail が無ければ見出しだけを送る", async () => {
@@ -224,46 +226,44 @@ test("createPoster: failure の detail が null でも、見出しだけを送�
 });
 
 test("createPoster: failure の detail が object なら、ログには JSON の文字列を載せ、見出しだけを送る", async () => {
-  const { poster, sent, logs } = setup();
+  const { poster, sent, lines } = setup();
   poster.onEvent(
     failure("discord:100", { code: "x", msg: "y" } as unknown as string),
   );
   await poster.drain();
   expect(sent.map((s) => s.content)).toStrictEqual(["応答の生成に失敗した。"]);
-  const error = logs().find(
+  const error = lines.find(
     (l) =>
-      l.severityText === "ERROR" &&
-      l.body === "server が応答の生成の失敗を伝えた。",
+      l.level === "error" && l.msg === "server が応答の生成の失敗を伝えた。",
   );
-  expect(error?.attributes["todaimori.failure.detail"]).toBe(
+  expect(error?.context["todaimori.failure.detail"]).toBe(
     '{"code":"x","msg":"y"}',
   );
 });
 
 test("createPoster: failure の status が文字列なら、ログに載せず、ほかの属性は載せる", async () => {
-  const { poster, logs } = setup();
+  const { poster, lines } = setup();
   poster.onEvent({
     type: "failure",
     conversation: { id: "discord:100" },
     failure: { type: "about:blank", title: "boom", status: "500", detail: "x" },
   } as unknown as ServerEvent);
   await poster.drain();
-  const error = logs().find(
+  const error = lines.find(
     (l) =>
-      l.severityText === "ERROR" &&
-      l.body === "server が応答の生成の失敗を伝えた。",
+      l.level === "error" && l.msg === "server が応答の生成の失敗を伝えた。",
   );
   expect(error).toBeTruthy();
   if (!error) {
     expect.unreachable();
   }
-  expect("todaimori.failure.status" in error.attributes).toBe(false);
-  expect(error.attributes["todaimori.failure.title"]).toBe("boom");
-  expect(error.attributes["todaimori.failure.detail"]).toBe("x");
+  expect(error.context["todaimori.failure.status"]).toBeUndefined();
+  expect(error.context["todaimori.failure.title"]).toBe("boom");
+  expect(error.context["todaimori.failure.detail"]).toBe("x");
 });
 
 test("createPoster: failure が無いイベントでも、見出しだけを送り、ERROR を残す", async () => {
-  const { poster, sent, logs } = setup();
+  const { poster, sent, lines } = setup();
   poster.onEvent({
     type: "failure",
     conversation: { id: "discord:100" },
@@ -271,15 +271,12 @@ test("createPoster: failure が無いイベントでも、見出しだけを送�
   await poster.drain();
   expect(sent.map((s) => s.content)).toStrictEqual(["応答の生成に失敗した。"]);
   expect(
-    logs().some(
+    lines.some(
       (l) =>
-        l.severityText === "ERROR" &&
-        l.body === "server が応答の生成の失敗を伝えた。",
+        l.level === "error" && l.msg === "server が応答の生成の失敗を伝えた。",
     ),
   ).toBe(true);
-  expect(logs().some((l) => l.body === "イベントの処理に失敗した。")).toBe(
-    false,
-  );
+  expect(lines.some((l) => l.msg === "イベントの処理に失敗した。")).toBe(false);
 });
 
 test("createPoster: failure が null のイベントでも、見出しだけを送る", async () => {
@@ -294,7 +291,7 @@ test("createPoster: failure が null のイベントでも、見出しだけを�
 });
 
 test("createPoster: conversation が無い failure は送らず、detail を ERROR に残す", async () => {
-  const { poster, resolved, sent, logs } = setup();
+  const { poster, resolved, sent, lines } = setup();
   poster.onEvent({
     type: "failure",
     failure: { detail: "x" },
@@ -302,19 +299,17 @@ test("createPoster: conversation が無い failure は送らず、detail を ERR
   await poster.drain();
   expect(resolved).toStrictEqual([]);
   expect(sent).toStrictEqual([]);
-  const error = logs().find(
-    (l) => l.body === "server が応答の生成の失敗を伝えた。",
+  const error = lines.find(
+    (l) => l.msg === "server が応答の生成の失敗を伝えた。",
   );
-  expect(error?.severityText).toBe("ERROR");
-  expect(error?.attributes["todaimori.failure.detail"]).toBe("x");
-  expect("todaimori.conversation.id" in (error?.attributes ?? {})).toBe(false);
-  expect(logs().some((l) => l.body === "イベントの処理に失敗した。")).toBe(
-    false,
-  );
+  expect(error?.level).toBe("error");
+  expect(error?.context["todaimori.failure.detail"]).toBe("x");
+  expect("todaimori.conversation.id" in (error?.context ?? {})).toBe(false);
+  expect(lines.some((l) => l.msg === "イベントの処理に失敗した。")).toBe(false);
 });
 
 test("createPoster: conversation.id が数値の failure は送らず、detail を ERROR に残す", async () => {
-  const { poster, resolved, sent, logs } = setup();
+  const { poster, resolved, sent, lines } = setup();
   poster.onEvent({
     type: "failure",
     conversation: { id: 100 },
@@ -323,29 +318,26 @@ test("createPoster: conversation.id が数値の failure は送らず、detail �
   await poster.drain();
   expect(resolved).toStrictEqual([]);
   expect(sent).toStrictEqual([]);
-  const error = logs().find(
-    (l) => l.body === "server が応答の生成の失敗を伝えた。",
+  const error = lines.find(
+    (l) => l.msg === "server が応答の生成の失敗を伝えた。",
   );
-  expect(error?.severityText).toBe("ERROR");
-  expect(error?.attributes["todaimori.failure.detail"]).toBe("x");
-  expect("todaimori.conversation.id" in (error?.attributes ?? {})).toBe(false);
-  expect(logs().some((l) => l.body === "イベントの処理に失敗した。")).toBe(
-    false,
-  );
+  expect(error?.level).toBe("error");
+  expect(error?.context["todaimori.failure.detail"]).toBe("x");
+  expect("todaimori.conversation.id" in (error?.context ?? {})).toBe(false);
+  expect(lines.some((l) => l.msg === "イベントの処理に失敗した。")).toBe(false);
 });
 
 test("createPoster: scheduler の failure は送らず detail をログに残す", async () => {
-  const { poster, resolved, logs } = setup();
+  const { poster, resolved, lines } = setup();
   poster.onEvent(
     failure("discord:sched:123e4567-e89b-12d3-a456-426614174000::daily", "why"),
   );
   await poster.drain();
   expect(resolved).toStrictEqual([]);
   expect(
-    logs().some(
+    lines.some(
       (l) =>
-        l.severityText === "ERROR" &&
-        l.attributes["todaimori.failure.detail"] === "why",
+        l.level === "error" && l.context["todaimori.failure.detail"] === "why",
     ),
   ).toBe(true);
 });
@@ -372,32 +364,31 @@ test("createPoster: 空白だけの text は送らない", async () => {
 });
 
 test("createPoster: 対象外の種類のイベントは何もしない", async () => {
-  const { poster, resolved, logs } = setup();
+  const { poster, resolved, lines } = setup();
   poster.onEvent({ type: "other" } as unknown as ServerEvent);
   await poster.drain();
   expect(resolved).toStrictEqual([]);
-  expect(logs()).toStrictEqual([]);
+  expect(lines).toStrictEqual([]);
 });
 
 test("createPoster: 応答の本文は DEBUG 以外のログに出ない", async () => {
   const text = "ひみつの本文";
-  const { poster, logs } = setup(async () => {
+  const { poster, lines } = setup(async () => {
     throw new Error("boom");
   });
   poster.onEvent(messageCreated("discord:100", text));
   poster.onEvent(messageCreated("slack:1", text));
   poster.onEvent(messageCreated("discord:abc", text));
   await poster.drain();
-  for (const log of logs()) {
-    if (log.severityText !== "DEBUG") {
-      expect(JSON.stringify(log).includes(text)).toBe(false);
+  for (const log of lines) {
+    if (log.level !== "debug") {
+      expect(inspect(log, { depth: Infinity }).includes(text)).toBe(false);
     }
   }
   expect(
-    logs().some(
+    lines.some(
       (l) =>
-        l.severityText === "DEBUG" &&
-        l.attributes["todaimori.message.text"] === text,
+        l.level === "debug" && l.context["todaimori.message.text"] === text,
     ),
   ).toBe(true);
 });
@@ -405,7 +396,8 @@ test("createPoster: 応答の本文は DEBUG 以外のログに出ない", async
 test("createPoster: drain は上限を過ぎたら warn を出して解決する", async () => {
   jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => jest.useRealTimers());
-  const { logger, logs } = collectingLogger();
+  const logger = recordingLogger();
+  const { lines } = logger;
   const poster = createPoster({
     idPrefix: "discord",
     guildId: "g1",
@@ -419,10 +411,10 @@ test("createPoster: drain は上限を過ぎたら warn を出して解決する
   jest.advanceTimersByTime(500);
   await draining;
   expect(
-    logs().some(
+    lines.some(
       (l) =>
-        l.severityText === "WARN" &&
-        l.attributes["todaimori.discord.post.pending_count"] === 1,
+        l.level === "warn" &&
+        l.context["todaimori.discord.post.pending_count"] === 1,
     ),
   ).toBe(true);
 });
@@ -430,7 +422,8 @@ test("createPoster: drain は上限を過ぎたら warn を出して解決する
 test("createPoster: drain の上限を過ぎたら、送信中の応答の残りの断片を送らない", async () => {
   jest.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => jest.useRealTimers());
-  const { logger, logs } = collectingLogger();
+  const logger = recordingLogger();
+  const { lines } = logger;
   const sent: string[] = [];
   let release: () => void = () => {};
   const gate = new Promise<void>((resolve) => {
@@ -467,35 +460,34 @@ test("createPoster: drain の上限を過ぎたら、送信中の応答の残り
   release();
   await flush();
   expect(sent.length).toBe(1);
-  const skipped = logs().find(
+  const skipped = lines.find(
     (l) =>
-      l.severityText === "WARN" &&
-      typeof l.attributes["todaimori.discord.post.skipped_count"] === "number",
+      l.level === "warn" &&
+      typeof l.context["todaimori.discord.post.skipped_count"] === "number",
   );
-  expect(skipped?.attributes["todaimori.conversation.id"]).toBe("discord:100");
-  expect(skipped?.attributes["todaimori.discord.channel.id"]).toBe("100");
+  expect(skipped?.context["todaimori.conversation.id"]).toBe("discord:100");
+  expect(skipped?.context["todaimori.discord.channel.id"]).toBe("100");
   expect(
-    (skipped?.attributes["todaimori.discord.post.skipped_count"] as number) >=
-      1,
+    (skipped?.context["todaimori.discord.post.skipped_count"] as number) >= 1,
   ).toBe(true);
 });
 
 test("createPoster: invalid の failure は detail を error に残し、投稿しない", async () => {
-  const { poster, resolved, logs } = setup();
+  const { poster, resolved, lines } = setup();
   poster.onEvent(failure("discord:abc", "why"));
   await poster.drain();
   expect(resolved).toStrictEqual([]);
   expect(
-    logs().some(
+    lines.some(
       (l) =>
-        l.severityText === "ERROR" &&
-        l.attributes["todaimori.failure.detail"] === "why",
+        l.level === "error" && l.context["todaimori.failure.detail"] === "why",
     ),
   ).toBe(true);
 });
 
 function runSetup(overrides?: Partial<Extract<ChannelLookup, { kind: "ok" }>>) {
-  const { logger, logs } = collectingLogger();
+  const logger = recordingLogger();
+  const { lines } = logger;
   const poster = createPoster({
     idPrefix: "discord",
     guildId: "g1",
@@ -509,7 +501,7 @@ function runSetup(overrides?: Partial<Extract<ChannelLookup, { kind: "ok" }>>) {
       ...overrides,
     }),
   });
-  return { poster, logs };
+  return { poster, lines };
 }
 
 test("createPoster.run: 同じ会話の task は積んだ順に走り、true を返す", async () => {
@@ -534,14 +526,14 @@ test("createPoster.run: 同じ会話の task は積んだ順に走り、true を
 });
 
 test("createPoster.run: channel を使えなければ task を呼ばず false を返す", async () => {
-  const { poster, logs } = runSetup({ guildId: "other" });
+  const { poster, lines } = runSetup({ guildId: "other" });
   let called = false;
   const ok = await poster.run("discord:100", "100", async () => {
     called = true;
   });
   expect(ok).toBe(false);
   expect(called).toBe(false);
-  expect(logs().some((l) => l.severityText === "WARN")).toBe(true);
+  expect(lines.some((l) => l.level === "warn")).toBe(true);
 });
 
 test("createPoster.run: channel が見つからない・送れないなら task を呼ばず false を返す", async () => {
@@ -557,20 +549,20 @@ test("createPoster.run: channel が見つからない・送れないなら task 
 });
 
 test("createPoster.run: task が投げたら error を残して false を返す", async () => {
-  const { poster, logs } = runSetup();
+  const { poster, lines } = runSetup();
   const ok = await poster.run("discord:100", "100", async () => {
     throw new Error("boom");
   });
   expect(ok).toBe(false);
-  expect(logs().some((l) => l.severityText === "ERROR")).toBe(true);
+  expect(lines.some((l) => l.level === "error")).toBe(true);
 });
 
 test("createPoster.run: drain の後は積めず false を返す", async () => {
-  const { poster, logs } = runSetup();
+  const { poster, lines } = runSetup();
   await poster.drain();
   const ok = await poster.run("discord:100", "100", async () => {});
   expect(ok).toBe(false);
-  expect(logs().some((l) => l.severityText === "WARN")).toBe(true);
+  expect(lines.some((l) => l.level === "warn")).toBe(true);
 });
 
 test("discordChannels: fetch が null なら missing、送れなければ unsendable、送れれば ok を返す", async () => {
@@ -593,7 +585,7 @@ test("discordChannels: fetch が null なら missing、送れなければ unsend
 });
 
 test("createPoster.run: failureMessage を渡すと、task の失敗をその文言で error に残す", async () => {
-  const { poster, logs } = runSetup();
+  const { poster, lines } = runSetup();
   const ok = await poster.run(
     "discord:100",
     "100",
@@ -604,9 +596,8 @@ test("createPoster.run: failureMessage を渡すと、task の失敗をその文
   );
   expect(ok).toBe(false);
   expect(
-    logs().some(
-      (l) =>
-        l.severityText === "ERROR" && l.body === "失敗の通知の投稿に失敗した。",
+    lines.some(
+      (l) => l.level === "error" && l.msg === "失敗の通知の投稿に失敗した。",
     ),
   ).toBe(true);
 });
